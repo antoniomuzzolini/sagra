@@ -105,4 +105,4 @@ check "migrate:status on the restore has none Pending" sh -c '! echo "$1" | grep
 restored=$(compose exec -T backup sh -c "mkdir -p /tmp/r && tar -xzf /backups/$latest/storage.tar.gz -C /tmp/r && cat /tmp/r/private/supplies/smoke/fattura.txt" || true)
 check "the files archive restores the attachment" test "$restored" = "$canary"
 check "attachments:orphans on the restore finds every file" \
-	compose run --rm --no-deps -T -e DB_DATABASE=restore_check -e RUN_MIGRATIONS=false app php artisan attachments:orphans
+	quiet compose run --rm --no-deps -T -e DB_DATABASE=restore_check -e RUN_MIGRATIONS=false app php artisan attachments:orphans

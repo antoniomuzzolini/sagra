@@ -214,7 +214,7 @@ stagione.
 
 | Traguardo | Data | Cosa deve essere vero |
 |---|---|---|
-| **T0** | entro fine ottobre 2026 | S.1, S.2a e S.3 fatti: registrazione chiusa (✔), allegati e database al sicuro. Decisioni scritte (D, ✔). |
+| **T0** | entro fine ottobre 2026 | S.1, S.2a e S.3 fatti: registrazione chiusa (✔), allegati e database al sicuro (S.3 ✔ codice, deploy da fare). Decisioni scritte (D, ✔). |
 | **T1** | fine gennaio 2027 | Credenziali tra associazioni (S.2b, ✔ codice); step 0 completo; correzioni puntuali (1.1-1.8); rilascio affidabile (2.1, 2.2a, 2.2b); reparti e replica completa (5.1-5.4); ingresso su invito (8.0). Le associazioni replicano l'edizione tra febbraio e aprile: replica e reparti devono essere pronti prima. |
 | **T2** | 15 aprile 2027 (**freeze strutturale**) | In produzione: strumentazione (3), freeze calcolato (2.3), credenziali (6), minimizzazione (7), roster dei veterani (5.5), requisiti legali (8) e trasloco sul server (8.1). Ogni blocco della traccia B si fa tutto o si rimanda tutto (§8). |
 | Stagione | maggio-settembre 2027 | Solo hotfix, con il freeze calcolato (2.3). Raccolta delle misure. Alla sagra la cassa è quella a noleggio (D29). |
@@ -454,10 +454,112 @@ per portare l'omonimo in testa all'heap.
 *Nota.* Restano allo step 6 l'indice parziale, la validazione globale
 completa e il comando di controllo.
 
-### S.3 — Volume per gli allegati, backup automatici, prova di restore
+### S.3 — Volume per gli allegati, backup automatici, prova di restore ✔ fatto (2/12/2026, deploy e prova in produzione da fare)
 
 ADR-011, ADR-010 · Dipende da: S.1 · Decisione: D37 · Stima: 0,5 giorni più
 le operazioni
+
+**Esito.** Il codice e la documentazione sono fatti. Restano da fare il
+deploy e i due criteri di completamento, che si verificano solo in produzione
+(vedi *Da fare*).
+
+- **Volume.** Gli allegati stanno nel volume `app_storage`, su
+  `/app/storage/app`. Il `.dockerignore` tiene fuori dall'immagine allegati e
+  backup. Il Dockerfile ricrea le cartelle vuote, così un volume nuovo nasce
+  con le cartelle e il proprietario giusti.
+- **Backup.** Il servizio `backup` usa `postgres:16-alpine` con crond e gira
+  alle 03:30, ora italiana. Ogni notte scrive in `BACKUP_DIR` una cartella
+  `sagra-AAAAMMGG-hhmmss` con:
+  - `db.dump`;
+  - `storage.tar.gz`;
+  - `SHA256SUMS`.
+
+  La cartella viene scritta con un nome `.partial-` e rinominata solo dopo
+  aver riletto tutto. La rotazione a 30 giorni segue la data nel nome e gira
+  solo dopo un backup riuscito.
+- **Report degli orfani.** `php artisan attachments:orphans` elenca gli
+  allegati senza file (exit 1). Serve anche alla query 5 di S.1.
+- **`DEPLOY.md`.** Documenta il volume, lo spostamento una tantum degli
+  allegati, i backup e il restore, sulla stessa macchina e su una nuova (il
+  caso dell'8.1). Non dice più "stateless".
+- **Smoke test.** `scripts/smoke/storage-persistence.sh` e
+  `scripts/smoke/backup-restore.sh`, con `lib.sh` e `compose.smoke.yml` in
+  comune.
+
+**Verifiche fatte (2/12/2026)**
+- Suite completa (302 test) verde su SQLite e PostgreSQL 16; Pint pulito;
+  shellcheck pulito.
+- Il test del comando fallisce se il comando non riconosce più gli orfani.
+- I due smoke test passano: 4 controlli il primo, 22 il secondo. Ognuno
+  fallisce davvero quando lo si rompe apposta (senza il volume; con un backup
+  che salta una tabella e metà dei file).
+- Un file finto messo negli allegati, nei backup e in un file `.sqlite` del
+  checkout non entra nell'immagine.
+- Le procedure di `DEPLOY.md` sono state eseguite davvero su uno stack
+  isolato, partendo dal compose senza volume:
+  - spostamento una tantum, con 2 allegati su 2 ritrovati anche dopo un
+    `--force-recreate`;
+  - restore del database (la riga aggiunta dopo il backup sparisce);
+  - restore dei file;
+  - restore su una macchina nuova (dati e 32 migrazioni).
+- `pg_restore --file=/dev/null` scopre un dump troncato, che `--list` non
+  vede.
+
+**Deviazioni dal piano**
+1. **La "copia verso uno storage esterno" è una cartella su un altro
+   disco.** `BACKUP_DIR` punta a un disco esterno, a un NAS o a una cartella
+   sincronizzata. Il servizio non carica nulla in rete da solo: un upload
+   automatico, per esempio con restic su object storage UE come suggerisce
+   ADR-011, resta da fare. In cambio `BACKUP_DIR` deve contenere un file
+   `.fieste-backups` creato a mano: se manca, il backup fallisce. Così un
+   disco esterno non montato non finisce, senza che nessuno se ne accorga,
+   per riempire il disco del server. Il default `./backups` fallisce finché
+   non lo si configura.
+2. **Aggiunte che il piano non chiedeva:**
+   - un healthcheck che diventa *unhealthy* dopo un backup fallito e anche
+     quando l'ultimo backup ha più di 26 ore, così si vede anche un backup
+     mai partito;
+   - un primo backup all'avvio, se non ce n'è uno delle ultime 24 ore, così
+     un errore di configurazione si vede subito dopo il deploy;
+   - le variabili `BACKUP_CRON`, `BACKUP_MAX_AGE_HOURS` e `BACKUP_UID`;
+     l'ultima serve, su Linux, a un client di sincronizzazione che gira come
+     utente, perché i backup sono di root e leggibili solo da root.
+3. **Il volume è montato anche su `worker` e `scheduler`, non solo su
+   `app`.** Altrimenti un comando o un job lanciato lì vedrebbe un disco
+   vuoto: `attachments:orphans`, per esempio, segnalerebbe ogni allegato.
+4. **Nel `.dockerignore` anche `**/*.sqlite`.** Prima `*.sqlite` escludeva
+   solo i file nella radice; lo scopo è lo stesso, niente dati nell'immagine.
+5. **Gli smoke test non costruiscono l'immagine:** usano `SMOKE_IMAGE`
+   (default `sagra:latest`). Girano su un progetto Compose isolato, con un
+   loro file di env e senza porte pubblicate, quindi si possono lanciare
+   accanto a uno stack in uso. Richiedono Compose 2.24.4 o successivo.
+6. **Verificato su un'immagine sostitutiva.** Qui la build del Dockerfile
+   vero non si può fare: il proxy blocca `deb.debian.org`, quindi
+   `install-php-extensions` non gira. Gli smoke test sono girati su
+   un'immagine Ubuntu con PHP 8.3, con gli stessi passi di runtime del
+   Dockerfile e lo stesso entrypoint.
+
+**Non verificato:**
+- la build e l'avvio con l'immagine FrankenPHP vera;
+- i comandi di `DEPLOY.md` su Windows con Docker Desktop (PowerShell, un
+  `BACKUP_DIR` su un'altra unità);
+- una notte vera alle 03:30 e la notte del cambio d'ora: crond è stato
+  provato solo con orari ravvicinati;
+- la nota su Neon.
+
+**Da fare (tuo)**
+- Scegliere `BACKUP_DIR` su un disco esterno, un NAS o una cartella
+  sincronizzata, e crearci il file `.fieste-backups`.
+- Fare il deploy seguendo "Moving existing attachments into the volume
+  (once)" in `DEPLOY.md`, con l'auto-deploy spento (S.1).
+- **Completato quando:**
+  - un allegato caricato in produzione sopravvive a un
+    `docker compose up -d --force-recreate app`;
+  - è stato provato il restore dell'ultimo backup notturno.
+- L'informativa privacy (step 8) deve dire che i dati delle persone
+  cancellate restano nei backup fino a 30 giorni (ADR-010).
+
+**Il piano originale**
 
 *Cosa*
 - `docker-compose.yml`: volume per `storage/app` del servizio `app`.
@@ -802,7 +904,9 @@ ADR-011 · Dipende da: 0.1, S.3 · Stima: 1 giorno
   - `compose up --wait` con un `.env` generato;
   - `/up` risponde 200;
   - `migrate:status` senza pending;
-  - gli script di S.3.
+  - gli script di S.3. Non costruiscono l'immagine: il job la costruisce e
+    passa il nome in `SMOKE_IMAGE`. Serve Compose 2.24.4 o successivo
+    (`!override`, `!reset` in `scripts/smoke/compose.smoke.yml`).
 - Il controllo dei requisiti di piattaforma **non** entra qui, perché oggi
   fallirebbe: arriva con il 2.1.
 
@@ -1796,10 +1900,14 @@ Stato al 16 ottobre 2026.
 - decisioni D22–D42 trascritte in `docs/dominio-e-decisioni.md` (D);
 - registrazione chiusa (S.2a);
 - credenziali tra associazioni (S.2b): prima del deploy, eseguire le query 1
-  e 3 di S.1.
+  e 3 di S.1;
+- volume per gli allegati e backup notturni (S.3): prima del deploy,
+  scegliere `BACKUP_DIR` su un altro disco e crearci `.fieste-backups`.
 
-Entrambi sono da portare in produzione con la procedura per gli allegati
-di §4.
+S.2a e S.2b vanno portati in produzione con la procedura per gli allegati di
+§4. Il primo deploy di S.3 segue invece "Moving existing attachments into the
+volume (once)" in `DEPLOY.md`: da lì in poi gli allegati restano nel volume
+e la copia a mano non serve più.
 
 **Ancora aperto:**
 
