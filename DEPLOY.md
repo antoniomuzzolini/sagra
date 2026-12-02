@@ -30,7 +30,8 @@ docker compose run --rm app php artisan webpush:vapid
 ```
 
 Set `APP_DOMAIN` to your domain (Caddy then provisions HTTPS automatically).
-Then:
+Set `BACKUP_DIR` to a disk other than the server's and create the
+`.fieste-backups` file in it (see [Backups](#backups)). Then:
 
 ```bash
 docker compose up -d --build
@@ -56,6 +57,12 @@ sign up on their own.
 2. In `.env`, point the database at Neon — either `DB_URL` with the Neon
    connection string (`…?sslmode=require`), or `DB_HOST` / `DB_USERNAME` /
    `DB_PASSWORD` with the Neon values. Keep `DB_CONNECTION=pgsql`.
+3. The `backup` service reads `DB_HOST`, `DB_PORT`, `DB_DATABASE`,
+   `DB_USERNAME` and `DB_PASSWORD` (not `DB_URL`), and needs a few changes:
+   remove its `depends_on: db`, add `PGSSLMODE: require` to its
+   `environment`, and use the `postgres:N-alpine` image of Neon's major
+   version (`pg_dump` refuses a newer server). Neon backs up the database too;
+   the service still matters for the uploaded files.
 
 ## Self-hosting at home (Cloudflare Tunnel)
 
@@ -118,6 +125,191 @@ docker compose up -d --build
 ```
 
 Old images pile up over time; `docker image prune -f` reclaims the space.
+Uploaded files survive the rebuild: they live in the `app_storage` volume.
+
+## Uploaded files (the `app_storage` volume)
+
+Attachments (supply invoices and notes) are stored under
+`/app/storage/app` in the `app_storage` volume, mounted by `app`, `worker`
+and `scheduler`. They survive rebuilds and `up --force-recreate`, and the
+image never contains them. `docker compose down -v` deletes the volume:
+never run it in production.
+
+To check that every attachment still has its file:
+
+```bash
+docker compose exec app php artisan attachments:orphans
+```
+
+It lists the attachments whose file is missing and exits with 1 if there
+are any.
+
+### Moving existing attachments into the volume (once)
+
+Installs from before the volume keep their attachments inside the `app`
+container, and the first deploy with the volume replaces that container. Move
+the files over by hand, once:
+
+1. Turn off the auto-deploy (cron or Task Scheduler, see below): it must not
+   recreate the container halfway through. Set up `BACKUP_DIR` first (see
+   [Backups](#backups)), since the deploy also starts the backup service.
+2. Stop uploads, then copy the files out of the running container to a folder
+   that does not exist yet (an existing one gets the copy nested inside it),
+   outside the checkout (anything inside it ends up in the next image build):
+
+   ```bash
+   docker compose exec app php artisan down
+   docker compose cp app:/app/storage/app/private ../attachments-before-volume
+   ```
+
+   Compare the number of files on both sides; they must match:
+
+   ```bash
+   docker compose exec app find /app/storage/app/private -type f | wc -l
+   find ../attachments-before-volume -type f | wc -l
+   ```
+
+   (PowerShell: `(Get-ChildItem -Recurse -File ..\attachments-before-volume).Count`.)
+3. Deploy. The new `app` container starts on the new, empty volume and out of
+   maintenance mode:
+
+   ```bash
+   git pull
+   docker compose up -d --build
+   ```
+
+4. Copy the files into the volume and give them back to the web server's
+   user:
+
+   ```bash
+   docker compose cp ../attachments-before-volume/. app:/app/storage/app/private
+   docker compose exec app chown -R www-data:www-data /app/storage/app/private
+   ```
+
+5. Check, then prove it sticks: `attachments:orphans` must report every file
+   present (rows listed here lost their file before the move), an attachment
+   must download from the app, and both must still hold after a recreate:
+
+   ```bash
+   docker compose exec app php artisan attachments:orphans
+   docker compose up -d --force-recreate app
+   docker compose exec app php artisan attachments:orphans
+   ```
+
+6. Delete `../attachments-before-volume` once the first backup has run: it
+   holds personal data.
+
+## Backups
+
+The `backup` service saves the database and the uploaded files every night at
+03:30, Italian time (`BACKUP_CRON`). Each run writes one folder in
+`BACKUP_DIR`, named `sagra-YYYYMMDD-HHMMSS`:
+
+- `db.dump`: the whole database (`pg_dump`, custom format);
+- `storage.tar.gz`: everything under `/app/storage/app`;
+- `SHA256SUMS`: checksums of the two.
+
+The folder is written under a `.partial-` name and renamed only once both
+files have been read back, so a `sagra-*` folder is always complete. Folders
+older than `BACKUP_KEEP_DAYS` (30) are deleted after each successful run,
+never after a failed one. When the service starts and there is no backup from
+the last 24 hours, it takes one straight away.
+
+**Where.** `BACKUP_DIR` must be a disk other than the server's: an external
+drive, a NAS share, or a folder synced off the machine. The service does not
+upload anything by itself; a NAS or a synced folder is how the backups leave
+the machine. The folder must contain an empty file named `.fieste-backups`:
+
+```bash
+mkdir -p /mnt/usb/sagra-backups
+touch /mnt/usb/sagra-backups/.fieste-backups
+```
+
+(PowerShell: `New-Item -ItemType File D:\sagra-backups\.fieste-backups`, then
+`BACKUP_DIR=D:/sagra-backups`; Docker Desktop must be allowed to use that
+drive.) Then set `BACKUP_DIR` in `.env` and run `docker compose up -d backup`.
+Without that file every backup fails, on purpose: a drive that is not plugged
+in would otherwise leave the backups on the server's own disk without anyone
+noticing.
+
+On Linux the backups belong to root and only root can read them (they hold
+personal data). For a sync client running as your user, set `BACKUP_UID`
+(and `BACKUP_GID` if different) to that user's ids.
+
+**Run one now, check them:**
+
+```bash
+docker compose exec backup sh /opt/backup/backup.sh
+docker compose ps backup        # healthy / unhealthy
+docker compose logs backup      # "backup: OK …" or "backup: FAILED" per run
+```
+
+The service turns *unhealthy* after a failed run, and also when its newest
+backup is older than `BACKUP_MAX_AGE_HOURS` (26): a run that never happened
+shows up too.
+
+**Keep `.env` safe as well, off the server.** The backups don't contain it,
+and without the same `APP_KEY` and VAPID keys the restored app can't read
+sessions or send push notifications to the browsers already subscribed.
+
+**Personal data.** People who asked to be deleted are anonymized in the
+database right away, but remain in the backups until those are rotated, i.e.
+for up to `BACKUP_KEEP_DAYS` days. The privacy notice must say so (ADR-010).
+The rotation applies to backups only: the attachments themselves stay in the
+volume, which is their archive.
+
+## Restore
+
+Pick a folder, `sagra-YYYYMMDD-HHMMSS` below. Each procedure checks the
+checksums first: if `sha256sum -c` reports anything but `OK`, stop and pick
+another folder. The database commands stop by themselves at the first
+error.
+
+**Database**, on the same machine (it replaces the current one):
+
+```bash
+docker compose stop app worker scheduler
+docker compose exec backup sh -ec '
+  cd /backups/sagra-YYYYMMDD-HHMMSS
+  sha256sum -c SHA256SUMS
+  dropdb --force "$PGDATABASE"
+  createdb "$PGDATABASE"
+  pg_restore --exit-on-error --no-owner --dbname="$PGDATABASE" db.dump
+'
+docker compose up -d
+```
+
+**Uploaded files**, through a copy outside the checkout (the backup service
+only reads the volume):
+
+```bash
+docker compose exec backup sh -c 'cd /backups/sagra-YYYYMMDD-HHMMSS && sha256sum -c SHA256SUMS'
+docker compose cp backup:/backups/sagra-YYYYMMDD-HHMMSS/storage.tar.gz ../storage-restore.tar.gz
+docker compose cp ../storage-restore.tar.gz app:/tmp/storage.tar.gz
+docker compose exec app sh -ec 'tar -xzf /tmp/storage.tar.gz -C /app/storage/app; chown -R www-data:www-data /app/storage/app; rm /tmp/storage.tar.gz'
+docker compose exec app php artisan attachments:orphans
+```
+
+Delete `../storage-restore.tar.gz` afterwards.
+
+**On a new machine** (e.g. moving to a VPS): bring the checkout, the same
+`.env` (same `APP_KEY` and VAPID keys) and the backup folder. Prepare
+`BACKUP_DIR` with its `.fieste-backups` file and put the backup folder in it.
+Restore the database before anything else starts, with a one-off container
+(the service itself would first take a backup of the empty database, and
+delete a folder older than `BACKUP_KEEP_DAYS`):
+
+```bash
+docker compose up -d db
+docker compose run --rm --no-deps --entrypoint sh backup -ec '
+  cd /backups/sagra-YYYYMMDD-HHMMSS
+  sha256sum -c SHA256SUMS
+  pg_restore --exit-on-error --no-owner --dbname="$PGDATABASE" db.dump
+'
+docker compose up -d
+```
+
+Then restore the uploaded files as above.
 
 ## Auto-deploy on push
 
@@ -155,7 +347,8 @@ Notes:
 
 - **Logs**: `docker compose logs -f app` (and `worker`, `scheduler`).
   Laravel logs to stderr, so they show up there.
-- **Backups**: the local Postgres lives in the `pgdata` volume — schedule a
-  `pg_dump` to off-box storage, or let Neon handle backups.
-- **Scaling**: everything is DB-backed and stateless, so the web/worker
-  containers can be replicated behind a load balancer when the time comes.
+- **State**: the database lives in the `pgdata` volume and the uploaded files
+  in `app_storage`; both are backed up every night (see [Backups](#backups)).
+- **Scaling**: sessions, cache and the queue are in Postgres, but uploaded
+  files sit in a local volume: replicating the web/worker containers across
+  machines needs shared storage for them first (e.g. S3).
