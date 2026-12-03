@@ -22,7 +22,8 @@ prevalentemente da smartphone. I dati dei volontari sono dati personali
 
 - Codice e commit in inglese; documentazione utente in italiano.
 - Formattazione: Pint (PHP), ESLint + Prettier (frontend). La CI
-  (`.github/workflows/`) esegue lint e test.
+  (`.github/workflows/`) esegue lint e test a ogni push, su qualunque branch,
+  con i test backend su SQLite e su PostgreSQL 16.
 
 ## Comandi
 
@@ -31,10 +32,13 @@ prevalentemente da smartphone. I dati dei volontari sono dati personali
 - Dev: `composer run dev` (server, queue, log e Vite in parallelo)
 - Build frontend: `npm run build`
 - Test backend: `php artisan test` (SQLite in memoria, vedi `phpunit.xml`)
+- Test backend su PostgreSQL: `createdb sagra_test` una volta, poi
+  `DB_CONNECTION=pgsql DB_DATABASE=sagra_test php artisan test`. Mai sul db
+  `sagra`: i test lo svuotano.
 - Test frontend: `npm run test` (Vitest + Vue Test Utils, jsdom)
-- Lint/format PHP: `vendor/bin/pint`
+- Lint/format PHP: `vendor/bin/pint` (`vendor/bin/pint --test` in CI)
 - Lint/format frontend: `npm run lint`, `npm run format`
-  (`npm run format:check` in CI)
+  (`npm run lint:check` e `npm run format:check` in CI)
 
 Ambiente locale dello sviluppatore: PHP/Composer via Laravel Herd,
 PostgreSQL via Postgres.app (porta 5432, utente di sistema, db `sagra`).

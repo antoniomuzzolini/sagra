@@ -244,7 +244,8 @@ precedenza sui blocchi B e sulla cassa.
   codice, i test e l'aggiornamento di questa roadmap. Uno step che non
   riguarda un ADR (per esempio D) ha un commit suo. La suite deve essere
   verde su SQLite **e** PostgreSQL. Prima dello step 0.1, che porta
-  PostgreSQL in CI, la variante PostgreSQL si esegue in locale. L'esito va
+  PostgreSQL in CI, la variante PostgreSQL si esegue in locale; dallo 0.1
+  la esegue la CI a ogni push. L'esito va
   nel messaggio di commit e nella nota "Esito" dello step.
 - **Test "bug".**
   - Lo step 0 congela anche i comportamenti sbagliati, con test chiamati
@@ -686,9 +687,84 @@ SQLite e PostgreSQL. I bug noti sono congelati come `test_bug_…` (§4).
 
 **Stima complessiva:** circa 11 giorni.
 
-### 0.1 — La CI esegue davvero ciò che esiste
+### 0.1 — La CI esegue davvero ciò che esiste ✔ fatto (3/12/2026, prova di rottura sulla CI di GitHub da fare)
 
 ADR-012 · Decisione: D36 · Stima: 0,5 giorni
+
+**Esito.** Lo step è in due commit, come da piano: la formattazione e poi lo
+step.
+
+*Workflow*
+- **`tests.yml`:**
+  - il job `backend` gira in matrice su SQLite e su PostgreSQL 16;
+  - il job `frontend` esegue Vitest;
+  - la copertura pcov è calcolata sulla gamba SQLite e finisce nel riepilogo
+    della run, senza soglia.
+- **`lint.yml`:** esegue `pint --test`, `prettier --check` ed
+  `eslint .` senza correggere nulla.
+
+*Fuso (D36)*
+- `config/database.php` fissa `UTC` sulla connessione pgsql.
+- `TimezoneConventionTest` contiene quattro test, tra cui il test bug.
+- **Misurato:** su un PostgreSQL con fuso predefinito `Europe/Rome`, senza il
+  `UTC` falliscono solo tre dei test nuovi. Oggi il resto della suite non
+  dipende dal fuso della sessione.
+
+*Verifiche*
+- Suite completa (306 test) verde su SQLite e su PostgreSQL 16 locale, con
+  fuso predefinito `Europe/Rome`.
+- Vitest: 33 test verdi.
+- Pint, Prettier ed ESLint puliti.
+- **Prova di rottura, in locale.** Ho introdotto un test rotto, un `.vue` non
+  formattato con una variabile inutilizzata e un PHP non formattato. Ogni
+  comando della CI esce con un codice diverso da 0:
+  - PHPUnit su entrambi i motori;
+  - `pint --test`;
+  - `prettier --check`;
+  - `eslint .`.
+- **Immagine Postgres.** Con `TZ=Europe/Rome`, `postgres:16` parte davvero con
+  quel fuso predefinito: è ciò che la CI presuppone.
+- La formattazione non ha cambiato gli import (controllati file per file) e la
+  build passa.
+
+*Deviazioni dal piano*
+1. **Formattazione:** i file da formattare erano 23, non 47.
+2. **Trigger della CI.** I workflow girano a ogni push su qualunque branch,
+   non solo su `main` e `develop`. Senza PR (§4), la CI non sarebbe mai
+   partita sul branch di lavoro.
+3. **PostgreSQL in CI con fuso predefinito `Europe/Rome`.** Lo imposto di
+   proposito, con un passo che lo controlla: così il `UTC` della connessione
+   è provato, non presunto. Anche il database di test locale è impostato su
+   `Europe/Rome`.
+4. **`TimezoneConventionTest`, test in più.** Controlla il valore grezzo
+   salvato (`19:00:00+00` su PostgreSQL) e il fuso della sessione: sono i
+   test che falliscono senza `UTC`. Il confronto in SQL è fatto con il
+   `now()` di PHP, che viene passato come ora locale. Il test passa con
+   qualunque fuso della sessione: documenta la convenzione. Il `now()` del
+   database, invece, non segue l'ora locale e non va usato.
+5. **Vitest** gira in un job a parte, una volta sola, invece che in ogni gamba
+   della matrice.
+6. **Script `lint:check`** (`eslint .`), simmetrico a `format:check`. Nel
+   lint ogni controllo gira anche se il precedente è fallito, così una run li
+   riporta tutti. Gli altri ritocchi:
+   - permessi del workflow ridotti a lettura;
+   - tolto l'auto-commit commentato;
+   - `npm ci` al posto di `npm install`;
+   - `CLAUDE.md` riporta i comandi per PostgreSQL e quelli di sola verifica.
+7. **La condizione sulla query 6 di S.1 è caduta:** la produzione è vuota
+   (S.1).
+
+*Copertura di partenza (SQLite):* righe 90,35%, metodi 73,89%, classi 40,70%.
+
+*Non verificato*
+- **La prova di rottura sulla CI di GitHub.** Richiede di pushare un commit
+  rotto, e il branch di lavoro è l'unico su cui posso pushare. La prova si fa
+  su un branch usa e getta, poi lo si cancella.
+- **Neon.** Con Neon attraverso il pooler, il `SET` di sessione potrebbe non
+  valere per tutte le transazioni. Se si usa Neon, il suo fuso predefinito va
+  controllato con la query 6 di S.1.
+
+**Il piano originale**
 
 - `tests.yml`:
   - matrice SQLite e PostgreSQL 16 (service container);
@@ -1923,6 +1999,8 @@ Stato al 16 ottobre 2026.
 - registrazione chiusa (S.2a);
 - produzione vuota (S.1, 3/12/2026): le query diagnostiche non servono e D36
   non richiede migrazioni;
+- CI su SQLite e PostgreSQL, Vitest e lint bloccante a ogni push, connessione
+  PostgreSQL fissata su UTC (0.1);
 - credenziali tra associazioni (S.2b);
 - volume per gli allegati e backup notturni (S.3): prima del deploy,
   scegliere `BACKUP_DIR` su un altro disco e crearci `.fieste-backups`.
