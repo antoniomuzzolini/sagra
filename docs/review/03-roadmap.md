@@ -805,9 +805,120 @@ step.
 *Completato quando* un commit di prova con un test rotto, uno non formattato
 e uno con un errore ESLint fa fallire la CI, su entrambi i motori.
 
-### 0.2 — Isolamento tra tenant
+### 0.2 — Isolamento tra tenant ✔ fatto (3/12/2026)
 
 ADR-003 · Dipende da: 0.1 · Stima: 1 giorno
+
+**Esito.** Nessuna fuga trovata: ogni rotta e ogni endpoint rifiuta i dati di
+un'altra associazione, e i dati del tenant A restano identici. Per questo non
+c'è nessun `test_bug_`. Lo step aggiunge solo test (237, in
+`tests/Feature/Tenancy/`), quindi non c'è nessun deploy da fare.
+
+*Fixture (`TwoTenants`)*
+- Due associazioni complete, A e B. Ognuna ha:
+  - le persone dei tre ruoli, più un candidato in attesa;
+  - un evento corrente con tutti i moduli attivi, così un modulo spento non
+    risponde 404 al posto del controllo sul tenant;
+  - un record di ogni tipo che una rotta può indirizzare: turno, iscrizione,
+    ruolo, prodotto, cassa, ordine, riga, fornitore, fornitura e allegato con
+    il suo file.
+- Ogni campo di testo porta il marcatore del tenant (`mrka`, `mrkb`).
+- **Lo snapshot del tenant A** contiene le righe complete di ogni tabella con
+  `tenant_id`. Le tabelle si leggono dallo schema, quindi una tabella nuova
+  entra da sola. In più contiene:
+  - la riga del tenant;
+  - i menu delle sue casse (`product_till`);
+  - le sottoscrizioni push delle sue persone;
+  - i file degli allegati, con il loro md5.
+
+*`CrossTenantMatrixTest` (231 test)*
+- **Copertura delle rotte.** Le 48 rotte si leggono dal router, tolte quelle a
+  token (join, magic link, reset, verifica email) e quelle dello storage
+  locale di Laravel. Una rotta nuova senza una voce nella matrice fa fallire
+  il test.
+- **Organizzatore di B:** 404 su tutte le 48 rotte.
+- **Responsabile di B:** 403 su 24 rotte e 404 sulle altre 24. Le 404 sono le
+  rotte di `me/`, cassa e forniture, più le due rotte dei turni per giorno.
+  Il 10 può spostare dei 403 a 404, per questo il test accetta entrambi.
+- **Volontario di B:** 403 su 36 rotte e 404 su 12.
+- **Controllo positivo.** La stessa richiesta, fatta dalla persona di A che la
+  usa davvero, passa (non 403, 404 o 405, nessun errore di validazione).
+  Quindi il rifiuto per B viene dal controllo sul tenant, non da un URL o da un
+  body sbagliati.
+- **Id nel body.** I casi sono 18, su 15 endpoint, e per ognuno lo stesso body
+  con un id di B passa:
+  - 404 per i `person_id` (nomina di un responsabile e assegnazione di un
+    turno);
+  - errore di validazione sul campo per gli altri:
+    - `sub_area_id` dei turni (`areas/` e `me/`);
+    - `area_id` e `sub_area_id` di prodotti, forniture e casse;
+    - `supplier_id`;
+    - il menu della cassa;
+    - `till_id` della cassa corrente;
+    - `product_id` delle righe d'ordine.
+- **`POST /current-event`** con l'evento di A dà 403 e lascia la sessione
+  vuota. Con il proprio evento, la stessa richiesta passa.
+- In ogni caso di rifiuto, lo snapshot di A è identico prima e dopo.
+- Un test controlla lo snapshot stesso: contiene ogni tipo di record e vede una
+  modifica.
+
+*`ListingIsolationTest` (4 test)*
+- Per ognuno dei tre ruoli di B si aprono tutte le pagine GET autenticate
+  senza id, lette dal router: una pagina nuova è coperta da subito.
+- Nessuna pagina contiene il marcatore di A né i suoi numeri di telefono, né
+  risponde 500.
+- Per ogni ruolo c'è un elenco minimo di pagine che devono aprirsi con 200: un
+  ruolo che di colpo ne vede meno non testerebbe più nulla.
+- **Controllo positivo.** Il marcatore compare dove i dati sono propri.
+
+*`CrossTenantByDesignTest` (2 test)*
+- `shifts:send-reminders` raggiunge i volontari di entrambe le associazioni
+  in un solo giro e segna `reminded_at` su entrambe le iscrizioni.
+- I responsabili di A e di B confermano ognuno il proprio candidato, e la
+  conferma va in coda (`queue.default=database`). Poi si azzera lo stato della
+  richiesta e si asserisce `auth()->guest()`. Due `queue:work --once`
+  consegnano le due email, senza job falliti. Ogni email contiene l'area e
+  l'evento della propria associazione e nessun marcatore dell'altra.
+
+*Verifiche*
+- Suite completa (552 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito.
+- **Mutazioni.** Ogni test nuovo è stato provato contro una rottura del codice,
+  poi annullata:
+  - `authorizeTenant()` che non controlla nulla: falliscono 26 rotte su 48
+    per l'organizzatore di B;
+  - la regola di validazione del fornitore senza il tenant: falliscono i 2
+    casi con `supplier_id`;
+  - l'elenco delle persone senza il filtro sul tenant: `/people` mostra
+    `mrka` all'organizzatore di B;
+  - il promemoria limitato a una sola associazione: manca il promemoria per
+    il volontario dell'altra;
+  - una notifica che richiede una persona autenticata: il job fallisce nel
+    worker.
+- **Da sapere per il 10.3.** Uno scope globale "chiuso" su `Area` (filtro sul
+  tenant della persona autenticata, `null` da ospite) rompe già la fixture:
+  le factory di `SubArea` e `Shift` leggono l'area padre per ricavare il
+  `tenant_id`, senza nessuna persona autenticata. La "strategia per factory e
+  `TestCase`" del 10.3 deve coprire anche `TwoTenants`.
+
+*Deviazioni dal piano*
+1. **Id nel body: 18 casi su 15 endpoint, non 6.** Ho cercato nei controller
+   ogni id che arriva dal body. Per i `person_id` il rifiuto è un 404, non un
+   errore di validazione: lo fa il controllo esplicito del controller.
+2. **Il volontario come terzo ruolo** nella matrice, oltre a organizzatore e
+   responsabile.
+3. **Controlli positivi.** Ogni rotta e ogni body rifiutati sono provati anche
+   nel caso che deve passare. Senza questi controlli un 404 dovuto a un URL
+   sbagliato sembrerebbe un rifiuto corretto.
+4. **Snapshot a righe complete** invece dei conteggi e di alcuni campi
+   chiave, con un test che lo controlla.
+5. **Rotte e pagine lette dal router**, con un test che fallisce se una rotta
+   con id non è nella matrice.
+6. **Si cerca il marcatore in tutta la risposta**, non solo nelle props. Le
+   props di Inertia sono nell'HTML della pagina, quindi il controllo è più
+   largo, non diverso.
+
+**Il piano originale**
 
 - `tests/Feature/Tenancy/CrossTenantMatrixTest.php`, con data provider sulle
   48 rotte con un id e sui 6 endpoint con l'id nel body:
