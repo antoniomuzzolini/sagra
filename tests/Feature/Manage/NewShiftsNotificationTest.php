@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Manage;
 
+use App\Enums\Module;
 use App\Enums\SignupStatus;
 use App\Models\Area;
 use App\Models\Event;
@@ -187,5 +188,24 @@ class NewShiftsNotificationTest extends TestCase
         $this->createShift();
 
         Notification::assertNothingSent();
+    }
+
+    /**
+     * An edition with the shifts module off (a cash-desk-only event) still
+     * nudges the area's volunteers: D24 wants the flag to silence it.
+     *
+     * @see docs/review/03-roadmap.md step 1.6
+     */
+    #[DataProvider('entries')]
+    public function test_bug_adr006_new_shifts_ignore_the_shifts_module(string $who, string $route)
+    {
+        $this->enter($who, $route);
+        Notification::fake();
+        $volunteer = $this->areaVolunteer();
+        $this->area->event->update(['enabled_modules' => [Module::Orders->value]]);
+
+        $this->createShift();
+
+        Notification::assertSentTo($volunteer, NewShiftsAvailable::class);
     }
 }

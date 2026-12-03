@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Enums\Module;
 use App\Models\Person;
 use App\Models\Shift;
 use App\Models\ShiftSignup;
@@ -119,5 +120,32 @@ class ShiftReminderTest extends TestCase
         $this->artisan('shifts:send-reminders');
 
         Notification::assertNothingSent();
+    }
+
+    /**
+     * An edition with the shifts module off still reminds its assigned
+     * people: D24 wants the flag to silence the automatic notifications.
+     *
+     * @see docs/review/03-roadmap.md step 1.6
+     */
+    public function test_bug_adr006_reminders_ignore_the_shifts_module()
+    {
+        Notification::fake();
+
+        $shift = Shift::factory()->create([
+            'starts_at' => now()->addHours(20),
+            'ends_at' => now()->addHours(24),
+        ]);
+        $shift->area->event->update(['enabled_modules' => [Module::Orders->value]]);
+        $person = Person::factory()->create([
+            'tenant_id' => $shift->tenant_id,
+            'phone' => null,
+            'email' => 'maria@example.com',
+        ]);
+        ShiftSignup::factory()->assigned()->for($shift)->for($person)->create();
+
+        $this->artisan('shifts:send-reminders')->assertSuccessful();
+
+        Notification::assertSentTo($person, ShiftReminder::class);
     }
 }

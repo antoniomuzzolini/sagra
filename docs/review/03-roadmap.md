@@ -1390,9 +1390,134 @@ provider: nel 9.3 si toglie quella riga, non i metodi.
 *Completato quando* il commit contiene la checklist dei 20 metodi originali,
 ognuno con il suo duplicato verde.
 
-### 0.6 — Contratto con il frontend, moduli, architettura
+### 0.6 — Contratto con il frontend, moduli, architettura ✔ fatto (3/12/2026)
 
 ADR-005, ADR-006 · Dipende da: 0.1 · Stima: 0,5 giorni
+
+**Esito.** Lo step aggiunge solo test (36, da 1038 a 1074), quindi non c'è
+nessun deploy da fare. I bug congelati sono 3, come da piano:
+- uno in `SharedPropsTest`, provato su 4 pagine;
+- uno in `ShiftReminderTest`;
+- uno in `NewShiftsNotificationTest`, sui tre ingressi.
+
+*`SharedPropsTest` (15 test)*
+- **`auth.role` per attore:**
+  - volontario, responsabile e organizzatore;
+  - l'organizzatore che è anche responsabile resta `organizer`;
+  - l'ex responsabile, che ha un ruolo solo nell'edizione passata, resta
+    `manager` (D27);
+  - l'ospite ha `auth.user` e `auth.role` nulli.
+- **Forma di `auth.user`:** le 12 chiavi esatte di oggi, cioè il modello
+  `Person` meno `$hidden`. Senza `password` né `remember_token`.
+- **`test_bug_adr010_auth_user_leaks_tenant_invite_token`**, su 4 pagine:
+  volontario su `/me`, responsabile su `/me`, `/forniture` e
+  `/manage/shifts`. Quelle pagine leggono `$person->tenant`. La relazione
+  resta caricata sulla persona autenticata, e `auth.user` la serializza con
+  `invite_token` e `settings`.
+- Ogni richiesta autentica una copia fresca della persona, come fa il guard
+  di sessione. Riusare l'istanza della factory porterebbe le relazioni
+  caricate da una richiesta precedente e perderebbe le colonne che la factory
+  non imposta: la prima sonda ci era cascata.
+
+*`CurrentEventResolutionTest` (10 test, orologio fermo)*
+- **`options`:**
+  - l'organizzatore vede tutte le edizioni del tenant, dalla più vecchia, con
+    quelle senza fasi in coda;
+  - il responsabile vede solo quelle in cui ha un ruolo, una volta sola anche
+    con due aree;
+  - il volontario non ha opzioni, e `resolve` dà `null`.
+- **`resolve`:**
+  - vince la scelta in sessione, finché è tra le opzioni;
+  - una scelta fuori dalle opzioni (edizione senza ruolo, altro tenant, id
+    inesistente) ricade sull'edizione più vicina;
+  - vince la prima edizione non ancora finita, e una che finisce oggi conta
+    come non finita;
+  - se sono tutte finite, vince l'ultima;
+  - un'edizione senza fasi non finisce mai;
+  - l'ex responsabile ricade ancora sulla sua edizione passata (lo limiterà
+    il 9.4).
+
+*`tests/Feature/Architecture/` (7 test)*
+- **`Modules`:** la mappa delle classi di ogni modulo verticale (Forniture,
+  Ordini) e delle pagine del modulo di base (Turni: solo
+  `ShiftManagementController`, per D24). Non c'è ancora un namespace di
+  modulo, quindi la mappa è l'unico posto che lo dice. Tiene il posto del
+  registro rinviato da D42.
+- **`ModuleRoutesTest`**, sulla tabella reale delle rotte:
+  - ogni modulo dell'enum è nella mappa;
+  - ogni rotta di un controller di modulo ha esattamente il suo
+    `module:<chiave>`, e ogni modulo ha almeno una rotta;
+  - ogni `module:<chiave>` sta su un controller di quel modulo.
+- **`CoreModuleBoundaryTest`** scandisce `app/` con il tokenizer di PHP
+  (commenti e stringhe esclusi). Confronta i nomi delle classi di modulo
+  trovati nei file del core con l'elenco esplicito delle violazioni note,
+  che oggi è una sola: `Tenant.php → Supplier` (`Tenant::suppliers()`,
+  ADR-006). Il test fallisce anche quando una violazione nota sparisce:
+  l'elenco può solo accorciarsi. Un secondo test verifica che la mappa punti
+  a file reali.
+- **`FrontendRouteNamesTest`**: ogni `route('…')` in `resources/js` (test e
+  tipi esclusi) esiste. `@routes` è senza filtri, quindi esistere in Laravel
+  equivale ad arrivare al browser. Oggi le chiamate sono più di 50. Anche una
+  chiamata con un nome non letterale fa fallire il test. La scansione è
+  sull'intero file, perché Prettier può andare a capo dopo `route(`.
+
+*Test bug dei moduli (4 casi)*
+- `ShiftReminderTest::test_bug_adr006_reminders_ignore_the_shifts_module`.
+- `NewShiftsNotificationTest::test_bug_adr006_new_shifts_ignore_the_shifts_module`,
+  sui tre ingressi del provider.
+
+*Verifiche*
+- Suite completa (1074 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito. Tra i due motori le asserzioni differiscono solo in
+  `TimezoneConventionTest`, che ha già un ramo per motore.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - `role()` controlla il responsabile prima dell'organizzatore: fallisce
+    "organizzatore e responsabile";
+  - `phone` in `$hidden`: falliscono i test sulla forma;
+  - "finisce oggi" contato come finito, sessione ignorata, edizioni senza
+    fasi in testa, ultima passata sostituita dalla prima: fallisce ognuna la
+    sua regola;
+  - il gruppo delle Forniture senza `module:supplies`: fallisce la prima
+    direzione di `ModuleRoutesTest`;
+  - `module:orders` sul gruppo `manage`: fallisce la seconda;
+  - `Event::orders()` con `Order::class`: fallisce il confine;
+  - `Supplier::class` in `Tenant` scritto come stringa: il confine fallisce
+    per la voce nota che non serve più;
+  - `route('tills.menuu')` e `route(menuRoute)` in `Cassa.vue`: falliscono i
+    due test sul frontend.
+- **Correzioni simulate.** `tenant` in `$hidden` (al posto dello step 7):
+  falliscono i 4 casi del test bug, e i test sulla forma restano verdi. I
+  promemoria e il notifier saltano gli eventi con `shifts` spento (al posto
+  dell'1.6): falliscono solo i test bug.
+- **Mutazione equivalente:** togliere `distinct()` da `options` non cambia
+  nulla, perché `whereIn` deduplica già gli id. Il test delle due aree resta
+  verde, ed è corretto così.
+- **Limite noto del confine:** un nome di classe di modulo scritto in una
+  stringa (`hasMany('App\Models\Supplier')`) sfugge alla scansione.
+
+*Per lo step 7*
+- La fuga del token tocca 4 pagine, ma la causa è una sola. I campi espliciti
+  di `auth.user` la chiudono tutta; la correzione non va fatta pagina per
+  pagina. La forma di oggi è nel test sulle 12 chiavi, che lo step 7
+  sostituisce.
+
+*Deviazioni dal piano*
+1. **Una mappa dei moduli condivisa** (`tests/Feature/Architecture/Modules.php`)
+   per `ModuleRoutesTest` e `CoreModuleBoundaryTest`. Il piano non diceva
+   come riconoscere una "rotta di modulo" senza un namespace di modulo.
+2. **Il confine riguarda solo Forniture e Ordini.** Per D24 i Turni sono un
+   modulo di base: il core può dipenderne, e il flag nasconde solo
+   `manage/shifts`.
+3. **`CurrentEventResolutionTest` sta in `tests/Feature/`**, accanto a
+   `CurrentEventTest`, e chiama `CurrentEvent` direttamente: le pagine che lo
+   usano sono già coperte da `CurrentEventTest`.
+4. **I test bug dei moduli stanno nei file delle funzioni che toccano**
+   (`ShiftReminderTest` e `NewShiftsNotificationTest`). Il secondo segue il
+   provider dei tre ingressi dello 0.5.
+5. **`FrontendRouteNamesTest` fallisce anche sui nomi non letterali**, che
+   altrimenti sfuggirebbero al controllo.
+
+**Il piano originale**
 
 - `SharedPropsTest`:
   - `auth.role` per attore. L'ex responsabile resta `manager`, una
