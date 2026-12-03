@@ -12,7 +12,6 @@ use App\Models\Shift;
 use App\Models\ShiftSignup;
 use App\Models\Tenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Password;
 use Tests\TestCase;
 
 class ManagePeopleTest extends TestCase
@@ -156,7 +155,11 @@ class ManagePeopleTest extends TestCase
 
         $response->assertSessionHasNoErrors()->assertSessionHas('accountInvite');
         $this->assertStringContainsString('reset-password', session('accountInvite')['url']);
-        $this->assertDatabaseHas('password_reset_tokens', ['email' => 'bea@example.com']);
+        // The link is bound to the person and carries no email (see Person).
+        $this->assertStringNotContainsString('bea@example.com', session('accountInvite')['url']);
+        $this->assertDatabaseHas('password_tokens', ['person_id' => $person->id]);
+        // It travels by WhatsApp like a magic link, so it lasts as long (D17).
+        $this->assertTrue($person->passwordTokens()->first()->expires_at->isAfter(now()->addDays(6)));
     }
 
     public function test_a_contactless_person_needs_an_email_to_get_an_account()
@@ -186,7 +189,7 @@ class ManagePeopleTest extends TestCase
 
         // The token is what the invite's set-password link carries (the invite
         // endpoint itself is covered above).
-        $token = Password::broker('people')->createToken($person);
+        $token = $person->createPasswordToken();
 
         // The invited person opens the link as a guest and picks a password.
         $this->post('/reset-password', [
@@ -216,7 +219,7 @@ class ManagePeopleTest extends TestCase
         // The invited person acts in a fresh guest session.
         $this->app['auth']->forgetGuards();
 
-        $token = Password::broker('people')->createToken($person->fresh());
+        $token = $person->fresh()->createPasswordToken();
         $this->post('/reset-password', [
             'token' => $token,
             'email' => 'bea@example.com',

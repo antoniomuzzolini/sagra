@@ -2,7 +2,6 @@
 
 namespace App\Http\Requests\Auth;
 
-use App\Support\Credentials;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -54,9 +53,13 @@ class LoginRequest extends FormRequest
     {
         $this->ensureIsNotRateLimited();
 
-        // Only people holding a password, the oldest first (D25): the same
-        // email may sit, without a password, in other associations.
-        $credentials = [...$this->only('email', 'password'), Credentials::forLogin()];
+        // Emails are unique per tenant, but an account's (a person with a
+        // password) is unique system-wide: look only among accounts, so a
+        // passwordless volunteer elsewhere with the same email never shadows it.
+        $credentials = [
+            ...$this->only('email', 'password'),
+            fn ($query) => $query->whereNotNull('password'),
+        ];
 
         if (! Auth::attempt($credentials, $this->boolean('remember'))) {
             RateLimiter::hit($this->throttleKey());

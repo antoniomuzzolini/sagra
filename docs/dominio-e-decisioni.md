@@ -63,7 +63,7 @@ maintainer.
 | D22 | **Il 2027 è una stagione pilota** con 1-5 associazioni accompagnate. Registrazione pubblica **chiusa** (flag `REGISTRATION_ENABLED`, spento di default); le associazioni entrano con un invito monouso. Oggi non ci sono associazioni esterne. | ADR-003, ADR-006, ADR-010 (perimetro) | ✔ confermata (16/10/2026); registrazione chiusa fatta (S.2a) | S.2a, 8.0, 8, §9 |
 | D23 | **Use-case-first** al posto di API-first. Ogni mutazione con effetti collaterali o con più ingressi passa da una Action, che riceve l'attore e verifica l'autorizzazione d'ingresso. D12 (MCP in Python) sospesa. | Regola 4 «API-first» del `CLAUDE.md` originale (`docs/review/CLAUDE.original.md`), D5 (parte API), D12 | default | 1.4, 1.7, 4.1, 5.4, 9, 11 |
 | D24 | **I Turni sono un modulo di base.** Il flag per evento nasconde l'interfaccia **e** silenzia le notifiche automatiche. | D21 (parte Turni) | default | 1.6 |
-| D25 | **Credenziali globali.** Un'email associata a una password è unica su tutta l'istanza; l'anagrafica resta per tenant. Il **login** considera solo le righe con password, ordinate per id. **Recupero e reset preferiscono** la riga con password senza escludere le altre, perché l'invito imposta la prima password. L'**invito account** rifiuta un'email presente in qualunque altro tenant, con o senza password, finché il token resta legato all'email. Per lo stesso motivo **chi ha una password** non può passare a un'email presente in un altro tenant (S.2b). **Limite noto:** un volontario presente in più associazioni con la stessa email non può ricevere un invito account, e chi ha una password non può prendere un'email che altrove usa un omonimo senza password (fino ad ADR-004 C). | ADR-004 D, corretta | default; codice fatto (S.2b, 16/10/2026), deploy da fare | S.2b, 6 |
+| D25 | **Credenziali globali.** Un'email appartiene al massimo a **un account** (persona con password) su tutta l'istanza: lo garantisce l'indice parziale `people_account_email_unique`. L'anagrafica resta per tenant, e i volontari senza password possono avere la stessa email in più associazioni. I token di set-password e di reset sono legati alla **persona** (tabella `password_tokens`, con hash), non all'email. **Login, password dimenticata e conferma password** considerano solo gli account. Un'email che appartiene già a un altro account viene rifiutata in tre casi: dall'invito account, dal cambio d'email di chi ha una password e da un link di set-password che la reclama dopo che un altro account l'ha presa. **Limite noto:** la stessa email non può avere un account in due associazioni (fino ad ADR-004 C). | ADR-004 D, corretta | default; codice fatto (S.2b, 3/12/2026), deploy da fare | S.2b, 6 |
 | D26 | **Accesso per ruolo.** **Responsabili e organizzatori** entrano con invito, completano la registrazione con una password e poi fanno login (il D19 originale; l'invito account esiste già). **I volontari** restano con il link magico. Per nominare un responsabile serve l'email; chi ha un ruolo o una password non riceve link magici. | D19 | ✔ confermata (16/10/2026) | 1.9, 7, 9.4 |
 | D27 | **Ruolo per edizione.** Dà accesso operativo finché l'edizione non è conclusa, più **30 giorni** (per le fatture che arrivano dopo la sagra). Dopo, l'edizione resta in **sola lettura** per chi vi ha avuto un ruolo: Panoramica, Calendario, Volontari dell'edizione (contatti mascherati), Gestione turni senza azioni, senza elenco di tutte le persone e senza link d'invito, Forniture senza scrittura. Cassa e Comande rispondono 403. `auth.role` resta `manager`. Le Policy controllano l'evento del **record**, non quello della sessione. Tabella completa nello step 9.4. | ADR-005, domanda 9 | default | 0.3, 9.4 |
 | D28 | **Reparto stabile per tenant** (`departments`) per appartenenza, notifiche e replica. Ruoli e roster restano per edizione. Il roster del responsabile mostra anche i **veterani del reparto delle ultime 3 edizioni**, con i contatti mascherati. | ADR-007, domanda 10 | default | 5 |
@@ -113,8 +113,19 @@ Realizzato come da piano, con questi affinamenti (fonte di verità = codice):
   Login role-aware: organizzatore → dashboard, altri → `/me`. *(Dopo D20 i
   responsabili atterrano su `/manage/overview`.)*
 - **Invito account**: `POST people/{person}/account-invite` genera un link
-  di set-password (broker `people`), condivisibile via email/WhatsApp/copia
-  come il magic link. L'email è obbligatoria (chiave dell'account).
+  di set-password, condivisibile via email/WhatsApp/copia come il magic
+  link (scadenza 7 giorni). L'email è obbligatoria (chiave dell'account).
+- **Email degli account unica in tutto il sistema** (fix di sicurezza,
+  dicembre 2026): l'email è unica per tenant, ma login e reset cercano per
+  email in tutti i tenant. Quindi: (1) i token di set-password/reset sono
+  legati alla **persona** (tabella `password_tokens`, hash come i magic
+  link), non all'email: il broker email-based di Laravel permetteva a un
+  organizzatore di un altro tenant di impostare la password di una persona
+  con la stessa email; (2) un'email può appartenere a **un solo account**
+  (persona con password) in tutto il sistema — indice parziale
+  `people_account_email_unique`; i volontari senza password possono
+  condividerla tra tenant; (3) login, "password dimenticata" e conferma
+  password considerano solo gli account.
 - **`assigned_by`** ora riferisce `people` (non più `users`).
 - **Iscrizione universale**: le rotte di iscrizione sono sotto `auth`, quindi
   ogni ruolo (organizzatore incluso) può iscriversi ai turni.
@@ -127,8 +138,8 @@ Realizzato come da piano, con questi affinamenti (fonte di verità = codice):
   `/me`, che chiedono solo `auth` (lo scope sulle aree è nei controller).
   Anche «magic link per chi no» non è esclusivo: il recupero da `/recover`
   (`RecoveryController`) manda un link magico a chiunque abbia quell'email,
-  password o ruolo compresi, e da «password dimenticata» chiunque abbia
-  un'email può darsi una password. D26 conferma l'obiettivo (chi ha un ruolo
+  password o ruolo compresi. «Password dimenticata», invece, raggiunge solo
+  chi ha già una password (D25). D26 conferma l'obiettivo (chi ha un ruolo
   o una password non riceve link magici). Lo step 1.9 della roadmap chiude la
   nomina e i link generati dal gestore (`PersonController::magicLink`,
   `ManagerPeopleController`); il recupero da `/recover` non è tra i suoi

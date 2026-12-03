@@ -3,11 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Person;
-use App\Support\Credentials;
 use App\Support\PersonRoster;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -67,6 +65,7 @@ class PersonController extends Controller
         $this->authorizeTenant($request, $person);
 
         $person->magicLinks()->delete();
+        $person->passwordTokens()->delete();
         $person->delete();
 
         return back();
@@ -98,9 +97,7 @@ class PersonController extends Controller
      * person the organizer wants to give a password login) get a
      * set-password link. Like magic links, it's returned once for the
      * organizer to hand over by any channel — email, WhatsApp or copy.
-     * An account is keyed by email, so one is required, and it must not be
-     * used in any other association (D25): the set-password token carries
-     * only the email, so its reset could land on that other person.
+     * An account is keyed by email, so one is required.
      */
     public function accountInvite(Request $request, Person $person): RedirectResponse
     {
@@ -120,17 +117,24 @@ class PersonController extends Controller
             'email.unique' => 'C\'è già una persona con questa email.',
         ]);
 
-        // The stored email counts too when the body has none.
-        if (Credentials::emailUsedElsewhere($data['email'] ?? $person->email, $person->tenant_id)) {
-            throw ValidationException::withMessages(['email' => Credentials::EMAIL_TAKEN]);
-        }
-
         if (! empty($data['email'])) {
-            $person->update(['email' => $data['email']]);
+            $person->email = $data['email'];
         }
 
-        $token = Password::broker('people')->createToken($person);
-        $url = route('password.reset', ['token' => $token, 'email' => $person->email]);
+        // Login is by email across tenants: the email must not already hold
+        // an account, here or in another association.
+        if ($person->emailHeldByAnotherAccount()) {
+            throw ValidationException::withMessages([
+                'email' => 'Questa email è già usata da un altro account.',
+            ]);
+        }
+
+        $person->save();
+
+        // The link travels by WhatsApp or copy-paste like a magic link, so it
+        // gets the same lifetime (D17); the token is bound to this person.
+        $token = $person->createPasswordToken(now()->addDays(7));
+        $url = route('password.reset', ['token' => $token]);
 
         return back()->with('accountInvite', [
             'personId' => $person->id,
@@ -164,11 +168,12 @@ class PersonController extends Controller
                 'nullable', 'string', 'max:30', 'required_without:email',
                 Rule::unique('people')->where('tenant_id', $tenantId)->ignore($person)->withoutTrashed(),
             ],
-            'email' => [
+            'email' => array_filter([
                 'nullable', 'email', 'max:255', 'required_without:phone',
                 Rule::unique('people')->where('tenant_id', $tenantId)->ignore($person)->withoutTrashed(),
-                Credentials::emailRule($person),
-            ],
+                // An account's email is its login, unique across tenants.
+                $person?->password ? Person::uniqueAccountEmailRule($person) : null,
+            ]),
         ], [
             'name.required' => 'Il nome è obbligatorio.',
             'phone.required_without' => 'Serve almeno un contatto: telefono o email.',

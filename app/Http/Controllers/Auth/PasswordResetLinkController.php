@@ -3,10 +3,10 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
-use App\Support\Credentials;
+use App\Models\Person;
+use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -24,7 +24,11 @@ class PasswordResetLinkController extends Controller
     }
 
     /**
-     * Handle an incoming password reset link request.
+     * Email a reset link to the account holding this email, if any.
+     *
+     * Only people with a password have an account (D19); passwordless
+     * volunteers, who may share the email across tenants, recover access
+     * through a magic link instead. The response never says which case it was.
      *
      * @throws ValidationException
      */
@@ -34,11 +38,19 @@ class PasswordResetLinkController extends Controller
             'email' => 'required|email',
         ]);
 
-        // The person holding a password, if any, not just the first row with
-        // that email: it may be in another association (D25).
-        Password::sendResetLink(
-            [...$request->only('email'), Credentials::forReset()]
-        );
+        $person = Person::query()
+            ->where('email', mb_strtolower(trim($request->email)))
+            ->whereNotNull('password')
+            ->first();
+
+        // At most one link a minute per account, as Laravel's broker did.
+        $recentlySent = $person?->passwordTokens()
+            ->where('created_at', '>', now()->subMinute())
+            ->exists();
+
+        if ($person && ! $recentlySent) {
+            $person->notify(new ResetPassword($person->createPasswordToken()));
+        }
 
         return back()->with('status', __('A reset link will be sent if the account exists.'));
     }

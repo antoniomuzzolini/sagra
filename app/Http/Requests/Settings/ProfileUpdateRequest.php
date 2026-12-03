@@ -2,7 +2,7 @@
 
 namespace App\Http\Requests\Settings;
 
-use App\Support\Credentials;
+use App\Models\Person;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -29,7 +29,7 @@ class ProfileUpdateRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:255'],
-            'email' => [
+            'email' => array_filter([
                 'required',
                 'string',
                 'lowercase',
@@ -38,8 +38,9 @@ class ProfileUpdateRequest extends FormRequest
                 Rule::unique('people', 'email')
                     ->where('tenant_id', $this->user()->tenant_id)
                     ->ignore($this->user()->id),
-                Credentials::emailRule($this->user()),
-            ],
+                // An account's email is its login, unique across tenants.
+                $this->user()->password ? Person::uniqueAccountEmailRule($this->user()) : null,
+            ]),
         ];
     }
 }

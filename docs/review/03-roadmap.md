@@ -45,7 +45,7 @@ dell'altra associazione.
 L'ADR-004 stimava "ore" per la sua raccomandazione D (indice unico parziale),
 ma D **non chiude** nessuna di queste strade. Il problema vale per il SaaS e
 anche per ogni istanza self-hosted, perché la registrazione è aperta ovunque.
-Sono gli step **S.2a** (registrazione chiusa, già fatto) e **S.2b** (credenziali, fatto il 16/10/2026, deploy da fare).
+Sono gli step **S.2a** (registrazione chiusa, già fatto) e **S.2b** (credenziali, fatto: versione finale del 3/12/2026, deploy da fare).
 
 ### 1.2 "Accetto tutto" non decide quello che gli ADR lasciavano condizionale
 
@@ -185,7 +185,7 @@ usa: cambiarne uno tocca solo gli step indicati. Lo step **D** le trascrive in
 | D22 | **Il 2027 è una stagione pilota** con 1-5 associazioni accompagnate. Registrazione pubblica **chiusa** (flag `REGISTRATION_ENABLED`, spento di default); le associazioni entrano con un invito monouso. **✔ confermata** (16/10/2026). Oggi non ci sono associazioni esterne. | ADR-003, ADR-006, ADR-010 (perimetro) | S.2a, 8.0, 8, §9 |
 | D23 | **Use-case-first** al posto di API-first. Ogni mutazione con effetti collaterali o con più ingressi passa da una Action, che riceve l'attore e verifica l'autorizzazione d'ingresso. D12 (MCP in Python) sospesa. | Regola 4, D5 (parte API), D12 | 1.4, 1.7, 4.1, 5.4, 9, 11 |
 | D24 | **I Turni sono un modulo di base.** Il flag per evento nasconde l'interfaccia **e** silenzia le notifiche automatiche. | D21 (parte Turni) | 1.6 |
-| D25 | **Credenziali globali.** Un'email associata a una password è unica su tutta l'istanza; l'anagrafica resta per tenant. Il **login** considera solo le righe con password, ordinate per id. **Recupero e reset preferiscono** la riga con password senza escludere le altre, perché l'invito imposta la prima password. L'**invito account** rifiuta un'email presente in qualunque altro tenant, con o senza password, finché il token resta legato all'email. Per lo stesso motivo **chi ha una password** non può passare a un'email presente in un altro tenant (S.2b). **Limite noto:** un volontario presente in più associazioni con la stessa email non può ricevere un invito account, e chi ha una password non può prendere un'email che altrove usa un omonimo senza password (fino ad ADR-004 C). | ADR-004 D, corretta | S.2b, 6 |
+| D25 | **Credenziali globali.** Un'email appartiene al massimo a **un account** (persona con password) su tutta l'istanza: lo garantisce l'indice parziale `people_account_email_unique`. L'anagrafica resta per tenant, e i volontari senza password possono avere la stessa email in più associazioni. I token di set-password e di reset sono legati alla **persona** (tabella `password_tokens`, con hash), non all'email. **Login, password dimenticata e conferma password** considerano solo gli account. Un'email che appartiene già a un altro account viene rifiutata in tre casi: dall'invito account, dal cambio d'email di chi ha una password e da un link di set-password che la reclama dopo che un altro account l'ha presa. **Limite noto:** la stessa email non può avere un account in due associazioni (fino ad ADR-004 C). | ADR-004 D, corretta | S.2b, 6 |
 | D26 | **Accesso per ruolo** (✔ confermato il 16/10/2026). **Responsabili e organizzatori** entrano con invito, completano la registrazione con una password e poi fanno login (il D19 originale; l'invito account esiste già). **I volontari** restano con il link magico. Per nominare un responsabile serve l'email; chi ha un ruolo o una password non riceve link magici. | D19 | 1.9, 7, 9.4 |
 | D27 | **Ruolo per edizione.** Dà accesso operativo finché l'edizione non è conclusa, più **30 giorni** (per le fatture che arrivano dopo la sagra). Dopo, l'edizione resta in **sola lettura** per chi vi ha avuto un ruolo: Panoramica, Calendario, Volontari dell'edizione (contatti mascherati), Gestione turni senza azioni, senza elenco di tutte le persone e senza link d'invito, Forniture senza scrittura. Cassa e Comande rispondono 403. `auth.role` resta `manager`. Le Policy controllano l'evento del **record**, non quello della sessione. Tabella completa in 9.4. | ADR-005, domanda 9 | 0.3, 9.4 |
 | D28 | **Reparto stabile per tenant** (`departments`) per appartenenza, notifiche e replica. Ruoli e roster restano per edizione. Il roster del responsabile mostra anche i **veterani del reparto delle ultime 3 edizioni**, con i contatti mascherati. | ADR-007, domanda 10 | 5 |
@@ -352,66 +352,84 @@ nuovi, che falliscono sul codice precedente). Con una sola associazione in
 produzione, questo basta a chiudere la presa di controllo di §1.1, perché
 nessuno può creare la seconda.
 
-### S.2b — Credenziali tra associazioni ✔ fatto (16/10/2026, deploy da fare)
+### S.2b — Credenziali tra associazioni ✔ fatto (3/12/2026, deploy da fare)
 
 Va fatto **prima di 8.0**, cioè prima di far entrare la seconda associazione
 del pilota. Fino ad allora S.2a basta.
 
-**Esito.** Codice e test sono fatti, manca il deploy (vedi *Completato
-quando*). Le regole di D25 stanno in un solo punto,
-`App\Support\Credentials`, che lo step 6 estende:
-- la ricerca per il login e quella per il reset;
-- il controllo dell'email presente altrove;
-- la regola di validazione dei profili.
+**Esito.** La versione finale è il commit `4cfe474` arrivato su `main` il
+3/12/2026, unito al branch con un merge. La prima versione del branch
+(16/10/2026) metteva le regole in `App\Support\Credentials`; è stata
+sostituita e il file è stato cancellato. La versione finale:
+- lega i token di set-password e di reset alla **persona**, con la tabella
+  `password_tokens`: hash SHA-256, scadenza di 7 giorni per l'invito e di 1
+  ora per il reset. Il link non porta più l'email, e i vecchi token di
+  `password_reset_tokens` sono cancellati;
+- ammette **un solo account per email** su tutta l'istanza, con l'indice
+  parziale `people_account_email_unique`;
+- rifiuta un'email che appartiene a un altro account in tre punti:
+  - l'invito account;
+  - il cambio d'email di chi ha una password;
+  - il link di set-password, quando un altro account ha preso l'email dopo
+    l'invito;
+- fa considerare solo gli account al login, a "password dimenticata" e alla
+  conferma password;
+- revoca i token pendenti quando una persona viene cancellata o
+  anonimizzata.
 
-I test sono in `tests/Feature/Security/CrossTenantTakeoverTest.php`, con 19
-casi. Sul codice precedente:
-- su PostgreSQL 16 ne fallivano 16;
-- su SQLite ne fallivano 10;
-- i 3 che passavano su entrambi sono i casi "email invariata". Proteggono da
-  un controllo troppo stretto, quindi devono passare anche prima.
+**Test.**
+- `tests/Feature/Auth/CrossTenantAccountTest.php` (da `main`, 6 test). Il
+  primo test crea la seconda associazione con `/register`, quindi ora
+  riapre la registrazione con la configurazione: S.2a la chiude appena
+  esiste un'associazione.
+- `tests/Feature/Security/CrossTenantTakeoverTest.php` (del branch, ora 22
+  casi), adattato alla versione finale. Resta il suo valore aggiunto: gli
+  ingressi da cui arriva l'esca (`/people`, `/join` più `/me/contact`) e
+  l'ordine delle righe su PostgreSQL.
 
-Dopo il fix la suite completa (299 test) passa su SQLite e su PostgreSQL 16 in
-locale, e su SQLite con PHP 8.4, la versione della CI.
+Prima dell'adattamento, sul codice di `main` 13 casi su 19 fallivano, ma
+nessuno per un buco di sicurezza:
+- messaggi diversi;
+- il token del broker non è più valido;
+- tre casi partivano da due account con la stessa email, uno stato che
+  l'indice ora impedisce;
+- i comportamenti cambiati di proposito, elencati sotto.
+
+Suite completa verde (315 test) su SQLite e su PostgreSQL 16 con fuso
+`Europe/Rome`. Se si toglie il controllo in `NewPasswordController`, falliscono
+sia il test dell'invito pendente sia quello di `main`.
 
 **Deviazioni dal piano**
-
-1. **Profilo e anagrafica rifiutano l'email anche se altrove non c'è una
-   password.** Il piano qui sotto rifiutava solo un'email che in un altro
-   tenant appartiene a una riga con password. Così resta aperta una presa di
-   controllo, in quattro passi:
-   1. l'attaccante crea un'esca con un'email che non esiste altrove;
-   2. emette l'invito account e tiene il link, valido 60 minuti;
-   3. nel frattempo chi ha una password in un'altra associazione passa a
-      quell'email, cosa che il piano permette perché l'esca non ha password;
-   4. il reset preferisce la riga con password, quindi il link dell'esca
-      imposta la password della vittima.
-
-   Ora chi ha una password non può passare a un'email presente in un altro
-   tenant, con o senza password: è la stessa regola dell'invito. Il controllo
-   scatta ancora solo se l'email cambia. Il test è
-   `test_a_pending_invite_cannot_reach_an_account_that_moves_to_its_email`,
-   rosso con la regola del piano. **Costo:** il limite noto di D25 si allarga.
-   Chi ha una password non può prendere un'email che in un'altra associazione
-   usa un omonimo senza password. D25 è aggiornata.
-2. **Una variante in più negli ultimi tre test.** Se l'omonimo viene creato
-   dopo la vittima, SQLite restituisce le righe in ordine di id e i test
-   passano anche sul codice vecchio: sono rossi solo su PostgreSQL. La
-   variante "omonimo presente prima della vittima" (id più basso) li rende
-   rossi anche su SQLite, l'unico motore in CI fino allo 0.1. È anche il caso
-   reale di chi fa già il volontario altrove. L'`UPDATE` sulla vittima gira su
-   entrambi i motori (su SQLite non cambia l'ordine) e usa il query builder:
-   un `touch()` nello stesso secondo non scrive nulla.
-3. **Test in più.** `test_a_password_holder_cannot_move_to_an_email_used_elsewhere`
-   copre i tre ingressi: settings, `/me/contact` e modifica da parte
-   dell'organizzatore. Sono le righe con il rifiuto che lo 0.4 assegna a S.2b.
-4. **PostgreSQL in locale** (siamo prima dello 0.1): PostgreSQL 16 con PHP
-   8.3. `composer.lock` richiede PHP ≥ 8.4.1, quindi le dipendenze sono
-   installate con `--ignore-platform-reqs`, come fa il Dockerfile (vedi 2.1).
+1. **Token legati alla persona.** Il piano lasciava il broker di Laravel,
+   legato all'email, e correggeva le ricerche con delle closure. La versione
+   finale toglie la causa: un token non può più raggiungere un'altra
+   persona con la stessa email.
+2. **Indice unico parziale su `email`.** È una parte dello step 6, anticipata
+   qui.
+3. **Il limite noto di D25 è sparito.** Un volontario presente in più
+   associazioni con la stessa email ora può ricevere un invito account. Chi
+   ha una password può passare a un'email che altrove usa solo un volontario
+   senza password. Resta il limite opposto: la stessa email non può avere un
+   account in due associazioni. D25 è aggiornata.
+4. **Invito pendente e account che passa alla sua email.** Il passaggio è
+   permesso; il link pendente però non può più reclamare l'email. Nella
+   versione del 16/10 era rifiutato il passaggio.
+5. **"Password dimenticata" solo per chi ha una password.** Decide il punto
+   aperto dello step 1.9.
 
 **Da fare (tuo)**
 - Fare il deploy e verificare `/up`. La produzione è vuota (S.1): le query
   1 e 3 e la procedura degli allegati non servono.
+- **Messaggi di rifiuto incoerenti.** L'email già usata da un altro account
+  viene rifiutata in tre modi diversi:
+  - l'invito e il link di set-password dicono "Questa email è già usata da
+    un altro account.";
+  - la modifica da parte dell'organizzatore dice "C'è già una persona con
+    questa email.";
+  - `settings/profile` mostra il messaggio predefinito di Laravel, in
+    inglese.
+
+  Da uniformare, insieme alle correzioni puntuali dello step 1.
 
 **Il piano originale**
 
@@ -842,9 +860,10 @@ ADR-004 · Dipende da: 0.1 · Stima: 1 giorno
     non danno una password: `store`, join, `ManagerPeople`, `AreaManager`,
     `assign`, `/me/contact` e `update` di chi non ha password;
   - per l'invito account, per settings/profile e per l'`update` o
-    `/me/contact` di chi ha una password, oggi l'email presente altrove viene
-    accettata: le righe con il rifiuto sono già in `CrossTenantTakeoverTest`
-    (S.2b, fatto);
+    `/me/contact` di chi ha una password, un'email che altrove appartiene a
+    un account viene rifiutata, una usata solo da volontari senza password
+    viene accettata: queste righe sono già in `CrossTenantTakeoverTest` e
+    `CrossTenantAccountTest` (S.2b, fatto);
   - `test_bug_adr004_readding_a_deleted_phone_is_a_500` (§4: ultima azione del
     test).
 - `PhoneFormatTest`:
@@ -1147,10 +1166,9 @@ Decisione: D26 · Stima: 0,5 giorni
     magici a chi ha una password o un ruolo, ma lo rimanda al login e a
     "password dimenticata". Lacuna trovata dallo step D: oggi il recupero
     manda un link magico a chiunque abbia quell'email o quel telefono.
-  - **Da decidere:** "password dimenticata" permette anche a un volontario
-    con email di darsi una password. Dopo questo step non riceverebbe più
-    link magici. Si può lasciare (diventa un account), oppure limitare il
-    reset a chi ha già una password o un invito.
+  - **Deciso con S.2b (3/12/2026):** "password dimenticata" raggiunge solo
+    chi ha già una password. Un volontario non può darsi una password da
+    solo: un account nasce solo da un invito.
 - *Test:* nominare un responsabile senza email → errore di validazione; il
   link magico per un responsabile → rifiutato, anche da `/recover`; un
   volontario semplice lo riceve ancora; l'invito porta a scegliere la
@@ -1510,10 +1528,10 @@ Dipende da: S.2b, 0.1, 0.4, 1.4 · Decisione: D25, D41 · Stima: 1,5 giorni
 - comando di controllo `people:credential-conflicts --dry-run`: elenca le
   righe con password e la stessa `lower(email)`, e le collisioni di maiuscole
   tra righe attive dello stesso tenant;
-- validazione globale tra chi ha una password in `NewPasswordController` (in
-  aggiunta a quanto fatto in S.2b);
 - indice unico parziale su `lower(email)` `WHERE password IS NOT NULL AND
-  deleted_at IS NULL`;
+  deleted_at IS NULL`, al posto di `people_account_email_unique` su `email`
+  di S.2b. La validazione in `NewPasswordController` e l'indice
+  sull'email esatta sono già fatti (S.2b, 3/12/2026);
 - migrazione correttiva delle email non normalizzate, se la query 2 di S.1,
   ripetuta prima di questo step, trova casi (a dicembre 2026 la produzione
   era vuota). Gira dopo gli indici parziali di 1.4, quindi può collidere
@@ -1523,8 +1541,9 @@ Dipende da: S.2b, 0.1, 0.4, 1.4 · Decisione: D25, D41 · Stima: 1,5 giorni
 - `CredentialConflictsCommandTest`: due righe con password e la stessa
   `lower(email)` vengono elencate ed escono con codice diverso da 0; nessun
   conflitto → 0;
-- dare una password a una seconda riga con la stessa email (con `PUT
-  /me/contact` o con il reset) → errore di validazione, non 500.
+- dare una password a una seconda riga con la stessa email scritta con
+  maiuscole diverse → errore di validazione, non 500. Con l'email identica
+  questo è già coperto da S.2b.
 
 *Completato quando* il comando restituisce 0 in produzione prima del deploy
 della migrazione dell'indice.
@@ -2001,7 +2020,8 @@ Stato al 16 ottobre 2026.
   non richiede migrazioni;
 - CI su SQLite e PostgreSQL, Vitest e lint bloccante a ogni push, connessione
   PostgreSQL fissata su UTC (0.1);
-- credenziali tra associazioni (S.2b);
+- credenziali tra associazioni (S.2b): versione finale da `main` del
+  3/12/2026, con token legati alla persona e un account per email;
 - volume per gli allegati e backup notturni (S.3): prima del deploy,
   scegliere `BACKUP_DIR` su un altro disco e crearci `.fieste-backups`.
 

@@ -3,70 +3,71 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
-use App\Support\Credentials;
+use App\Models\PasswordToken;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
+/**
+ * Set-password page, shared by account invites (D19) and password resets.
+ * The token alone identifies the person: emails are unique only per tenant,
+ * so they can't be trusted to pick the account.
+ */
 class NewPasswordController extends Controller
 {
-    /**
-     * Show the password reset page.
-     */
     public function create(Request $request): Response
     {
+        $token = PasswordToken::findValid((string) $request->route('token'));
+
         return Inertia::render('auth/ResetPassword', [
-            'email' => $request->email,
+            'email' => $token?->person->email,
             'token' => $request->route('token'),
         ]);
     }
 
     /**
-     * Handle an incoming new password request.
-     *
      * @throws ValidationException
      */
     public function store(Request $request): RedirectResponse
     {
         $request->validate([
-            'token' => 'required',
-            'email' => 'required|email',
+            'token' => 'required|string',
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
         ]);
 
-        // Here we will attempt to reset the user's password. If it is successful we
-        // will update the password on an actual user model and persist it to the
-        // database. Otherwise we will parse the error and return the response.
-        // The token is keyed by the email alone: pick the person the way
-        // forgot password does, not the first row with that email (D25).
-        $status = Password::reset(
-            [...$request->only('email', 'password', 'password_confirmation', 'token'), Credentials::forReset()],
-            function ($user) use ($request) {
-                $user->forceFill([
-                    'password' => Hash::make($request->password),
-                    'remember_token' => Str::random(60),
-                ])->save();
+        $token = PasswordToken::findValid($request->token);
 
-                event(new PasswordReset($user));
-            }
-        );
-
-        // If the password was successfully reset, we will redirect the user back to
-        // the application's home authenticated view. If there is an error we can
-        // redirect them back to where they came from with their error message.
-        if ($status == Password::PasswordReset) {
-            return to_route('login')->with('status', __($status));
+        if (! $token) {
+            throw ValidationException::withMessages([
+                'email' => 'Questo link non è più valido. Chiedine uno nuovo.',
+            ]);
         }
 
-        throw ValidationException::withMessages([
-            'email' => [__($status)],
-        ]);
+        $person = $token->person;
+
+        // Two tenants may have invited the same email: the first to set a
+        // password gets the account, since login is by email (see Person).
+        if ($person->emailHeldByAnotherAccount()) {
+            throw ValidationException::withMessages([
+                'email' => 'Questa email è già usata da un altro account.',
+            ]);
+        }
+
+        $person->forceFill([
+            'password' => Hash::make($request->password),
+            'remember_token' => Str::random(60),
+        ])->save();
+
+        $person->passwordTokens()->delete();
+
+        event(new PasswordReset($person));
+
+        return to_route('login')->with('status', __('passwords.reset'));
     }
 }

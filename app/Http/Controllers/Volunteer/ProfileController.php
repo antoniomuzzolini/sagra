@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Volunteer;
 
 use App\Http\Controllers\Controller;
-use App\Support\Credentials;
+use App\Models\Person;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -30,11 +30,12 @@ class ProfileController extends Controller
                 'nullable', 'string', 'max:30', 'required_without:email',
                 Rule::unique('people')->where('tenant_id', $person->tenant_id)->ignore($person)->withoutTrashed(),
             ],
-            'email' => [
+            'email' => array_filter([
                 'nullable', 'email', 'max:255', 'required_without:phone',
                 Rule::unique('people')->where('tenant_id', $person->tenant_id)->ignore($person)->withoutTrashed(),
-                Credentials::emailRule($person),
-            ],
+                // An account's email is its login, unique across tenants.
+                $person->password ? Person::uniqueAccountEmailRule($person) : null,
+            ]),
         ], [
             'phone.required_without' => 'Lascia almeno un recapito: telefono o email.',
             'email.required_without' => 'Lascia almeno un recapito: telefono o email.',

@@ -80,12 +80,33 @@ persone cancellate; D34 li sostituisce con indici parziali
 (validazione) solo per le persone create dall'organizzatore, che deve
 recapitare il link d'accesso; chi si auto-registra via invito (D16) può non
 lasciarne e aggiungerlo poi.
-Un'email con password è unica su tutta l'istanza (D25). Oggi lo garantisce
-solo il codice: `App\Support\Credentials` (invito account e cambi d'email;
-login e recupero scelgono la riga con password) e la regola
-`unique:people,email` della registrazione. Lo step 6 della roadmap completa
-la validazione (reset), aggiunge il comando di controllo e l'indice unico
-parziale.
+Un'email con password è unica su tutta l'istanza (D25). Lo garantiscono:
+- l'indice unico parziale `people_account_email_unique` su `email`, con
+  `WHERE password IS NOT NULL AND deleted_at IS NULL`;
+- la validazione: `Person::uniqueAccountEmailRule` nel cambio d'email di chi
+  ha una password, `Person::emailHeldByAnotherAccount` nell'invito account e
+  nel link di set-password.
+
+Login, recupero e conferma password considerano solo gli account. Lo step 6
+della roadmap aggiunge il comando di controllo e il confronto senza
+distinzione di maiuscole.
+
+### password_tokens — link di set-password
+
+Inviti account e reset. Ogni token è legato a una persona, mai a un'email:
+le email sono uniche solo per tenant.
+
+| Colonna | Tipo | Note |
+|---|---|---|
+| tenant_id | FK | |
+| person_id | FK → people | cancellazione a cascata |
+| token_hash | string(64), unique | SHA-256 del token, come i magic link |
+| expires_at | timestamp | 7 giorni per l'invito, 1 ora per il reset |
+
+Un token nuovo sostituisce quelli precedenti della stessa persona. Si
+cancella quando la password viene impostata o la persona viene cancellata o
+anonimizzata. La vecchia `password_reset_tokens`, legata all'email, non è
+più usata.
 
 ### events — l'edizione della sagra
 
