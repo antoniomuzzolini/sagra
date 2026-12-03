@@ -13,11 +13,18 @@ use App\Notifications\NewShiftsAvailable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Notification;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
+/**
+ * Every test runs on the three ways to open a shift: the organizer route,
+ * which step 9.3 removes (that row goes with it), and the /me route, as the
+ * organizer and as the area manager (roadmap step 0.5).
+ */
 class NewShiftsNotificationTest extends TestCase
 {
     use RefreshDatabase;
+    use RunsTheArea;
 
     private Tenant $tenant;
 
@@ -51,18 +58,45 @@ class NewShiftsNotificationTest extends TestCase
         return $volunteer;
     }
 
-    private function createShift(): void
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function entries(): array
     {
-        $this->actingAs($this->organizer)->post("/areas/{$this->area->id}/shifts", [
-            'date' => now()->addDays(3)->toDateString(),
+        return [
+            'organizer route' => ['organizer', 'areas/{area}/shifts'],
+            '/me, organizer' => ['organizer', 'me/areas/{area}/shifts'],
+            '/me, area manager' => ['manager', 'me/areas/{area}/shifts'],
+        ];
+    }
+
+    /**
+     * Who opens the shifts on this entry (one person per test).
+     */
+    private Person $actor;
+
+    private string $route;
+
+    private function enter(string $who, string $route): void
+    {
+        $this->actor = $this->runner($who, $this->area);
+        $this->route = '/'.str_replace('{area}', (string) $this->area->id, $route);
+    }
+
+    private function createShift(?string $date = null): void
+    {
+        $this->actingAs($this->actor)->post($this->route, [
+            'date' => $date ?? now()->addDays(3)->toDateString(),
             'start_time' => '18:00',
             'end_time' => '22:00',
             'needed_people' => 4,
-        ])->assertRedirect();
+        ])->assertRedirect()->assertSessionHasNoErrors();
     }
 
-    public function test_opening_shifts_notifies_the_areas_volunteers()
+    #[DataProvider('entries')]
+    public function test_opening_shifts_notifies_the_areas_volunteers(string $who, string $route)
     {
+        $this->enter($who, $route);
         Notification::fake();
         $volunteer = $this->areaVolunteer();
 
@@ -71,8 +105,10 @@ class NewShiftsNotificationTest extends TestCase
         Notification::assertSentTo($volunteer, NewShiftsAvailable::class);
     }
 
-    public function test_a_newcomer_with_no_signups_is_also_notified()
+    #[DataProvider('entries')]
+    public function test_a_newcomer_with_no_signups_is_also_notified(string $who, string $route)
     {
+        $this->enter($who, $route);
         Notification::fake();
         $newcomer = Person::factory()->create(['tenant_id' => $this->tenant->id, 'email' => 'nuovo@example.com']);
 
@@ -81,8 +117,10 @@ class NewShiftsNotificationTest extends TestCase
         Notification::assertSentTo($newcomer, NewShiftsAvailable::class);
     }
 
-    public function test_a_volunteer_of_another_area_only_is_not_notified()
+    #[DataProvider('entries')]
+    public function test_a_volunteer_of_another_area_only_is_not_notified(string $who, string $route)
     {
+        $this->enter($who, $route);
         Notification::fake();
 
         // History in a different area → not soft-member of this area, and not a newcomer.
@@ -99,18 +137,23 @@ class NewShiftsNotificationTest extends TestCase
         Notification::assertNotSentTo($stranger, NewShiftsAvailable::class);
     }
 
-    public function test_organizers_and_the_actor_are_not_notified()
+    #[DataProvider('entries')]
+    public function test_organizers_and_the_actor_are_not_notified(string $who, string $route)
     {
+        $this->enter($who, $route);
         Notification::fake();
         $this->areaVolunteer();
 
         $this->createShift();
 
         Notification::assertNotSentTo($this->organizer, NewShiftsAvailable::class);
+        Notification::assertNotSentTo($this->actor, NewShiftsAvailable::class);
     }
 
-    public function test_the_throttle_collapses_a_batch_into_one_nudge()
+    #[DataProvider('entries')]
+    public function test_the_throttle_collapses_a_batch_into_one_nudge(string $who, string $route)
     {
+        $this->enter($who, $route);
         Notification::fake();
         $volunteer = $this->areaVolunteer();
 
@@ -120,23 +163,22 @@ class NewShiftsNotificationTest extends TestCase
         Notification::assertSentToTimes($volunteer, NewShiftsAvailable::class, 1);
     }
 
-    public function test_past_shifts_do_not_notify()
+    #[DataProvider('entries')]
+    public function test_past_shifts_do_not_notify(string $who, string $route)
     {
+        $this->enter($who, $route);
         Notification::fake();
         $this->areaVolunteer();
 
-        $this->actingAs($this->organizer)->post("/areas/{$this->area->id}/shifts", [
-            'date' => now()->subDays(2)->toDateString(),
-            'start_time' => '18:00',
-            'end_time' => '22:00',
-            'needed_people' => 4,
-        ])->assertRedirect();
+        $this->createShift(now()->subDays(2)->toDateString());
 
         Notification::assertNothingSent();
     }
 
-    public function test_the_new_shifts_broadcast_can_be_turned_off()
+    #[DataProvider('entries')]
+    public function test_the_new_shifts_broadcast_can_be_turned_off(string $who, string $route)
     {
+        $this->enter($who, $route);
         Notification::fake();
         Cache::flush();
         $this->areaVolunteer();

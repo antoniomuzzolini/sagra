@@ -12,11 +12,13 @@ use App\Models\Tenant;
 use App\Notifications\SeatFreed;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class OrganizationSettingsTest extends TestCase
 {
     use RefreshDatabase;
+    use RunsTheArea;
 
     public function test_an_organizer_edits_the_organization_settings()
     {
@@ -86,6 +88,21 @@ class OrganizationSettingsTest extends TestCase
         Notification::assertSentTo($areaVolunteer, SeatFreed::class);
     }
 
+    /**
+     * @see OrganizationSettingsTest::test_freeing_a_seat_notifies_the_areas_volunteers
+     */
+    #[DataProvider('runners')]
+    public function test_freeing_a_seat_on_me_notifies_the_areas_volunteers(string $who)
+    {
+        Notification::fake();
+        [, $shift, $areaVolunteer] = $this->coveredShiftWithAreaVolunteer();
+        $signup = $shift->signups()->first();
+
+        $this->actingAs($this->runner($who, $shift->area))->delete("/me/signups/{$signup->id}")->assertRedirect();
+
+        Notification::assertSentTo($areaVolunteer, SeatFreed::class);
+    }
+
     public function test_the_seat_freed_broadcast_can_be_turned_off()
     {
         Notification::fake();
@@ -95,6 +112,23 @@ class OrganizationSettingsTest extends TestCase
 
         $this->actingAs($organizer)->delete("/signups/{$signup->id}");
 
+        Notification::assertNothingSent();
+    }
+
+    /**
+     * @see OrganizationSettingsTest::test_the_seat_freed_broadcast_can_be_turned_off
+     */
+    #[DataProvider('runners')]
+    public function test_the_seat_freed_broadcast_can_be_turned_off_on_me(string $who)
+    {
+        Notification::fake();
+        [$organizer, $shift] = $this->coveredShiftWithAreaVolunteer();
+        $organizer->tenant->update(['settings' => ['notify_seat_freed' => false]]);
+        $signup = $shift->signups()->first();
+
+        $this->actingAs($this->runner($who, $shift->area))->delete("/me/signups/{$signup->id}")->assertRedirect();
+
+        $this->assertModelMissing($signup);
         Notification::assertNothingSent();
     }
 }

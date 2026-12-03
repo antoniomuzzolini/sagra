@@ -1216,9 +1216,148 @@ nuovo, su settings/profile.
   - `test_organizer_regeneration_still_kills_sessions`, che deve restare
     verde dopo l'1.5.
 
-### 0.5 — Turni e iscrizioni
+### 0.5 — Turni e iscrizioni ✔ fatto (3/12/2026)
 
 ADR-002 · Dipende da: 0.1 · Stima: 1,5 giorni
+
+**Esito.** Lo step aggiunge solo test (85, da 953 a 1038), quindi non c'è
+nessun deploy da fare:
+- i duplicati `/me` dei 20 test originali, negli stessi file;
+- un trait `tests/Feature/Manage/RunsTheArea.php`, con il provider
+  `runners()` (organizzatore e responsabile d'area) e l'helper `runner()`;
+- cinque file nuovi in `tests/Feature/Shifts/`.
+
+I bug congelati sono 5, come da piano: 2 in `ShiftDeletionTest` (provati con
+entrambi gli attori) e 3 in `DomainErrorsTest`.
+
+*Checklist dei 20 originali.* Ogni duplicato è verde con entrambi gli attori
+e ha il docblock `@see <Test>::<originale>`.
+
+| # | Originale | Duplicato su `/me` |
+|---|---|---|
+| 1 | `ManageSignupsTest::test_an_organizer_can_confirm_an_availability` | `test_whoever_runs_the_area_can_confirm_an_availability_on_me` |
+| 2 | `ManageSignupsTest::test_an_organizer_can_decline_an_availability` | `test_whoever_runs_the_area_can_decline_an_availability_on_me` |
+| 3 | `ManageSignupsTest::test_unassigning_clears_the_assignment_metadata` | `test_unassigning_on_me_clears_the_assignment_metadata` |
+| 4 | `ManageSignupsTest::test_an_organizer_can_remove_a_signup` | `test_whoever_runs_the_area_can_remove_a_signup_on_me` |
+| 5 | `ManageSignupsTest::test_cross_tenant_signups_are_invisible` | `test_cross_tenant_signups_are_invisible_on_me` |
+| 6 | `OrganizationSettingsTest::test_freeing_a_seat_notifies_the_areas_volunteers` | `test_freeing_a_seat_on_me_notifies_the_areas_volunteers` |
+| 7 | `OrganizationSettingsTest::test_the_seat_freed_broadcast_can_be_turned_off` | `test_the_seat_freed_broadcast_can_be_turned_off_on_me` |
+| 8 | `SubAreaTest::test_a_shift_can_belong_to_a_sub_area_of_its_area` | `test_a_shift_created_on_me_can_belong_to_a_sub_area_of_its_area` |
+| 9 | `SubAreaTest::test_a_shift_rejects_a_sub_area_of_another_area` | `test_a_shift_created_on_me_rejects_a_sub_area_of_another_area` |
+| 10 | `ManageEventsTest::test_an_organizer_can_add_areas_and_shifts` | `test_whoever_runs_the_area_can_add_shifts_on_me` (solo la parte dei turni) |
+| 11 | `ManageEventsTest::test_an_organizer_can_update_a_shift` | `test_whoever_runs_the_area_can_update_a_shift_on_me` |
+| 12 | `ManageEventsTest::test_a_shift_past_midnight_rolls_to_the_next_day` | `test_a_shift_created_on_me_past_midnight_rolls_to_the_next_day` |
+| 13 | `ManageEventsTest::test_cross_tenant_event_access_is_a_404` | `test_cross_tenant_shift_creation_on_me_is_a_404` (solo la creazione del turno) |
+| 14 | `NewShiftsNotificationTest::test_opening_shifts_notifies_the_areas_volunteers` | righe `/me` del provider `entries()` |
+| 15 | `NewShiftsNotificationTest::test_a_newcomer_with_no_signups_is_also_notified` | righe `/me` del provider `entries()` |
+| 16 | `NewShiftsNotificationTest::test_a_volunteer_of_another_area_only_is_not_notified` | righe `/me` del provider `entries()` |
+| 17 | `NewShiftsNotificationTest::test_organizers_and_the_actor_are_not_notified` | righe `/me` del provider `entries()` |
+| 18 | `NewShiftsNotificationTest::test_the_throttle_collapses_a_batch_into_one_nudge` | righe `/me` del provider `entries()` |
+| 19 | `NewShiftsNotificationTest::test_past_shifts_do_not_notify` | righe `/me` del provider `entries()` |
+| 20 | `NewShiftsNotificationTest::test_the_new_shifts_broadcast_can_be_turned_off` | righe `/me` del provider `entries()` |
+
+In `NewShiftsNotificationTest` l'originale è la riga `organizer route` del
+provider: nel 9.3 si toglie quella riga, non i metodi.
+
+*Test nuovi in `tests/Feature/Shifts/`*
+- `ModerationStateTest` (20 test). La macchina a stati di
+  `PUT /me/signups/{signup}`: 3 stati di partenza × 3 stati richiesti × 2
+  attori. Per ogni caso controlla:
+  - lo stato;
+  - `assigned_at` e `assigned_by`, che è chi modera;
+  - la richiesta di sostituzione azzerata;
+  - "Sei confermato" solo se l'iscrizione diventa assegnata e prima non lo
+    era;
+  - "Si è liberato un posto" ai volontari dell'area solo se un'assegnata
+    smette di esserlo.
+
+  In più: il responsabile che conferma la propria disponibilità non riceve
+  notifiche, e un posto liberato su un turno ancora coperto non avvisa
+  nessuno.
+- `AssignTest` (8 test, con entrambi gli attori), come da piano:
+  - una notifica sola su due assegnazioni;
+  - nessuna notifica a sé stessi;
+  - la sostituzione azzerata;
+  - persona cancellata → 404 e nessuna iscrizione.
+- `ShiftCreationNotificationsTest` (8 test). Il confine dei "nuovi turni" con
+  `now()`, con l'orologio fermo alle 10:00 di oggi:
+  - un turno di oggi alle 18 avvisa, uno delle 8 no (`/me`);
+  - la replica del giorno su un giorno futuro avvisa, su uno passato no.
+- `ShiftDeletionTest` (6 test, con entrambi gli attori):
+  - `test_bug_adr002_deleting_a_day_notifies_nobody`;
+  - `test_bug_adr002_deleting_a_shift_notifies_nobody`, su
+    `DELETE /me/shifts/{shift}`;
+  - `test_deleting_a_past_day_never_notifies`.
+- `DomainErrorsTest` (3 test bug). La richiesta che dà 500 è l'ultima azione
+  di ogni test (§4). Ogni test controlla anche che il 500 venga proprio dalla
+  `DomainException` attesa, con il suo messaggio, e non da un altro errore:
+  - `PUT /events` con una fase `2027-7-11`: il confronto tra stringhe la
+    lascia passare, il modello `Phase` rifiuta la sovrapposizione;
+  - un turno 02:30–03:00 replicato, come giorno o come edizione, sul 28 marzo
+    2027 (ora legale): le 02:30 non esistono, il turno finirebbe prima di
+    iniziare.
+
+*Verifiche*
+- Suite completa (1038 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito.
+- **I due motori.** I bug dell'ora legale si riproducono su entrambi,
+  nonostante D36: nessun ramo per motore. Le asserzioni differiscono solo in
+  `ListingIsolationTest` e `TimezoneConventionTest`, che hanno già rami per
+  motore e che lo step non tocca.
+- **Nessun evento nuovo dopo il 500 della replica.** Con una sonda
+  temporanea, poi tolta, ho verificato che oggi la transazione lascia solo
+  l'edizione di partenza, su entrambi i motori. L'asserzione arriva con l'1.2:
+  il §4 vieta asserzioni sul db dopo il 500.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - "Sei confermato" anche a chi era già assegnato: fallisce
+    `ModerationStateTest` (assegnata → assegnata);
+  - niente "posto liberato" nella moderazione: fallisce `ModerationStateTest`;
+  - niente "posto liberato" nella rimozione: fallisce il duplicato 6;
+  - `assign` notifica anche sé stessi: fallisce `AssignTest`;
+  - `assign` notifica a ogni chiamata: falliscono due test di `AssignTest`;
+  - lo `store` su `/me` ignora `now()`: falliscono
+    `ShiftCreationNotificationsTest` e la riga `/me` di
+    `test_past_shifts_do_not_notify`;
+  - throttle spento: falliscono le tre righe del test del throttle;
+  - la replica avvisa anche sul passato: fallisce
+    `ShiftCreationNotificationsTest`;
+  - lo `store` su `/me` perde `sub_area_id`: fallisce il duplicato 8;
+  - la regola di `sub_area_id` ignora l'area: falliscono l'originale 9 e il
+    suo duplicato.
+- **Correzione dell'1.7 simulata.** Ho fatto avvisare gli assegnati dei soli
+  turni futuri, in `destroyDay` e nel `destroy` su `/me`. Falliscono i due
+  test bug, e `test_deleting_a_past_day_never_notifies` resta verde.
+
+*Per il 9.3*
+- Oltre ai 20 originali, usano le rotte da togliere 6 righe di
+  `CrossTenantMatrixTest`: 4 nella matrice e 2 sui riferimenti `sub_area_id`.
+  Hanno tutte la riga gemella `/me` nella stessa matrice.
+- `shifts.destroy` non ha test funzionali propri oltre alla matrice. Il suo
+  gemello su `/me` è coperto da `ShiftDeletionTest`.
+
+*Deviazioni dal piano*
+1. **I duplicati stanno negli stessi file**, subito dopo l'originale. Il
+   piano non diceva dove. Provider e attori sono nel trait `RunsTheArea`.
+2. **Due duplicati sono parziali**, ed è scritto nei loro docblock. Di
+   `add_areas_and_shifts` e `cross_tenant_event_access_is_a_404` si porta su
+   `/me` solo la parte dei turni: le rotte degli eventi e delle aree restano
+   all'organizzatore.
+3. **In `NewShiftsNotificationTest` il provider ha 3 righe, non 2:** la rotta
+   organizzatore con l'organizzatore, e `/me` con i due attori. Il test
+   "organizzatori e attore" controlla anche che chi crea il turno non venga
+   avvisato.
+4. **`ShiftCreationNotificationsTest`:** il piano non lo dettagliava. L'ho
+   letto come il confine con `now()`, sulle due rotte che restano: creazione
+   su `/me` e replica del giorno.
+5. **Igiene con `travelTo('2026-06-15 10:00')`**, non con date relative: le
+   date di luglio 2026 sono tante, e così restano leggibili. Sono servite
+   anche 4 `ends_at` esplicite: `ShiftFactory` calcola `ends_at` da `now()`,
+   non da `starts_at`. Oggi funzionava solo perché a dicembre quella data cade
+   dopo luglio.
+6. **Due test di `ModerationStateTest` in più del piano:** il responsabile
+   che conferma sé stesso, e il posto liberato su un turno ancora coperto.
+
+**Il piano originale**
 
 - **Portare i 20 test che usano le rotte organizzatore** che verranno rimosse
   (ManageSignupsTest, OrganizationSettingsTest, SubAreaTest,
@@ -2031,8 +2170,10 @@ Decisione: D26, D27 · Stima complessiva: 5-6 giorni
     `signups.destroy`, con i metodi relativi.
 - *Test:*
   - i test duplicati in 0.5 restano verdi; si tolgono gli originali sulle
-    rotte rimosse;
-  - la matrice cross-tenant resta invariata;
+    rotte rimosse (in `NewShiftsNotificationTest`, la riga `organizer route`
+    del provider);
+  - la matrice cross-tenant resta invariata, tranne le 6 righe sulle rotte
+    rimosse, che hanno già la gemella `/me` (vedi 0.5, "Per il 9.3");
   - i test di `ShiftCancelled` e della replica sull'ora legale restano verdi
     dopo lo spostamento.
 - *Completato quando:*
