@@ -69,6 +69,15 @@ with nothing opened on the router.
    docker compose --profile tunnel up -d --build
    ```
 
+If another service on the same machine already publishes ports 80/443 (the
+`app` container fails with "port is already allocated"), move this app to free
+ones in `.env` — the tunnel doesn't care which host ports are used:
+
+```
+APP_HTTP_PORT=8080
+APP_HTTPS_PORT=8443
+```
+
 Reachability aside, the setup is identical to a VPS. Keep in mind a home box
 depends on your power and internet staying up — for the days of the event a
 VPS is more dependable.

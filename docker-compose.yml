@@ -18,10 +18,13 @@ services:
         depends_on:
             db:
                 condition: service_healthy
+        # Host ports, overridable in .env when another service already holds
+        # 80/443 (e.g. a second app on the same box). Behind a Cloudflare
+        # Tunnel they don't matter: the tunnel reaches app:80 internally.
         ports:
-            - '80:80'
-            - '443:443'
-            - '443:443/udp' # HTTP/3
+            - '${APP_HTTP_PORT:-80}:80'
+            - '${APP_HTTPS_PORT:-443}:443'
+            - '${APP_HTTPS_PORT:-443}:443/udp' # HTTP/3
         volumes:
             - caddy_data:/data
             - caddy_config:/config
