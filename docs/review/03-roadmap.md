@@ -196,7 +196,7 @@ usa: cambiarne uno tocca solo gli step indicati. Lo step **D** le trascrive in
 | D33 | **Un evento con ordini, forniture o allegati non si cancella.** | nuova | 1.3 |
 | D34 | **Un solo percorso di cancellazione delle persone**, cioè l'anonimizzazione, con indici unici parziali `WHERE deleted_at IS NULL`. | ADR-010 A, ADR-004 | 1.4 |
 | D35 | **Errori di dominio come errori di validazione** in italiano (redirect con errore), mai un 500 né un 422. | ADR-002 p.4, corretta | 1.2, 1.3, 1.4 |
-| D36 | **Fuso orario.** La connessione PostgreSQL usa `UTC` in modo esplicito: è il comportamento attuale di produzione, da confermare con la query 6 di S.1. Gli orari dei turni sono **l'ora locale dell'evento**. In lettura, un cast comune reinterpreta i timestampTz come ora locale. Finché il cast non c'è, niente confronti in PHP sui timestampTz. | nuova | S.1, 0.1, 1.8 |
+| D36 | **Fuso orario.** La connessione PostgreSQL usa `UTC` in modo esplicito: la produzione è vuota (S.1), quindi non c'è nessun dato da reinterpretare. Gli orari dei turni sono **l'ora locale dell'evento**. In lettura, un cast comune reinterpreta i timestampTz come ora locale. Finché il cast non c'è, niente confronti in PHP sui timestampTz. | nuova | S.1, 0.1, 1.8 |
 | D37 | **Infrastruttura:** volume Docker per gli allegati (S3 rinviato); runtime PHP 8.4; immagine costruita in CI e pubblicata su GHCR (pubblica, amd64); deploy per tag con le migrazioni come passo separato; freeze calcolato dalle fasi di servizio dei tenant. | ADR-011 | S.3, 2.1, 2.2a, 2.2b, 2.3 |
 | D38 | **Associazioni esterne solo su una VPS in UE.** Il tunnel domestico serve solo per sviluppo e demo. Il trasloco conserva dominio, `APP_KEY` e chiavi VAPID. Oggi la produzione gira su un PC di casa: 8.1 è consigliato prima di maggio anche per la sola sagra del maintainer (se cadono la connessione o il PC di casa, la cassa si ferma), ed è obbligatorio prima della prima associazione esterna. | ADR-011, domanda 14 | 8.1 |
 | D39 | **Conservazione fino alla richiesta di cancellazione** (scelta del maintainer, 16/10/2026): lo storico resta finché la persona non chiede di essere cancellata, e la cancellazione la anonimizza (step 1.4). In più, **chi non ha attività da 5 anni viene anonimizzato** (confermato il 16/10), con un report in dry-run prima dell'esecuzione. Si fa dopo la stagione. | ADR-010, domanda 11 | §9 |
@@ -214,7 +214,7 @@ stagione.
 
 | Traguardo | Data | Cosa deve essere vero |
 |---|---|---|
-| **T0** | entro fine ottobre 2026 | S.1, S.2a e S.3 fatti: registrazione chiusa (✔), allegati e database al sicuro (S.3 ✔ codice, deploy da fare). Decisioni scritte (D, ✔). |
+| **T0** | entro fine ottobre 2026 | S.1, S.2a e S.3 fatti: produzione vuota (S.1, ✔), registrazione chiusa (✔), allegati e database al sicuro (S.3 ✔ codice, deploy da fare). Decisioni scritte (D, ✔). |
 | **T1** | fine gennaio 2027 | Credenziali tra associazioni (S.2b, ✔ codice); step 0 completo; correzioni puntuali (1.1-1.8); rilascio affidabile (2.1, 2.2a, 2.2b); reparti e replica completa (5.1-5.4); ingresso su invito (8.0). Le associazioni replicano l'edizione tra febbraio e aprile: replica e reparti devono essere pronti prima. |
 | **T2** | 15 aprile 2027 (**freeze strutturale**) | In produzione: strumentazione (3), freeze calcolato (2.3), credenziali (6), minimizzazione (7), roster dei veterani (5.5), requisiti legali (8) e trasloco sul server (8.1). Ogni blocco della traccia B si fa tutto o si rimanda tutto (§8). |
 | Stagione | maggio-settembre 2027 | Solo hotfix, con il freeze calcolato (2.3). Raccolta delle misure. Alla sagra la cassa è quella a noleggio (D29). |
@@ -268,8 +268,9 @@ precedenza sui blocchi B e sulla cassa.
   - mai modificare una migrazione già applicata: si scrive una migrazione
     correttiva.
 - **Deploy manuale** (il cron è spento da S.1) con verifica di `/up` dopo ogni
-  step. Finché il volume di S.3 non è in produzione, ogni deploy copia fuori e
-  poi ricopia `storage/app/private`. Dal 2.2b in poi si fa il deploy per tag.
+  step. La produzione è vuota (S.1), quindi non c'è nessun allegato da copiare
+  fuori e ricopiare prima che il volume di S.3 sia in produzione. Dal 2.2b in
+  poi si fa il deploy per tag.
 - **Completato quando.** Se uno step non lo dice in modo esplicito, vale il
   default: test elencati verdi su SQLite e PostgreSQL in CI, test bug citati
   invertiti nello stesso commit, deploy fatto e `/up` verificato.
@@ -287,9 +288,29 @@ Lo step 0 è la copertura. Una vulnerabilità sfruttabile oggi però non aspetta
 la copertura: l'hotfix porta con sé i propri test di regressione, che sono a
 loro volta copertura.
 
-### S.1 — Mettere al sicuro la produzione (operativo, nessun codice)
+### S.1 — Mettere al sicuro la produzione (operativo, nessun codice) — produzione vuota (3/12/2026)
 
 ADR-011, ADR-004 · Dipende da: — · Decisione: — · Stima: 1-2 ore
+
+**Esito.** Il maintainer ha confermato il 3/12/2026 che il database di
+produzione non contiene dati. Di conseguenza:
+- **le query 1-5 non hanno niente da trovare:** non ci sono email condivise,
+  email da normalizzare, token di reset né allegati;
+- **la query 6 non serve più.** Fissare `UTC` sulla connessione (D36) non
+  reinterpreta nessun dato, quindi non serve una migrazione (D41). Lo fa lo
+  0.1;
+- **dump e copia degli allegati non servono:** non c'è niente da salvare;
+- **spegnere l'auto-deploy resta valido:** i deploy restano manuali fino al
+  2.2b (§4).
+
+Due avvertenze:
+- **La query 2 va ripetuta prima dello step 6.** Le persone inserite da qui
+  in poi possono avere email non normalizzate.
+- **La registrazione è aperta.** Su un'installazione senza associazioni
+  resta aperta per il primo che arriva (S.2a). Subito dopo il deploy, crea tu
+  la prima associazione: la registrazione si chiude da sola.
+
+Il piano originale:
 
 *Cosa*
 - Spegnere il cron o il Task Scheduler dell'auto-deploy. Ogni merge su `main`
@@ -388,9 +409,8 @@ locale, e su SQLite con PHP 8.4, la versione della CI.
    installate con `--ignore-platform-reqs`, come fa il Dockerfile (vedi 2.1).
 
 **Da fare (tuo)**
-- Prima del deploy, eseguire le query 1 e 3 di S.1. Se trovano email
-  condivise tra associazioni, gestirle a mano.
-- Fare il deploy con la procedura degli allegati di S.3 e verificare `/up`.
+- Fare il deploy e verificare `/up`. La produzione è vuota (S.1): le query
+  1 e 3 e la procedura degli allegati non servono.
 
 **Il piano originale**
 
@@ -550,8 +570,9 @@ deploy e i due criteri di completamento, che si verificano solo in produzione
 **Da fare (tuo)**
 - Scegliere `BACKUP_DIR` su un disco esterno, un NAS o una cartella
   sincronizzata, e crearci il file `.fieste-backups`.
-- Fare il deploy seguendo "Moving existing attachments into the volume
-  (once)" in `DEPLOY.md`, con l'auto-deploy spento (S.1).
+- Fare il deploy con l'auto-deploy spento (S.1). La produzione è vuota, quindi
+  "Moving existing attachments into the volume (once)" in `DEPLOY.md` non
+  serve: basta un `docker compose up -d`.
 - **Completato quando:**
   - un allegato caricato in produzione sopravvive a un
     `docker compose up -d --force-recreate app`;
@@ -1417,8 +1438,9 @@ Dipende da: S.2b, 0.1, 0.4, 1.4 · Decisione: D25, D41 · Stima: 1,5 giorni
   aggiunta a quanto fatto in S.2b);
 - indice unico parziale su `lower(email)` `WHERE password IS NOT NULL AND
   deleted_at IS NULL`;
-- migrazione correttiva delle email non normalizzate, se la query 2 di S.1 ha
-  trovato casi. Gira dopo gli indici parziali di 1.4, quindi può collidere
+- migrazione correttiva delle email non normalizzate, se la query 2 di S.1,
+  ripetuta prima di questo step, trova casi (a dicembre 2026 la produzione
+  era vuota). Gira dopo gli indici parziali di 1.4, quindi può collidere
   solo con righe attive, e le collisioni vanno risolte **prima**.
 
 *Test*
@@ -1899,15 +1921,16 @@ Stato al 16 ottobre 2026.
 **Fatto:**
 - decisioni D22–D42 trascritte in `docs/dominio-e-decisioni.md` (D);
 - registrazione chiusa (S.2a);
-- credenziali tra associazioni (S.2b): prima del deploy, eseguire le query 1
-  e 3 di S.1;
+- produzione vuota (S.1, 3/12/2026): le query diagnostiche non servono e D36
+  non richiede migrazioni;
+- credenziali tra associazioni (S.2b);
 - volume per gli allegati e backup notturni (S.3): prima del deploy,
   scegliere `BACKUP_DIR` su un altro disco e crearci `.fieste-backups`.
 
-S.2a e S.2b vanno portati in produzione con la procedura per gli allegati di
-§4. Il primo deploy di S.3 segue invece "Moving existing attachments into the
-volume (once)" in `DEPLOY.md`: da lì in poi gli allegati restano nel volume
-e la copia a mano non serve più.
+Con la produzione vuota, S.2a, S.2b e S.3 vanno in produzione con un deploy
+normale, senza copiare a mano gli allegati. Subito dopo il deploy crea la
+prima associazione: finché non ne esiste una, la registrazione è aperta a
+chiunque (S.2a).
 
 **Ancora aperto:**
 
