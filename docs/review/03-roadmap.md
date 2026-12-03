@@ -1533,9 +1533,102 @@ nessun deploy da fare. I bug congelati sono 3, come da piano:
 - `test_bug_adr006_reminders_ignore_the_shifts_module` e lo stesso per i
   "nuovi turni".
 
-### 0.7 — Notifiche
+### 0.7 — Notifiche ✔ fatto (3/12/2026)
 
 ADR-009 · Dipende da: 0.1 · Stima: 1 giorno
+
+**Esito.** Lo step aggiunge solo test, quindi non c'è nessun deploy da fare:
+- 80 test PHP (da 1074 a 1154), in `tests/Feature/Notifications/`;
+- 8 test Vitest (da 33 a 41), in `resources/js/sw.test.ts`.
+
+I bug congelati sono 2, come da piano: uno in `RenderingTest`, sulle due
+notifiche di gestione, e uno nel test del service worker.
+
+*`ChannelsTest` (65 test)*
+- La matrice di `via()`: 8 notifiche × sottoscrizione push × email ×
+  preferenze (tutte le trasmissioni spente oppure no), 64 righe. Le regole di
+  oggi:
+  - push prima, poi mail, ognuno solo se la persona ce l'ha (D10);
+  - "nuovi turni" e "posto liberato" rispettano la loro preferenza, le altre
+    6 la ignorano;
+  - `MagicLinkRecovery` dà sempre `mail`, anche senza email: non manda
+    nulla, perché il canale mail non ha un indirizzo.
+- Un test confronta la matrice con i file di `app/Notifications`: una
+  notifica nuova, come `ShiftCancelled` dell'1.7, la fa fallire finché non
+  entra nella matrice.
+
+*`RenderingTest` (11 test)*
+- `toMail` e `toWebPush` di ogni notifica, con l'orologio fermo e un turno
+  di sabato 10 luglio 2027, 18–22. Le asserzioni esatte riguardano:
+  - del push: titolo, corpo e URL;
+  - della mail: oggetto, saluto iniziale, righe prima e dopo il pulsante,
+    testo e URL del pulsante, saluto finale.
+- Il promemoria è provato con e senza note.
+- La mail viene anche resa in HTML: il template funziona e contiene il link
+  del pulsante.
+- Il turno è riletto dal db senza relazioni caricate, come lo vede il job in
+  coda. Verde anche su PostgreSQL, quindi D36 non tocca l'orario mostrato.
+- `test_bug_adr009_management_notifications_link_to_me`: `AvailabilityReceived`
+  e `SubstitutionRequested` portano a `/me`, sia nel push sia nella mail.
+  Nel provider del test generale il loro URL è nullo, per non controllarlo
+  due volte: all'1.6 va scritto lì `/manage/shifts`.
+
+*`SeatFreedRecipientsTest` (4 test, sul notifier diretto)*
+- **Ricevono:** chi ha un'iscrizione nell'area, in qualunque stato
+  (assegnato, disponibile, rifiutato). Anche un organizzatore con storia
+  nell'area, a differenza dei "nuovi turni": l'ho fissato come
+  caratterizzazione, non come bug.
+- **Non ricevono:** chi agisce, chi è sul turno in qualunque stato, chi ha
+  storia solo in un'altra area, chi non ha iscrizioni, chi è cancellato.
+- **Nessuno riceve** se il turno è passato, se è già iniziato o se è ancora
+  coperto.
+
+*Test del service worker (8 test Vitest)*
+- Carica il vero `public/sw.js` con `?raw`, contro `self` e `clients`
+  finti.
+- **Push:** titolo, corpo, icona e URL del payload; i ripieghi "Turni" e
+  `/me`; un payload non JSON diventa testo.
+- **Click:**
+  - chiude la notifica e apre il suo link;
+  - senza link apre `/me`;
+  - se `/me` è aperta, la mette a fuoco;
+  - se è aperta solo un'altra pagina, apre il link.
+- `test_bug_adr009_notification_click_focuses_me_regardless_of_url`: con
+  `/me` aperta, il tocco su una notifica per `/manage/shifts` mette a fuoco
+  `/me`.
+
+*Verifiche*
+- Suite PHP completa (1154 test) verde su SQLite e su PostgreSQL 16 locale.
+  Vitest (41 test), `lint:check`, `format:check` e Pint puliti.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - "posto liberato" senza preferenza, mail prima del push, recupero solo
+    con email: falliscono le righe relative di `ChannelsTest`;
+  - formato della data e riga delle note sempre presente: fallisce
+    `RenderingTest`;
+  - il notifier non esclude chi agisce o chi è sul turno, guarda tutte le
+    aree o salta gli organizzatori: fallisce il test dei destinatari, con il
+    nome di chi riceve per sbaglio;
+  - il notifier guarda la fine del turno invece dell'inizio: fallisce "già
+    iniziato";
+  - `>=` diventa `>` nella copertura: fallisce "ancora coperto";
+  - il service worker senza corpo o con `/` come ripiego: falliscono i test
+    relativi.
+- **Correzioni dell'1.6 simulate.** Ho fatto puntare i due link di gestione
+  a `/manage/shifts`, e il service worker mettere a fuoco la finestra con
+  l'URL della notifica. Falliscono solo i test bug.
+
+*Deviazioni dal piano*
+1. **Il test del service worker è in `resources/js/sw.test.ts`, non in
+   `public/sw.test.ts`.** `public/` è la radice web: il test sarebbe stato
+   servito a tutti e copiato nell'immagine. In più Vitest (`include`) ed
+   ESLint (`ignores`) non guardano `public/`. Il test carica comunque il
+   vero `public/sw.js`.
+2. **Nel test JavaScript il nome del bug è il titolo del caso**
+   (`it('test_bug_adr009_…')`), per restare cercabile come i test PHP.
+3. **`ChannelsTest` controlla anche di coprire tutte le notifiche**, così
+   l'1.7 non può dimenticare `ShiftCancelled`.
+
+**Il piano originale**
 
 - `ChannelsTest`: la matrice di `via()`, cioè 8 notifiche × push × email ×
   preferenze.
@@ -1734,7 +1827,9 @@ Dipende da: 0.6, 0.7 · Decisione: D24 · Stima: 0,5 giorni
     `/manage/shifts`;
   - il service worker mette a fuoco, o apre, la finestra con l'URL della
     notifica.
-- *Test:* si invertono i bug di 0.6 e 0.7, compreso `sw.test.ts`.
+- *Test:* si invertono i bug di 0.6 e 0.7, compreso quello di
+  `resources/js/sw.test.ts`; nel provider di `RenderingTest` si scrive
+  `/manage/shifts` per le due notifiche di gestione.
 
 **1.7 — Annullare turni avvisa gli assegnati** · ADR-002 · Dipende da: 0.5,
 0.7 · Decisione: D23 · Stima: 0,5 giorni
