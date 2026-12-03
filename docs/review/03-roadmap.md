@@ -127,7 +127,9 @@ il calendario conta più della somma delle stime: vedi §3.
   con la password.
 - **"Password dimenticata" non normalizza l'email**, a differenza del login.
   Con la maiuscola iniziale messa dalla tastiera del telefono, il link non
-  arriva, e la risposta neutra non lo fa capire.
+  arriva, e la risposta neutra non lo fa capire. *Corretto con S.2b
+  (verificato nello 0.4); il recupero con link magico ha ancora il problema
+  (1.5).*
 - **Nessuna osservabilità.** Nessun error tracking, gli healthcheck di worker e
   scheduler sono disattivati, e la cassa non registra i fallimenti di rete. Le
   misure che dovrebbero decidere la cassa offline e i canali a pagamento non
@@ -1106,9 +1108,90 @@ qualunque staff modifica e cancella i fornitori. Non ne ho trovati altri.
 - Ambito della cucina per un responsabile; pagine responsabile con ruoli in
   due edizioni; contenuto del roster.
 
-### 0.4 — Identità e accesso
+### 0.4 — Identità e accesso ✔ fatto (3/12/2026)
 
 ADR-004 · Dipende da: 0.1 · Stima: 1 giorno
+
+**Esito.** Lo step aggiunge solo test (37), quindi non c'è nessun deploy da
+fare:
+- `ContactUniquenessTest` e `PhoneFormatTest`, in `tests/Feature/Identity/`;
+- quattro test in più in `RecoveryTest`.
+
+I bug congelati sono 5. Uno dei tre bug di `RecoveryTest` del piano non esiste
+più: "password dimenticata" normalizza già l'email da S.2b. Ne ho trovato uno
+nuovo, su settings/profile.
+
+*`ContactUniquenessTest` (24 test)*
+- **Ingressi che salvano un contatto:** sono 9, non 8:
+  - `store` e `update` dell'organizzatore;
+  - join;
+  - `ManagerPeople`;
+  - `AreaManager`;
+  - `assign`;
+  - `/me/contact`;
+  - invito account;
+  - settings/profile.
+- **Stesso tenant:** il duplicato è rifiutato su ogni campo che l'ingresso
+  salva (12 righe), e la persona non viene creata né modificata.
+- **Altro tenant:** lo stesso contatto è accettato nei 7 ingressi che non
+  danno una password (10 righe). Le righe con password restano in
+  `CrossTenantTakeoverTest` e `CrossTenantAccountTest`, come da piano.
+- `test_bug_adr004_readding_a_deleted_phone_is_a_500`: l'organizzatore
+  cancella una persona e ne reinserisce il telefono. La richiesta che dà 500
+  è l'ultima azione del test (§4). Il test usa `store`, ma lo stesso 500
+  arriva da ogni ingresso con `withoutTrashed()`.
+- **Nuovo:** `test_bug_adr004_settings_profile_counts_deleted_people`.
+  settings/profile non ha `withoutTrashed()`, quindi l'email di una persona
+  cancellata resta occupata, con il messaggio inglese di default. Oggi non è
+  un 500, ma dopo gli indici parziali dell'1.4 sarebbe l'unico ingresso a
+  rifiutarla ancora: lo inverte l'1.4.
+
+*`PhoneFormatTest` (9 test)*
+- `test_bug_adr004_same_number_in_two_formats_is_accepted_twice`:
+  `333 1234567` e `+393331234567` diventano due persone (step 16).
+- `test_recovery_matches_common_italian_formats`, su 5 coppie di formati
+  salvato e digitato:
+  - spazi;
+  - prefisso `+39` e `0039`;
+  - gruppi da tre cifre;
+  - trattini e punti.
+- `test_short_contacts_match_nobody`: meno di 9 cifre non riconoscono nessuno,
+  anche se coincidono con la coda di un numero.
+
+*`RecoveryTest` (4 test in più)*
+- `test_bug_adr004_recovery_rotates_remember_token`.
+- `test_bug_adr004_recovery_is_case_sensitive`.
+- `test_forgot_password_ignores_case_and_spaces`, al posto del bug previsto.
+- `test_organizer_regeneration_still_kills_sessions`.
+
+*Verifiche*
+- Suite completa (953 test) verde su SQLite e su PostgreSQL 16 locale,
+  compreso il test del 500. Pint pulito.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - unicità del telefono tolta dal join: fallisce la riga "join";
+  - unicità di `ManagerPeople` estesa a tutti i tenant: fallisce la sua riga
+    "altro tenant";
+  - la cancellazione dell'organizzatore svuota i contatti: fallisce il test
+    del 500;
+  - il recupero mette l'email in minuscolo: fallisce il test bug;
+  - il recupero accetta 7 cifre: falliscono i contatti corti;
+  - "password dimenticata" senza normalizzazione: fallisce il test positivo.
+- **Correzione ingenua dell'1.5.** Ho tolto la rotazione di
+  `remember_token` da `createMagicLink()`. Fallisce il test bug, ma anche
+  `test_organizer_regeneration_still_kills_sessions`: il link del recupero va
+  creato senza rotazione, senza toglierla all'organizzatore.
+
+*Deviazioni dal piano*
+1. **Il terzo bug di `RecoveryTest` è già corretto.** Con la versione di S.2b
+   presa da `main`, "password dimenticata" fa trim e minuscole prima di
+   cercare l'account. `NewPasswordController` non cerca più per email: il
+   token è legato alla persona. Al posto del bug c'è un test positivo, e l'1.5
+   è aggiornato.
+2. **9 ingressi, non 8.** Il conteggio del piano lasciava fuori uno tra invito
+   e settings/profile. Il duplicato nello stesso tenant è provato su tutti e 9.
+3. **Un test bug in più**, su settings/profile, da invertire nell'1.4.
+
+**Il piano originale**
 
 - `ContactUniquenessTest`, sugli 8 ingressi che salvano telefono o email:
   - un duplicato nello stesso tenant viene rifiutato;
@@ -1352,11 +1435,14 @@ Stima: 1 giorno
     turni futuri;
   - migrazione: gli indici unici su `(tenant_id, phone)` e `(tenant_id, email)`
     diventano parziali `WHERE deleted_at IS NULL`;
+  - la regola di unicità di settings/profile esclude le righe cancellate
+    (`withoutTrashed()`), come gli altri ingressi (0.4);
   - comando `people:anonymize-trashed --dry-run` per le righe già cancellate
     che conservano dati personali. Si esegue in produzione dopo la tua
     conferma.
 - *Test:*
-  - si invertono i bug di 0.9, `…_readding_a_deleted_phone_is_a_500` e
+  - si invertono i bug di 0.9, `…_readding_a_deleted_phone_is_a_500`,
+    `…_settings_profile_counts_deleted_people` e
     `…_self_erasure_frees_the_seat_silently`;
   - `AnonymizeTrashedCommandTest`: `--dry-run` non modifica nulla e stampa il
     conteggio; l'esecuzione reale anonimizza solo le righe cancellate con
@@ -1368,11 +1454,13 @@ Stima: 1 giorno
 Stima: 3 ore
 - *Cosa:*
   - il recupero crea il link senza ruotare `remember_token`;
-  - `RecoveryController`, `PasswordResetLinkController` e
-    `NewPasswordController` normalizzano l'email (trim e minuscole) prima
-    della ricerca o del broker.
-- *Test:* si invertono i tre bug di `RecoveryTest`;
-  `test_organizer_regeneration_still_kills_sessions` resta verde.
+  - `RecoveryController` normalizza l'email (trim e minuscole) prima della
+    ricerca. `PasswordResetLinkController` lo fa già da S.2b, e
+    `NewPasswordController` non cerca più per email (token legato alla
+    persona): lo ha verificato lo 0.4.
+- *Test:* si invertono i due bug di `RecoveryTest`;
+  `test_organizer_regeneration_still_kills_sessions` e
+  `test_forgot_password_ignores_case_and_spaces` restano verdi.
 
 **1.6 — Notifiche coerenti con il modulo e con le pagine** · D24, ADR-009 ·
 Dipende da: 0.6, 0.7 · Decisione: D24 · Stima: 0,5 giorni
