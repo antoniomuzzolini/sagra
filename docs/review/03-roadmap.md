@@ -941,9 +941,154 @@ c'è nessun `test_bug_`. Lo step aggiunge solo test (237, in
     `Facade::clearResolvedInstances()`). Subito prima si asserisce
     `auth()->guest()`.
 
-### 0.3 — Matrice di accesso
+### 0.3 — Matrice di accesso ✔ fatto (3/12/2026)
 
 ADR-005 · Dipende da: 0.1 · Decisione: D27 · Stima: 1,5 giorni
+
+**Esito.** Lo step aggiunge solo test (364, in
+`tests/Feature/Authorization/`), quindi non c'è nessun deploy da fare. I bug
+congelati sono quelli attesi: l'ex responsabile agisce ancora sulla sua
+edizione passata, qualunque staff segna pagato o non pagato qualunque ordine,
+qualunque staff modifica e cancella i fornitori. Non ne ho trovati altri.
+
+*Fixture (`AccessFixture`)*
+- **Edizioni:** una passata, conclusa da 60 giorni (oltre i 30 di D27), e una
+  corrente, tra una settimana. Tutti i moduli sono attivi in entrambe.
+- **Aree:** Cucina e Bar nella corrente, Cucina in quella passata. Ognuna ha
+  lo stesso insieme di record:
+  - un turno con un'iscrizione confermata e una in attesa;
+  - una fornitura con il suo allegato;
+  - una cassa che vende un prodotto;
+  - un ordine con una riga da preparare.
+- **Attori:**
+  - organizzatrice;
+  - responsabile della Cucina;
+  - responsabile del Bar;
+  - ex responsabile (ruolo solo sulla Cucina passata);
+  - volontario;
+  - organizzatore di un'altra associazione.
+- **Assi:**
+  - area propria o altrui: il responsabile della Cucina e quello del Bar
+    sugli stessi record;
+  - edizione corrente o passata: i record della Cucina corrente e di quella
+    passata.
+
+*Formato (`ChecksAccess`)*
+- Ogni rotta ha una cella per attore:
+  - un esito solo per le pagine senza record, che mostrano l'evento corrente;
+  - una coppia [Cucina corrente, Cucina passata] per le altre.
+- **Esiti possibili:**
+  - 200, 403, 404;
+  - 302 per una scrittura che passa, senza errori di validazione;
+  - `invalid:<campo>` per un rifiuto della validazione.
+- **Celle `bug(attuale, target, step)`:** quando lo status atteso è diverso,
+  la cella contiene lo status attuale, quello atteso e lo step che lo
+  cambierà. Il test asserisce lo status attuale.
+- Un test controlla che una cella abbia un target diverso esattamente quando
+  nomina uno step, e che lo step sia 1.1 o 9.4.
+
+*`ModuleAccessMatrixTest` (222 test)*
+- 20 rotte di Forniture, Cassa, casse e Comande, in 204 celle. 26 celle hanno
+  un target: 10 per l'1.1 (ordini e fornitori) e 16 per il 9.4 (ex
+  responsabile).
+- **Ambito della cucina:**
+  - il responsabile vede solo le righe della propria area nell'edizione
+    corrente;
+  - la cucina di un'altra area gli risponde 404;
+  - l'organizzatrice vede le aree dell'edizione corrente, non quelle passate.
+- 13 test bug.
+
+*`AccessMatrixTest` (142 test)*
+- 13 rotte del core in 126 celle, di cui 9 con target 9.4:
+  - Gestione turni;
+  - le tre pagine `manage/`;
+  - le azioni di gestione su `/me`;
+  - replica e cancellazione del giorno.
+- **Le 36 rotte dietro `organizer`**, lette dal router, rispondono 403 agli
+  altri quattro ruoli e passano per l'organizzatrice.
+- **Ex responsabile, invariato per 9.4:** `auth.role` resta `manager`, il
+  login porta a `/manage/overview` e la Panoramica mostra la sua edizione
+  passata.
+- **Ruoli in due edizioni:** Panoramica, Calendario, Gestione turni e
+  Volontari mostrano solo l'edizione selezionata.
+- **Contenuto del roster:**
+  - ci sono chi si è iscritto nelle aree del responsabile e chi le gestisce
+    con lui, compreso lui stesso;
+  - non ci sono gli organizzatori, nemmeno se iscritti, né le persone di
+    altre aree.
+- 8 test bug.
+
+*Test bug (21)*
+- **Tabella di 9.4, un test per rotta:**
+  - Gestione turni con le props `people` e `inviteUrl`;
+  - `/cassa` e `/comande`;
+  - creazione e modifica di ordini, casse, forniture e fornitori;
+  - persone, turni, assegnazioni e moderazione su `/me`.
+  - Ogni test asserisce anche l'effetto sul database.
+- **Due righe della tabella le inverte già l'1.1, non il 9.4** (lo dice il
+  loro docblock):
+  - `…_past_role_edits_suppliers`;
+  - `…_past_role_toggles_paid_on_current_orders`.
+- `test_bug_adr005_any_staff_can_toggle_paid_on_any_order`: il responsabile
+  del Bar segna non pagato un ordine della Cucina e uno dell'edizione
+  passata.
+- `test_bug_adr005_any_staff_can_edit_and_delete_suppliers`.
+
+*Comportamenti da sapere, congelati come sono*
+- **Pagine del responsabile:** l'organizzatrice le apre, perché "gestisce"
+  tutte le aree. Un organizzatore di un'associazione senza aree riceve 403.
+- **Volontario:** sulle azioni di gestione di `/me` riceve 404, non 403.
+- **Cassa aperta a qualunque staff:** il responsabile del Bar vende anche i
+  prodotti della Cucina, come dice il commento delle rotte.
+- **L'organizzatrice scrive sulle edizioni passate:** D27 limita solo i ruoli
+  passati.
+- **Da decidere:** chi il responsabile ha rifiutato resta nel suo roster,
+  senza area. L'ho congelato con un test che lo dice, senza chiamarlo bug.
+
+*Verifiche*
+- Suite completa (916 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - pagato modificabile solo dal responsabile dell'area della cassa: 6
+    fallimenti;
+  - controllo dell'area tolto dalle forniture: 9;
+  - guardia delle pagine del responsabile tolta: 6;
+  - rotte `organizer` aperte ai responsabili: fallisce il test sul router;
+  - Comande con le aree di ogni edizione: fallisce il test dell'ambito;
+  - organizzatori nel roster: fallisce il test del roster. All'inizio questa
+    mutazione passava: la fixture non iscriveva l'organizzatrice. Ora il test
+    la iscrive.
+- **Una correzione ingenua di D27.** Ho fatto contare al middleware `staff`
+  solo i ruoli di edizioni concluse da meno di 30 giorni. Falliscono i test
+  bug e le celle dell'ex responsabile, ma anche celle che D27 vuole
+  mantenere:
+  - Forniture in sola lettura (200);
+  - il download degli allegati passati;
+  - Gestione turni.
+  Il 9.4 non può risolversi chiudendo il middleware: serve la tabella.
+
+*Deviazioni dal piano*
+1. **Assi ricavati dagli attori.** "Area altrui" è il responsabile del Bar sui
+   record della Cucina, non un insieme di record per attore. Il Bar serve ai
+   test della cucina e del roster.
+2. **Due esiti in più:** `invalid:<campo>` per i rifiuti della validazione, e
+   302 solo senza errori in sessione. Altrimenti un body sbagliato sembrerebbe
+   un'azione riuscita.
+3. **Le rotte `organizer` dal router** invece che elencate, con la richiesta
+   dell'organizzatrice isolata in un savepoint: può cancellare i record che
+   servono alla rotta successiva.
+4. **Celle con target oltre la tabella di 9.4.** D27 vuole Forniture e Cassa
+   senza scrittura. Anche le cancellazioni, gli allegati, il menu, la cassa
+   corrente e le righe delle comande dell'ex responsabile hanno target 403
+   (9.4), ma senza un test bug: la tabella elenca solo POST e PUT.
+5. **Ex responsabile, invariati:** `auth.role` e il redirect dopo il login
+   (righe "invariato" del 9.4). `auth.role` per ogni attore resta nello 0.6.
+6. **Non qui:** i casi "mezzanotte più 30 giorni" e "due edizioni aperte
+   insieme" restano nel "Prima del cambio" dello step 9, come da piano. Il
+   terzo caso di quella lista, "record di un evento non corrente", è già nella
+   matrice (la coppia corrente/passata).
+
+**Il piano originale**
 
 - `tests/Feature/Authorization/AccessMatrixTest.php` e
   `ModuleAccessMatrixTest.php`.
