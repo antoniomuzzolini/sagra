@@ -118,10 +118,7 @@ const gridCols = computed(() =>
                             </div>
                         </div>
                         <div class="flex shrink-0 items-center gap-1 sm:hidden">
-                            <span
-                                class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
-                                :class="roleBadgeClass[person.role]"
-                            >
+                            <span class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium" :class="roleBadgeClass[person.role]">
                                 {{ roleLabels[person.role] }}
                             </span>
                         </div>

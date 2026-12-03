@@ -114,8 +114,12 @@ function waitedMinutes(iso: string | null): number | null {
 
                 <!-- To prepare -->
                 <section class="grid gap-2">
-                    <h2 class="font-medium">Da preparare <span class="text-muted-foreground">({{ pending.length }})</span></h2>
-                    <p v-if="pending.length === 0" class="rounded-xl border p-4 text-sm text-muted-foreground">Niente in coda. Tutto sotto controllo!</p>
+                    <h2 class="font-medium">
+                        Da preparare <span class="text-muted-foreground">({{ pending.length }})</span>
+                    </h2>
+                    <p v-if="pending.length === 0" class="rounded-xl border p-4 text-sm text-muted-foreground">
+                        Niente in coda. Tutto sotto controllo!
+                    </p>
                     <div v-else class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                         <div v-for="item in pending" :key="item.id" class="grid gap-2 rounded-xl border bg-card p-3">
                             <div class="flex items-baseline gap-2">
@@ -133,7 +137,9 @@ function waitedMinutes(iso: string | null): number | null {
 
                 <!-- Ready, waiting to be handed over -->
                 <section v-if="ready.length" class="grid gap-2">
-                    <h2 class="font-medium">Pronto da consegnare <span class="text-muted-foreground">({{ ready.length }})</span></h2>
+                    <h2 class="font-medium">
+                        Pronto da consegnare <span class="text-muted-foreground">({{ ready.length }})</span>
+                    </h2>
                     <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
                         <div
                             v-for="item in ready"

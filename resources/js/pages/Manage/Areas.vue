@@ -73,11 +73,7 @@ const subAreaDraft = ref<Record<number, string>>({});
 function addSubArea(area: AreaRow) {
     const name = (subAreaDraft.value[area.id] ?? '').trim();
     if (!name) return;
-    router.post(
-        route('sub-areas.store', area.id),
-        { name },
-        { preserveScroll: true, onSuccess: () => (subAreaDraft.value[area.id] = '') },
-    );
+    router.post(route('sub-areas.store', area.id), { name }, { preserveScroll: true, onSuccess: () => (subAreaDraft.value[area.id] = '') });
 }
 
 function removeSubArea(id: number) {

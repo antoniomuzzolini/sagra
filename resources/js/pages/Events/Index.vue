@@ -182,7 +182,9 @@ function submitReplicate() {
                         <Label for="replicate-start">Data di inizio</Label>
                         <Input id="replicate-start" v-model="replicateForm.starts_on" type="date" required />
                         <InputError :message="replicateForm.errors.starts_on" />
-                        <p class="text-sm text-muted-foreground">Tutte le fasi e i turni si spostano di conseguenza, mantenendo la stessa struttura.</p>
+                        <p class="text-sm text-muted-foreground">
+                            Tutte le fasi e i turni si spostano di conseguenza, mantenendo la stessa struttura.
+                        </p>
                     </div>
                     <DialogFooter>
                         <Button type="submit" :disabled="replicateForm.processing">Duplica</Button>

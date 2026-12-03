@@ -61,7 +61,16 @@ function formatCost(cost: string | null): string {
 }
 
 // --- Add a supply ---
-const emptySupply = { type: 'purchase', description: '', area_id: null as number | null, sub_area_id: null as number | null, supplier_id: null as number | null, cost: '', acquired_on: '', notes: '' };
+const emptySupply = {
+    type: 'purchase',
+    description: '',
+    area_id: null as number | null,
+    sub_area_id: null as number | null,
+    supplier_id: null as number | null,
+    cost: '',
+    acquired_on: '',
+    notes: '',
+};
 const addOpen = ref(false);
 const supplyForm = useForm({ ...emptySupply });
 
@@ -231,7 +240,11 @@ function deleteSupplier(supplier: SupplierRow) {
                     </div>
                     <div class="grid gap-1">
                         <Label>Note</Label>
-                        <textarea v-model="supplyForm.notes" rows="2" class="rounded-md border border-input bg-transparent px-3 py-2 text-sm"></textarea>
+                        <textarea
+                            v-model="supplyForm.notes"
+                            rows="2"
+                            class="rounded-md border border-input bg-transparent px-3 py-2 text-sm"
+                        ></textarea>
                     </div>
                     <div class="flex gap-2">
                         <Button type="submit" size="sm" :disabled="supplyForm.processing">Salva</Button>
@@ -250,7 +263,9 @@ function deleteSupplier(supplier: SupplierRow) {
                                 <span v-if="supply.cost" class="text-sm font-normal text-muted-foreground">{{ formatCost(supply.cost) }}</span>
                             </p>
                             <p class="text-sm text-muted-foreground">
-                                <span v-if="supply.area">{{ supply.area }}<span v-if="supply.subArea"> · {{ supply.subArea }}</span> · </span>
+                                <span v-if="supply.area"
+                                    >{{ supply.area }}<span v-if="supply.subArea"> · {{ supply.subArea }}</span> ·
+                                </span>
                                 <span v-if="supply.supplier">{{ supply.supplier }} · </span>
                                 <span v-if="supply.acquiredOn">{{ supply.acquiredOn }}</span>
                             </p>
@@ -261,7 +276,9 @@ function deleteSupplier(supplier: SupplierRow) {
                                     :key="att.id"
                                     class="flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs"
                                 >
-                                    <a :href="att.url" class="flex items-center gap-1 hover:underline"><Paperclip class="h-3 w-3" /> {{ att.name }}</a>
+                                    <a :href="att.url" class="flex items-center gap-1 hover:underline"
+                                        ><Paperclip class="h-3 w-3" /> {{ att.name }}</a
+                                    >
                                     <button
                                         type="button"
                                         class="text-muted-foreground hover:text-foreground"
@@ -289,10 +306,16 @@ function deleteSupplier(supplier: SupplierRow) {
                         <li v-for="s in suppliers" :key="s.id" class="flex items-center gap-2 py-2">
                             <div class="min-w-0 flex-1">
                                 <p class="font-medium">{{ s.name }}</p>
-                                <p v-if="s.phone || s.email" class="text-sm text-muted-foreground">{{ [s.phone, s.email].filter(Boolean).join(' · ') }}</p>
+                                <p v-if="s.phone || s.email" class="text-sm text-muted-foreground">
+                                    {{ [s.phone, s.email].filter(Boolean).join(' · ') }}
+                                </p>
                             </div>
-                            <Button variant="ghost" size="icon" aria-label="Modifica fornitore" @click="openEditSupplier(s)"><Pencil class="h-4 w-4" /></Button>
-                            <Button variant="ghost" size="icon" aria-label="Elimina fornitore" @click="deleteSupplier(s)"><Trash2 class="h-4 w-4" /></Button>
+                            <Button variant="ghost" size="icon" aria-label="Modifica fornitore" @click="openEditSupplier(s)"
+                                ><Pencil class="h-4 w-4"
+                            /></Button>
+                            <Button variant="ghost" size="icon" aria-label="Elimina fornitore" @click="deleteSupplier(s)"
+                                ><Trash2 class="h-4 w-4"
+                            /></Button>
                         </li>
                     </ul>
                     <form class="flex flex-wrap items-end gap-2" @submit.prevent="submitSupplier">
@@ -302,7 +325,9 @@ function deleteSupplier(supplier: SupplierRow) {
                         </div>
                         <Input v-model="supplierForm.phone" placeholder="Telefono" class="h-9 w-36" />
                         <Input v-model="supplierForm.email" type="email" placeholder="Email" class="h-9 w-48" />
-                        <Button type="submit" variant="outline" size="sm" :disabled="supplierForm.processing"><Plus class="h-4 w-4" /> Aggiungi</Button>
+                        <Button type="submit" variant="outline" size="sm" :disabled="supplierForm.processing"
+                            ><Plus class="h-4 w-4" /> Aggiungi</Button
+                        >
                         <InputError :message="supplierForm.errors.name" class="w-full" />
                     </form>
                 </div>
@@ -364,7 +389,11 @@ function deleteSupplier(supplier: SupplierRow) {
                     </div>
                     <div class="grid gap-1">
                         <Label>Note</Label>
-                        <textarea v-model="editForm.notes" rows="2" class="rounded-md border border-input bg-transparent px-3 py-2 text-sm"></textarea>
+                        <textarea
+                            v-model="editForm.notes"
+                            rows="2"
+                            class="rounded-md border border-input bg-transparent px-3 py-2 text-sm"
+                        ></textarea>
                     </div>
                     <Button type="submit" :disabled="editForm.processing">Salva modifiche</Button>
                 </form>
@@ -394,7 +423,11 @@ function deleteSupplier(supplier: SupplierRow) {
                     </div>
                     <div class="grid gap-1">
                         <Label>Note</Label>
-                        <textarea v-model="editSupplierForm.notes" rows="2" class="rounded-md border border-input bg-transparent px-3 py-2 text-sm"></textarea>
+                        <textarea
+                            v-model="editSupplierForm.notes"
+                            rows="2"
+                            class="rounded-md border border-input bg-transparent px-3 py-2 text-sm"
+                        ></textarea>
                     </div>
                     <Button type="submit" :disabled="editSupplierForm.processing">Salva</Button>
                 </form>

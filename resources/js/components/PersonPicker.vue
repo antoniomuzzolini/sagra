@@ -86,7 +86,6 @@ function submitCreate() {
 
 async function importFromContacts() {
     try {
-         
         const selected = await (navigator as any).contacts.select(['name', 'tel'], { multiple: false });
         if (selected.length) {
             newForm.value.name = selected[0].name?.[0] ?? newForm.value.name;
@@ -146,7 +145,9 @@ async function importFromContacts() {
                     @click="startCreate"
                 >
                     <UserPlus class="h-4 w-4 shrink-0" />
-                    <span class="truncate">Aggiungi nuovo volontario<template v-if="query.trim()">: «{{ query.trim() }}»</template></span>
+                    <span class="truncate"
+                        >Aggiungi nuovo volontario<template v-if="query.trim()">: «{{ query.trim() }}»</template></span
+                    >
                 </button>
             </template>
 

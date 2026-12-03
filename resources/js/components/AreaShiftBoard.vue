@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import InputError from '@/components/InputError.vue';
 import ModeratedSignupList, { type ModeratedSignup } from '@/components/ModeratedSignupList.vue';
 import Pill from '@/components/Pill.vue';
 import ShiftFields from '@/components/ShiftFields.vue';
@@ -6,7 +7,6 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import InputError from '@/components/InputError.vue';
 import { formatDayLong, formatDayShort, formatTime } from '@/lib/event-helpers';
 import { type MagicLinkFlash, type SharedData } from '@/types';
 import { router, useForm, usePage } from '@inertiajs/vue3';
@@ -320,9 +320,7 @@ const inviteWhatsappUrl = computed(() => 'https://wa.me/?text=' + encodeURICompo
                     <div class="flex items-center justify-between gap-2 border-b pb-1">
                         <h3 class="text-sm font-semibold text-foreground first-letter:uppercase">{{ formatDayLong(day) }}</h3>
                         <div class="flex gap-1">
-                            <Button variant="ghost" size="sm" @click="openReplicateDay(area.id, day)">
-                                <CopyPlus class="h-4 w-4" /> Replica
-                            </Button>
+                            <Button variant="ghost" size="sm" @click="openReplicateDay(area.id, day)"> <CopyPlus class="h-4 w-4" /> Replica </Button>
                             <Button variant="ghost" size="icon" aria-label="Elimina giornata" @click="destroyDay(area.id, day)">
                                 <Trash2 class="h-4 w-4" />
                             </Button>
@@ -335,7 +333,11 @@ const inviteWhatsappUrl = computed(() => 'https://wa.me/?text=' + encodeURICompo
                                 <p class="font-medium text-foreground">{{ formatTime(shift.starts_at) }}–{{ formatTime(shift.ends_at) }}</p>
                                 <div class="mt-0.5 flex flex-wrap items-center gap-2 text-sm">
                                     <Pill :variant="shift.assigned_count >= shift.needed_people ? 'good' : 'warn'">
-                                        {{ shift.assigned_count >= shift.needed_people ? 'Completo' : `Servono ${shift.needed_people - shift.assigned_count}` }}
+                                        {{
+                                            shift.assigned_count >= shift.needed_people
+                                                ? 'Completo'
+                                                : `Servono ${shift.needed_people - shift.assigned_count}`
+                                        }}
                                     </Pill>
                                     <span class="text-muted-foreground">{{ shift.assigned_count }}/{{ shift.needed_people }}</span>
                                     <Pill v-if="shift.subArea" variant="neutral">{{ shift.subArea }}</Pill>
@@ -410,7 +412,8 @@ const inviteWhatsappUrl = computed(() => 'https://wa.me/?text=' + encodeURICompo
                 <DialogHeader>
                     <DialogTitle>Invita volontari</DialogTitle>
                     <DialogDescription>
-                        Condividi questo link, ad esempio nel gruppo WhatsApp: chi lo apre si registra da solo con il suo nome e arriva subito ai turni.
+                        Condividi questo link, ad esempio nel gruppo WhatsApp: chi lo apre si registra da solo con il suo nome e arriva subito ai
+                        turni.
                     </DialogDescription>
                 </DialogHeader>
                 <p class="break-all rounded-md bg-muted p-3 font-mono text-sm">{{ inviteUrl }}</p>

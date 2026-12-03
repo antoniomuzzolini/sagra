@@ -78,7 +78,7 @@ function saveNotifications() {
 
 // GDPR self-erasure: scrub my data and log me out. Irreversible, so confirm.
 function eraseMe() {
-    if (confirm('Vuoi eliminare i tuoi dati? Nome e contatti verranno rimossi e uscirai. L\'operazione non è reversibile.')) {
+    if (confirm("Vuoi eliminare i tuoi dati? Nome e contatti verranno rimossi e uscirai. L'operazione non è reversibile.")) {
         router.delete(route('volunteer.erase'));
     }
 }
@@ -175,96 +175,72 @@ function cancelSubstitution(shift: VolunteerShift) {
                 </Button>
             </header>
 
-        <!-- Prenotazione turni (D20): the participative view, identical for
+            <!-- Prenotazione turni (D20): the participative view, identical for
              every role. Managing shifts lives in "Gestione turni". -->
-        <div class="grid gap-4">
-            <!-- Confirmed shifts -->
-            <section v-if="mine.length > 0" class="grid gap-2">
-                <h2 class="flex items-center gap-2 font-medium text-foreground"><CalendarCheck class="h-4 w-4 text-green-600" /> I tuoi turni</h2>
-                <div
-                    v-for="shift in mine"
-                    :key="shift.id"
-                    class="rounded-xl border border-green-200 bg-green-50 p-3 dark:border-green-900 dark:bg-green-950"
-                >
-                    <p class="flex items-center gap-1.5 font-medium text-foreground">
-                        <span class="h-2 w-2 shrink-0 rounded-full" :style="{ background: areaColors(shift.areaFamily, shift.area).solid }"></span>
-                        {{ shift.area }}<span v-if="shift.subArea" class="font-normal text-muted-foreground"> · {{ shift.subArea }}</span> · {{ dayLabel(shift.starts_at) }}
-                    </p>
-                    <p class="text-sm text-muted-foreground">{{ formatTime(shift.starts_at) }}–{{ formatTime(shift.ends_at) }} · {{ shift.event }}</p>
-                    <p v-if="shift.notes" class="text-sm text-muted-foreground">{{ shift.notes }}</p>
-                    <p v-if="shift.myOverlap" class="text-sm text-amber-700 dark:text-amber-400">⚠ Si sovrappone con {{ shift.myOverlap }}</p>
-                    <div class="mt-2">
-                        <Button v-if="!shift.mySubstitutionRequested" variant="outline" size="sm" @click="requestSubstitution(shift)">
-                            Non posso più: chiedi un sostituto
-                        </Button>
-                        <p v-else class="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-400">
-                            Stiamo cercando un sostituto.
-                            <Button variant="ghost" size="sm" @click="cancelSubstitution(shift)">Posso di nuovo</Button>
-                        </p>
-                    </div>
-                </div>
-            </section>
-
-            <!-- Waiting for confirmation -->
-            <section v-if="pending.length > 0" class="grid gap-2">
-                <h2 class="flex items-center gap-2 font-medium text-foreground"><Hand class="h-4 w-4 text-amber-600" /> In attesa di conferma</h2>
-                <div v-for="shift in pending" :key="shift.id" class="flex items-center gap-2 rounded-xl border p-3">
-                    <div class="min-w-0 flex-1">
+            <div class="grid gap-4">
+                <!-- Confirmed shifts -->
+                <section v-if="mine.length > 0" class="grid gap-2">
+                    <h2 class="flex items-center gap-2 font-medium text-foreground"><CalendarCheck class="h-4 w-4 text-green-600" /> I tuoi turni</h2>
+                    <div
+                        v-for="shift in mine"
+                        :key="shift.id"
+                        class="rounded-xl border border-green-200 bg-green-50 p-3 dark:border-green-900 dark:bg-green-950"
+                    >
                         <p class="flex items-center gap-1.5 font-medium text-foreground">
                             <span
                                 class="h-2 w-2 shrink-0 rounded-full"
                                 :style="{ background: areaColors(shift.areaFamily, shift.area).solid }"
                             ></span>
-                            {{ shift.area }}<span v-if="shift.subArea" class="font-normal text-muted-foreground"> · {{ shift.subArea }}</span> · {{ dayLabel(shift.starts_at) }}
+                            {{ shift.area }}<span v-if="shift.subArea" class="font-normal text-muted-foreground"> · {{ shift.subArea }}</span> ·
+                            {{ dayLabel(shift.starts_at) }}
                         </p>
-                        <p class="text-sm text-muted-foreground">{{ formatTime(shift.starts_at) }}–{{ formatTime(shift.ends_at) }}</p>
-                        <p v-if="shift.assigned_count >= shift.needed_people" class="text-sm text-muted-foreground">
-                            In lista d'attesa: ti avvisiamo se si libera un posto.
+                        <p class="text-sm text-muted-foreground">
+                            {{ formatTime(shift.starts_at) }}–{{ formatTime(shift.ends_at) }} · {{ shift.event }}
                         </p>
+                        <p v-if="shift.notes" class="text-sm text-muted-foreground">{{ shift.notes }}</p>
                         <p v-if="shift.myOverlap" class="text-sm text-amber-700 dark:text-amber-400">⚠ Si sovrappone con {{ shift.myOverlap }}</p>
+                        <div class="mt-2">
+                            <Button v-if="!shift.mySubstitutionRequested" variant="outline" size="sm" @click="requestSubstitution(shift)">
+                                Non posso più: chiedi un sostituto
+                            </Button>
+                            <p v-else class="flex items-center gap-2 text-sm text-amber-700 dark:text-amber-400">
+                                Stiamo cercando un sostituto.
+                                <Button variant="ghost" size="sm" @click="cancelSubstitution(shift)">Posso di nuovo</Button>
+                            </p>
+                        </div>
                     </div>
-                    <Button variant="ghost" size="sm" @click="withdraw(shift)"><Undo2 class="h-4 w-4" /> Ritira</Button>
-                </div>
-            </section>
+                </section>
 
-            <!-- Open shifts (areas I don't manage) -->
-            <section class="grid gap-3">
-                <h2 class="font-medium text-foreground">Turni aperti</h2>
-                <p v-if="open.length === 0" class="text-sm text-muted-foreground">Niente turni aperti al momento. Torna a trovarci!</p>
-                <div v-for="[day, dayShifts] in groupByDay(mainOpen)" :key="day" class="grid gap-2">
-                    <h3 class="text-sm font-medium text-muted-foreground first-letter:uppercase">{{ day }}</h3>
-                    <div v-for="shift in dayShifts" :key="shift.id" class="flex items-center gap-2 rounded-xl border p-3">
+                <!-- Waiting for confirmation -->
+                <section v-if="pending.length > 0" class="grid gap-2">
+                    <h2 class="flex items-center gap-2 font-medium text-foreground"><Hand class="h-4 w-4 text-amber-600" /> In attesa di conferma</h2>
+                    <div v-for="shift in pending" :key="shift.id" class="flex items-center gap-2 rounded-xl border p-3">
                         <div class="min-w-0 flex-1">
                             <p class="flex items-center gap-1.5 font-medium text-foreground">
                                 <span
                                     class="h-2 w-2 shrink-0 rounded-full"
                                     :style="{ background: areaColors(shift.areaFamily, shift.area).solid }"
                                 ></span>
-                                {{ shift.area }}<span v-if="shift.subArea" class="font-normal text-muted-foreground"> · {{ shift.subArea }}</span>
+                                {{ shift.area }}<span v-if="shift.subArea" class="font-normal text-muted-foreground"> · {{ shift.subArea }}</span> ·
+                                {{ dayLabel(shift.starts_at) }}
                             </p>
-                            <p class="text-sm text-muted-foreground">
-                                {{ formatTime(shift.starts_at) }}–{{ formatTime(shift.ends_at) }} · {{ shift.assigned_count }}/{{
-                                    shift.needed_people
-                                }}
-                                coperti
+                            <p class="text-sm text-muted-foreground">{{ formatTime(shift.starts_at) }}–{{ formatTime(shift.ends_at) }}</p>
+                            <p v-if="shift.assigned_count >= shift.needed_people" class="text-sm text-muted-foreground">
+                                In lista d'attesa: ti avvisiamo se si libera un posto.
                             </p>
-                            <p v-if="shift.notes" class="text-sm text-muted-foreground">{{ shift.notes }}</p>
                             <p v-if="shift.myOverlap" class="text-sm text-amber-700 dark:text-amber-400">
                                 ⚠ Si sovrappone con {{ shift.myOverlap }}
                             </p>
                         </div>
-                        <Button v-if="shift.assigned_count < shift.needed_people" size="sm" @click="signUp(shift)">Ci sono!</Button>
-                        <Button v-else-if="!isAccountHolder" size="sm" variant="outline" @click="signUp(shift)">Ci sono, se serve</Button>
-                        <span v-else class="text-xs font-medium text-muted-foreground">Completo</span>
+                        <Button variant="ghost" size="sm" @click="withdraw(shift)"><Undo2 class="h-4 w-4" /> Ritira</Button>
                     </div>
-                </div>
+                </section>
 
-                <!-- Other areas stay reachable: uncovered shifts are everyone's problem -->
-                <template v-if="splitByArea">
-                    <Button variant="outline" size="sm" class="justify-self-start" @click="showOthers = !showOthers">
-                        {{ showOthers ? 'Nascondi gli altri reparti' : `Altri reparti (${openOthers.length} turni)` }}
-                    </Button>
-                    <div v-for="[day, dayShifts] in showOthers ? groupByDay(openOthers) : []" :key="`other-${day}`" class="grid gap-2">
+                <!-- Open shifts (areas I don't manage) -->
+                <section class="grid gap-3">
+                    <h2 class="font-medium text-foreground">Turni aperti</h2>
+                    <p v-if="open.length === 0" class="text-sm text-muted-foreground">Niente turni aperti al momento. Torna a trovarci!</p>
+                    <div v-for="[day, dayShifts] in groupByDay(mainOpen)" :key="day" class="grid gap-2">
                         <h3 class="text-sm font-medium text-muted-foreground first-letter:uppercase">{{ day }}</h3>
                         <div v-for="shift in dayShifts" :key="shift.id" class="flex items-center gap-2 rounded-xl border p-3">
                             <div class="min-w-0 flex-1">
@@ -287,67 +263,110 @@ function cancelSubstitution(shift: VolunteerShift) {
                                 </p>
                             </div>
                             <Button v-if="shift.assigned_count < shift.needed_people" size="sm" @click="signUp(shift)">Ci sono!</Button>
-                        <Button v-else-if="!isAccountHolder" size="sm" variant="outline" @click="signUp(shift)">Ci sono, se serve</Button>
-                        <span v-else class="text-xs font-medium text-muted-foreground">Completo</span>
+                            <Button v-else-if="!isAccountHolder" size="sm" variant="outline" @click="signUp(shift)">Ci sono, se serve</Button>
+                            <span v-else class="text-xs font-medium text-muted-foreground">Completo</span>
                         </div>
                     </div>
-                </template>
-            </section>
-        </div>
 
-        <!-- Profile / contacts dialog -->
-        <Dialog v-model:open="contactFormOpen">
-            <!-- Don't autofocus the first field: on mobile the keyboard would
+                    <!-- Other areas stay reachable: uncovered shifts are everyone's problem -->
+                    <template v-if="splitByArea">
+                        <Button variant="outline" size="sm" class="justify-self-start" @click="showOthers = !showOthers">
+                            {{ showOthers ? 'Nascondi gli altri reparti' : `Altri reparti (${openOthers.length} turni)` }}
+                        </Button>
+                        <div v-for="[day, dayShifts] in showOthers ? groupByDay(openOthers) : []" :key="`other-${day}`" class="grid gap-2">
+                            <h3 class="text-sm font-medium text-muted-foreground first-letter:uppercase">{{ day }}</h3>
+                            <div v-for="shift in dayShifts" :key="shift.id" class="flex items-center gap-2 rounded-xl border p-3">
+                                <div class="min-w-0 flex-1">
+                                    <p class="flex items-center gap-1.5 font-medium text-foreground">
+                                        <span
+                                            class="h-2 w-2 shrink-0 rounded-full"
+                                            :style="{ background: areaColors(shift.areaFamily, shift.area).solid }"
+                                        ></span>
+                                        {{ shift.area
+                                        }}<span v-if="shift.subArea" class="font-normal text-muted-foreground"> · {{ shift.subArea }}</span>
+                                    </p>
+                                    <p class="text-sm text-muted-foreground">
+                                        {{ formatTime(shift.starts_at) }}–{{ formatTime(shift.ends_at) }} · {{ shift.assigned_count }}/{{
+                                            shift.needed_people
+                                        }}
+                                        coperti
+                                    </p>
+                                    <p v-if="shift.notes" class="text-sm text-muted-foreground">{{ shift.notes }}</p>
+                                    <p v-if="shift.myOverlap" class="text-sm text-amber-700 dark:text-amber-400">
+                                        ⚠ Si sovrappone con {{ shift.myOverlap }}
+                                    </p>
+                                </div>
+                                <Button v-if="shift.assigned_count < shift.needed_people" size="sm" @click="signUp(shift)">Ci sono!</Button>
+                                <Button v-else-if="!isAccountHolder" size="sm" variant="outline" @click="signUp(shift)">Ci sono, se serve</Button>
+                                <span v-else class="text-xs font-medium text-muted-foreground">Completo</span>
+                            </div>
+                        </div>
+                    </template>
+                </section>
+            </div>
+
+            <!-- Profile / contacts dialog -->
+            <Dialog v-model:open="contactFormOpen">
+                <!-- Don't autofocus the first field: on mobile the keyboard would
                  pop up and hide the notification toggles below. -->
-            <DialogContent @open-auto-focus="(e: Event) => e.preventDefault()">
-                <DialogHeader>
-                    <DialogTitle>I tuoi dati</DialogTitle>
-                    <DialogDescription> Un recapito serve per i promemoria e per recuperare l'accesso da solo se cambi telefono. </DialogDescription>
-                </DialogHeader>
-                <form class="grid gap-2" @submit.prevent="saveContact">
-                    <Input v-model="contactForm.phone" type="tel" placeholder="Telefono: +39 333 1234567" aria-label="Telefono" />
-                    <p v-if="contactForm.errors.phone" class="text-sm text-red-600">{{ contactForm.errors.phone }}</p>
-                    <Input v-model="contactForm.email" type="email" placeholder="Email: nome@esempio.it" aria-label="Email" />
-                    <p v-if="contactForm.errors.email" class="text-sm text-red-600">{{ contactForm.errors.email }}</p>
-                    <Button type="submit" :disabled="contactForm.processing">Salva</Button>
-                </form>
+                <DialogContent @open-auto-focus="(e: Event) => e.preventDefault()">
+                    <DialogHeader>
+                        <DialogTitle>I tuoi dati</DialogTitle>
+                        <DialogDescription>
+                            Un recapito serve per i promemoria e per recuperare l'accesso da solo se cambi telefono.
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form class="grid gap-2" @submit.prevent="saveContact">
+                        <Input v-model="contactForm.phone" type="tel" placeholder="Telefono: +39 333 1234567" aria-label="Telefono" />
+                        <p v-if="contactForm.errors.phone" class="text-sm text-red-600">{{ contactForm.errors.phone }}</p>
+                        <Input v-model="contactForm.email" type="email" placeholder="Email: nome@esempio.it" aria-label="Email" />
+                        <p v-if="contactForm.errors.email" class="text-sm text-red-600">{{ contactForm.errors.email }}</p>
+                        <Button type="submit" :disabled="contactForm.processing">Salva</Button>
+                    </form>
 
-                <!-- Notification opt-out: mute the broadcast nudges -->
-                <div class="mt-2 grid gap-3 border-t pt-4">
-                    <p class="text-sm font-medium">Le mie notifiche</p>
-                    <Label class="flex items-start gap-3 font-normal">
-                        <Checkbox
-                            :checked="notificationForm.new_shifts"
-                            class="mt-0.5"
-                            @update:checked="(v: boolean) => { notificationForm.new_shifts = v; saveNotifications(); }"
-                        />
-                        <span>
-                            Quando escono nuovi turni
-                            <span class="block text-sm text-muted-foreground">Ti avvisiamo quando si apre il tabellone in un'area.</span>
-                        </span>
-                    </Label>
-                    <Label class="flex items-start gap-3 font-normal">
-                        <Checkbox
-                            :checked="notificationForm.seat_freed"
-                            class="mt-0.5"
-                            @update:checked="(v: boolean) => { notificationForm.seat_freed = v; saveNotifications(); }"
-                        />
-                        <span>
-                            Quando si libera un posto
-                            <span class="block text-sm text-muted-foreground">Ti avvisiamo se un turno pieno torna scoperto.</span>
-                        </span>
-                    </Label>
-                </div>
+                    <!-- Notification opt-out: mute the broadcast nudges -->
+                    <div class="mt-2 grid gap-3 border-t pt-4">
+                        <p class="text-sm font-medium">Le mie notifiche</p>
+                        <Label class="flex items-start gap-3 font-normal">
+                            <Checkbox
+                                :checked="notificationForm.new_shifts"
+                                class="mt-0.5"
+                                @update:checked="
+                                    (v: boolean) => {
+                                        notificationForm.new_shifts = v;
+                                        saveNotifications();
+                                    }
+                                "
+                            />
+                            <span>
+                                Quando escono nuovi turni
+                                <span class="block text-sm text-muted-foreground">Ti avvisiamo quando si apre il tabellone in un'area.</span>
+                            </span>
+                        </Label>
+                        <Label class="flex items-start gap-3 font-normal">
+                            <Checkbox
+                                :checked="notificationForm.seat_freed"
+                                class="mt-0.5"
+                                @update:checked="
+                                    (v: boolean) => {
+                                        notificationForm.seat_freed = v;
+                                        saveNotifications();
+                                    }
+                                "
+                            />
+                            <span>
+                                Quando si libera un posto
+                                <span class="block text-sm text-muted-foreground">Ti avvisiamo se un turno pieno torna scoperto.</span>
+                            </span>
+                        </Label>
+                    </div>
 
-                <!-- GDPR: erase my data -->
-                <div class="mt-2 border-t pt-4">
-                    <Button variant="ghost" size="sm" class="text-red-600 hover:text-red-700" @click="eraseMe">
-                        Elimina i miei dati
-                    </Button>
-                </div>
-            </DialogContent>
-        </Dialog>
-
+                    <!-- GDPR: erase my data -->
+                    <div class="mt-2 border-t pt-4">
+                        <Button variant="ghost" size="sm" class="text-red-600 hover:text-red-700" @click="eraseMe"> Elimina i miei dati </Button>
+                    </div>
+                </DialogContent>
+            </Dialog>
         </div>
     </component>
 </template>

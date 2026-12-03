@@ -67,10 +67,14 @@ function destroyEvent() {
 // Areas and shifts are managed in their own pages, scoped to the current
 // event (D20): make this edition current, then jump there.
 function manage(path: string) {
-    router.post('/current-event', { event_id: props.event.id }, {
-        preserveScroll: true,
-        onSuccess: () => router.visit(path),
-    });
+    router.post(
+        '/current-event',
+        { event_id: props.event.id },
+        {
+            preserveScroll: true,
+            onSuccess: () => router.visit(path),
+        },
+    );
 }
 </script>
 
@@ -172,7 +176,12 @@ function manage(path: string) {
                             </Button>
                         </div>
                         <InputError :message="eventForm.errors.phases" />
-                        <Button type="button" variant="outline" size="sm" @click="eventForm.phases.push({ type: 'service', starts_on: '', ends_on: '' })">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            @click="eventForm.phases.push({ type: 'service', starts_on: '', ends_on: '' })"
+                        >
                             <Plus class="h-4 w-4" /> Aggiungi fase
                         </Button>
                     </div>

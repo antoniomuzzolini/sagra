@@ -13,7 +13,19 @@ import {
 } from '@/components/ui/sidebar';
 import { type NavItem, type SharedData } from '@/types';
 import { Link, usePage } from '@inertiajs/vue3';
-import { Boxes, CalendarCog, CalendarDays, ChefHat, ClipboardList, LayoutGrid, ListChecks, Package, Receipt, Settings2, Users } from 'lucide-vue-next';
+import {
+    Boxes,
+    CalendarCog,
+    CalendarDays,
+    ChefHat,
+    ClipboardList,
+    LayoutGrid,
+    ListChecks,
+    Package,
+    Receipt,
+    Settings2,
+    Users,
+} from 'lucide-vue-next';
 import { computed } from 'vue';
 import AppLogo from './AppLogo.vue';
 

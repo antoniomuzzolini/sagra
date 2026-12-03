@@ -278,8 +278,8 @@ const whatsappUrl = computed(() => {
                 <DialogHeader>
                     <DialogTitle>Account per {{ accountTarget?.name }}</DialogTitle>
                     <DialogDescription>
-                        I responsabili accedono con email e password. Serve un'email: genereremo un link per impostare la password, da
-                        condividere come preferisci.
+                        I responsabili accedono con email e password. Serve un'email: genereremo un link per impostare la password, da condividere
+                        come preferisci.
                     </DialogDescription>
                 </DialogHeader>
                 <form class="grid gap-4" @submit.prevent="submitAccountInvite">
@@ -300,8 +300,7 @@ const whatsappUrl = computed(() => {
                 <DialogHeader>
                     <DialogTitle>Attivazione account per {{ accountInvite?.personName }}</DialogTitle>
                     <DialogDescription>
-                        Invia questo link: impostando una password attiva il suo account. Il link scade tra un'ora, puoi rigenerarlo quando
-                        vuoi.
+                        Invia questo link: impostando una password attiva il suo account. Il link scade tra un'ora, puoi rigenerarlo quando vuoi.
                     </DialogDescription>
                 </DialogHeader>
                 <p class="break-all rounded-md bg-muted p-3 font-mono text-sm">{{ accountInvite?.url }}</p>
