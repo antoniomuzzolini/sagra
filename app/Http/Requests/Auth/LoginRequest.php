@@ -53,7 +53,15 @@ class LoginRequest extends FormRequest
     {
         $this->ensureIsNotRateLimited();
 
-        if (! Auth::attempt($this->only('email', 'password'), $this->boolean('remember'))) {
+        // Emails are unique per tenant, but an account's (a person with a
+        // password) is unique system-wide: look only among accounts, so a
+        // passwordless volunteer elsewhere with the same email never shadows it.
+        $credentials = [
+            ...$this->only('email', 'password'),
+            fn ($query) => $query->whereNotNull('password'),
+        ];
+
+        if (! Auth::attempt($credentials, $this->boolean('remember'))) {
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([

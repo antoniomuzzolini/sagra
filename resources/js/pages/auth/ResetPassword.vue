@@ -10,7 +10,8 @@ import { LoaderCircle } from 'lucide-vue-next';
 
 interface Props {
     token: string;
-    email: string;
+    // Null when the link is invalid or expired; submitting then shows why.
+    email: string | null;
 }
 
 const props = defineProps<Props>();

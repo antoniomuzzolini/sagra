@@ -13,6 +13,8 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Unique;
 use NotificationChannels\WebPush\HasPushSubscriptions;
 
 class Person extends Authenticatable
@@ -134,6 +136,7 @@ class Person extends Authenticatable
             ->delete();
 
         $this->magicLinks()->delete();
+        $this->passwordTokens()->delete();
         $this->pushSubscriptions()->delete();
         $this->roles()->delete();
 
@@ -210,5 +213,58 @@ class Person extends Authenticatable
         $this->save();
 
         return $token;
+    }
+
+    public function passwordTokens(): HasMany
+    {
+        return $this->hasMany(PasswordToken::class);
+    }
+
+    /**
+     * Create a set-password link token (account invite or reset), bound to
+     * this person rather than to their email: emails are unique only per
+     * tenant, so an email-keyed token could reach another tenant's person.
+     * A person has one pending token; issuing a new one revokes the old.
+     * Returns the plain token, never persisted.
+     */
+    public function createPasswordToken(?DateTimeInterface $expiresAt = null): string
+    {
+        $token = Str::random(48);
+
+        $this->passwordTokens()->delete();
+        $this->passwordTokens()->create([
+            'tenant_id' => $this->tenant_id,
+            'token_hash' => hash('sha256', $token),
+            'expires_at' => $expiresAt ?? now()->addHour(),
+        ]);
+
+        return $token;
+    }
+
+    /**
+     * Login is by email across all tenants, so an email may belong to at most
+     * one account (a person with a password) system-wide — backed by the
+     * `people_account_email_unique` partial index. Passwordless volunteers
+     * may still share an email across tenants.
+     */
+    public static function uniqueAccountEmailRule(?self $ignore = null): Unique
+    {
+        return Rule::unique('people', 'email')
+            ->whereNotNull('password')
+            ->withoutTrashed()
+            ->ignore($ignore);
+    }
+
+    /**
+     * Whether another active account already holds this email.
+     */
+    public function emailHeldByAnotherAccount(): bool
+    {
+        return $this->email !== null
+            && static::query()
+                ->where('email', $this->email)
+                ->whereNotNull('password')
+                ->whereKeyNot($this->id)
+                ->exists();
     }
 }

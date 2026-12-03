@@ -73,8 +73,19 @@ Realizzato come da piano, con questi affinamenti (fonte di verità = codice):
   di gestione (le rotte `auth` sono aperte a chiunque, il **ruolo** decide).
   Login role-aware: organizzatore → dashboard, altri → `/me`.
 - **Invito account**: `POST people/{person}/account-invite` genera un link
-  di set-password (broker `people`), condivisibile via email/WhatsApp/copia
-  come il magic link. L'email è obbligatoria (chiave dell'account).
+  di set-password, condivisibile via email/WhatsApp/copia come il magic
+  link (scadenza 7 giorni). L'email è obbligatoria (chiave dell'account).
+- **Email degli account unica in tutto il sistema** (fix di sicurezza,
+  dicembre 2026): l'email è unica per tenant, ma login e reset cercano per
+  email in tutti i tenant. Quindi: (1) i token di set-password/reset sono
+  legati alla **persona** (tabella `password_tokens`, hash come i magic
+  link), non all'email: il broker email-based di Laravel permetteva a un
+  organizzatore di un altro tenant di impostare la password di una persona
+  con la stessa email; (2) un'email può appartenere a **un solo account**
+  (persona con password) in tutto il sistema — indice parziale
+  `people_account_email_unique`; i volontari senza password possono
+  condividerla tra tenant; (3) login, "password dimenticata" e conferma
+  password considerano solo gli account.
 - **`assigned_by`** ora riferisce `people` (non più `users`).
 - **Iscrizione universale**: le rotte di iscrizione sono sotto `auth`, quindi
   ogni ruolo (organizzatore incluso) può iscriversi ai turni.

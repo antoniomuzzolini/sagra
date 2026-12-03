@@ -6,8 +6,8 @@ use App\Models\Person;
 use App\Support\PersonRoster;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -65,6 +65,7 @@ class PersonController extends Controller
         $this->authorizeTenant($request, $person);
 
         $person->magicLinks()->delete();
+        $person->passwordTokens()->delete();
         $person->delete();
 
         return back();
@@ -117,11 +118,23 @@ class PersonController extends Controller
         ]);
 
         if (! empty($data['email'])) {
-            $person->update(['email' => $data['email']]);
+            $person->email = $data['email'];
         }
 
-        $token = Password::broker('people')->createToken($person);
-        $url = route('password.reset', ['token' => $token, 'email' => $person->email]);
+        // Login is by email across tenants: the email must not already hold
+        // an account, here or in another association.
+        if ($person->emailHeldByAnotherAccount()) {
+            throw ValidationException::withMessages([
+                'email' => 'Questa email è già usata da un altro account.',
+            ]);
+        }
+
+        $person->save();
+
+        // The link travels by WhatsApp or copy-paste like a magic link, so it
+        // gets the same lifetime (D17); the token is bound to this person.
+        $token = $person->createPasswordToken(now()->addDays(7));
+        $url = route('password.reset', ['token' => $token]);
 
         return back()->with('accountInvite', [
             'personId' => $person->id,
@@ -155,10 +168,12 @@ class PersonController extends Controller
                 'nullable', 'string', 'max:30', 'required_without:email',
                 Rule::unique('people')->where('tenant_id', $tenantId)->ignore($person)->withoutTrashed(),
             ],
-            'email' => [
+            'email' => array_filter([
                 'nullable', 'email', 'max:255', 'required_without:phone',
                 Rule::unique('people')->where('tenant_id', $tenantId)->ignore($person)->withoutTrashed(),
-            ],
+                // An account's email is its login, unique across tenants.
+                $person?->password ? Person::uniqueAccountEmailRule($person) : null,
+            ]),
         ], [
             'name.required' => 'Il nome è obbligatorio.',
             'phone.required_without' => 'Serve almeno un contatto: telefono o email.',
