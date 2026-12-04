@@ -1966,6 +1966,10 @@ resta di 1173 test; il gruppo `pgsql` ne ha 5 e gira a parte.
 3. **Il passo separato, su CI, si vede dal commit di questo step**: il
    criterio di completamento si verifica sul suo run.
 
+*Criterio verificato in CI* (commit `4fa0c0e`, annotato con lo 0.12): nella
+gamba pgsql la run principale esegue 1173 test, nessuno del gruppo, e il
+passo "Concurrency tests (PostgreSQL)" ne esegue 5, verdi.
+
 **Il piano originale**
 
 - Gruppo `pgsql`, escluso dalla run principale in `phpunit.xml` ed eseguito
@@ -1984,9 +1988,80 @@ resta di 1173 test; il gruppo `pgsql` ne ha 5 e gira a parte.
 *Completato quando* il passo separato è verde in CI e la run principale non
 esegue il gruppo.
 
-### 0.12 — Frontend
+### 0.12 — Frontend ✔ fatto (4/12/2026)
 
 ADR-013 · Dipende da: 0.1 · Stima: 1 giorno
+
+**Esito.** Lo step aggiunge solo test Vitest (29, da 41 a 70, in 3 file
+nuovi), quindi non c'è nessun deploy da fare. Nessun bug congelato. I test
+simulano Inertia (`usePage`, `router`, `useForm`), `route()` e `AppLayout`;
+i componenti UI sono quelli veri.
+
+*`AppSidebar.test.ts` (13 test)*
+- **Tabella ruolo × moduli:** organizzatore e responsabile, con tutti i
+  moduli, nessuno e ciascuno da solo. Per ogni caso controlla le voci dei due
+  gruppi (titolo e link, in ordine) e il link del logo:
+  - l'organizzatore ha "Aree" e, sotto il separatore, Volontari (`/people`),
+    Eventi e Impostazioni;
+  - il responsabile ha le viste `/manage/...` e solo Volontari
+    (`/manage/people`);
+  - le voci di modulo hanno sempre lo stesso ordine, qualunque ordine
+    mandi il server;
+  - senza `modules` non c'è nessuna voce di modulo.
+- **Il ruolo `volunteer`** riceve il menu dell'organizzatore: il codice
+  controlla solo `manager`. Un volontario arriva alla sidebar solo
+  digitando un indirizzo `/settings/...`, e il server rifiuta comunque
+  quelle pagine. Lo fissa un test di caratterizzazione con un commento.
+
+*`Comande.test.ts` (7 test)*
+- **Polling:** `router.reload({ only: ['items'] })` a 15 secondi esatti (a
+  14,999 non parte), poi ogni 15. Con la scheda nascosta salta, e riprende
+  quando torna visibile. Dopo lo smontaggio si ferma.
+- **`setStatus`:** Pronto, Consegnato e Rimetti in coda chiamano
+  `PUT kitchen.update` con lo stato giusto e
+  `{ preserveScroll: true, preserveState: false }`. In più, coda e "pronto"
+  sono elencati a parte.
+
+*`Cassa.test.ts` (9 test)*
+- **Carrello:** una riga per prodotto, i tocchi si sommano; più e meno; a
+  zero la riga sparisce.
+- **Totale:** prezzo × quantità, arrotondato al centesimo (3 × 0,10 =
+  € 0.30).
+- **`checkout`:** `POST orders.store` con
+  `{ items: [{ product_id, quantity }], paid: true }` e
+  `preserveScroll`. Dopo il successo il carrello si svuota. Dopo un errore
+  il carrello resta e il pulsante torna attivo: è il nuovo tentativo a cui il
+  4.1 dà un `client_uuid` stabile.
+- **Pulsante:** disabilitato con il carrello vuoto e durante l'invio; un
+  secondo tocco non invia niente.
+
+*Verifiche*
+- `npm run test` (70 test), `lint:check` e `format:check` puliti.
+- **Mutazioni**, 16, ognuna provata e poi annullata. Ognuna fa fallire
+  almeno un test:
+  - sidebar: Forniture sempre visibile, "Aree" al responsabile, Comande
+    prima di Cassa, logo sempre su `/dashboard`;
+  - comande: polling a 30 secondi, anche a scheda nascosta, senza `only`,
+    timer mai fermato, `setStatus` senza `preserveState: false`;
+  - cassa: totale senza quantità o senza arrotondamento, `checkout` senza
+    `paid`, carrello non svuotato dopo il successo, pulsante bloccato dopo un
+    errore, pulsante attivo durante l'invio, righe a zero che restano.
+- `vue-tsc --noEmit` non parte per il `tsconfig` (problema già noto, step
+  13), quindi i nuovi test non hanno un controllo dei tipi. La CI non lo
+  esegue.
+
+*Note*
+- In `Comande.vue` la variabile `paused` non diventa mai vera: il polling
+  dipende solo dalla visibilità della scheda. Da togliere nello step 13.
+
+*Deviazioni dal piano*
+1. **I prototipi dello scratchpad del piano non erano disponibili** in
+   questa sessione: i test sono scritti da zero.
+2. **Test in più:** il ruolo `volunteer` nella sidebar; nelle comande la
+   separazione tra coda e "pronto"; nella cassa il carrello che resta dopo un
+   errore.
+
+**Il piano originale**
 
 Esistono già prototipi verificati nello scratchpad.
 
