@@ -35,6 +35,10 @@ prevalentemente da smartphone. I dati dei volontari sono dati personali
 - Test backend su PostgreSQL: `createdb sagra_test` una volta, poi
   `DB_CONNECTION=pgsql DB_DATABASE=sagra_test php artisan test`. Mai sul db
   `sagra`: i test lo svuotano.
+- Test di concorrenza (gruppo `pgsql`, escluso dalla run principale):
+  `createdb sagra_race` una volta, poi
+  `DB_CONNECTION=pgsql DB_DATABASE=sagra_race vendor/bin/phpunit --group pgsql`.
+  Anche qui mai sul db `sagra`: le tabelle vengono troncate.
 - Test frontend: `npm run test` (Vitest + Vue Test Utils, jsdom)
 - Lint/format PHP: `vendor/bin/pint` (`vendor/bin/pint --test` in CI)
 - Lint/format frontend: `npm run lint`, `npm run format`

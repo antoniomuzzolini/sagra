@@ -95,6 +95,26 @@ jobs:
           DB_PASSWORD: sagra
         run: ./vendor/bin/phpunit
 
+      # Race tests fork processes on committed rows: they run after the main
+      # suite, in their own invocation, on their own database
+      # (tests/ConcurrencyTestCase.php). An empty group fails the step.
+      - name: Create the race database
+        if: matrix.database == 'pgsql'
+        env:
+          PGPASSWORD: sagra
+        run: createdb -h 127.0.0.1 -U sagra sagra_race
+
+      - name: Concurrency tests (PostgreSQL)
+        if: matrix.database == 'pgsql'
+        env:
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_DATABASE: sagra_race
+          DB_USERNAME: sagra
+          DB_PASSWORD: sagra
+        run: ./vendor/bin/phpunit --group pgsql --fail-on-empty-test-suite
+
       # Coverage is informational: no threshold, it never fails the job.
       - name: Tests (SQLite, with coverage)
         if: matrix.database == 'sqlite'

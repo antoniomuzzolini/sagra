@@ -1879,9 +1879,94 @@ inverte l'1.1, il secondo l'1.3, come dicono i loro `@see`.
   del percorso; file mancante → 404.
 - `test_bug_d33_deleting_an_event_wipes_orders_and_orphans_invoices`.
 
-### 0.11 — Infrastruttura per i test di concorrenza
+### 0.11 — Infrastruttura per i test di concorrenza ✔ fatto (4/12/2026)
 
 ADR-012 · Dipende da: 0.1 · Stima: 0,5 giorni
+
+**Esito.** L'infrastruttura è pronta per il 4.1, il 4.2 e il 10.x. Lo step
+tocca solo test e CI, quindi non c'è nessun deploy da fare. La run principale
+resta di 1173 test; il gruppo `pgsql` ne ha 5 e gira a parte.
+
+*Configurazione*
+- `phpunit.xml` esclude il gruppo `pgsql`. PHPUnit lo riammette quando si
+  passa `--group pgsql`: nel suo codice i gruppi passati da riga di comando
+  vengono tolti da quelli esclusi.
+- **CI**, nella gamba pgsql e dopo la suite principale:
+  - `createdb sagra_race`;
+  - `phpunit --group pgsql --fail-on-empty-test-suite` su quel database.
+- `CLAUDE.md` riporta il comando locale.
+
+*`tests/ConcurrencyTestCase.php`*
+- Usa `DatabaseTruncation`.
+- Prima dei trait, quindi prima di toccare il database, controlla:
+  - l'attributo `#[Group('pgsql')]` sulla classe, che PHPUnit non eredita;
+  - il driver PostgreSQL;
+  - le estensioni `pcntl` e `posix`.
+
+  Se uno manca, il test fallisce con il comando giusto nel messaggio. Così
+  un test di concorrenza finito nella run principale la fa fallire.
+- **`inParallel(n, closure, timeout)`**:
+  - nel padre `DB::disconnect()` prima del fork;
+  - nei figli `DB::purge()`, poi `mt_srand(getmypid())` e
+    `fake()->seed(getmypid())`;
+  - i figli si collegano, poi partono insieme, mezzo secondo dopo l'ultimo
+    fork;
+  - ogni figlio scrive il risultato, o l'eccezione con la traccia, in un file
+    temporaneo, poi esce con SIGKILL. Non esegue niente del padre: niente
+    buffer di output, funzioni di shutdown o distruttori;
+  - il padre raccoglie i risultati per indice. Un figlio che lancia
+    un'eccezione, muore senza risultato o supera il timeout (60 secondi di
+    default) fa fallire il test, e i figli rimasti vengono terminati.
+
+*`tests/Feature/Concurrency/ForkSanityTest.php` (5 test)*
+- **Il test di sanità del piano:** due figli inseriscono righe con valori
+  espliciti e il padre ne vede due. In più verifica che:
+  - ogni figlio sia già collegato quando parte;
+  - nessun figlio usi la connessione ereditata, controllato con una
+    `WeakMap` sul PDO del padre;
+  - il padre abbia chiuso la connessione prima del fork;
+  - processi e sessioni PostgreSQL (`pg_backend_pid()`) siano distinti.
+- **Il modello dei test di gara:** il padre crea tenant e organizzatore, due
+  figli creano persone con `POST /people`, il padre le vede.
+- **L'helper stesso:** un figlio che lancia, uno che muore e uno che resta
+  appeso fanno fallire il test, con un messaggio che dice quale figlio.
+
+*Verifiche*
+- Run principale (1173 test) verde su SQLite e su PostgreSQL 16 locale,
+  senza nessun test del gruppo (`--list-tests`). Gruppo `pgsql` verde in
+  locale 10 volte su 10. Pint pulito.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - senza il blocco `<groups>` la run principale su SQLite fallisce nei 5
+    test, con il messaggio della guardia. Gli altri test restano verdi,
+    perché la guardia scatta prima di `DatabaseTruncation`;
+  - senza l'attributo `#[Group]`: la run principale fallisce, e il passo
+    separato non trova test. Senza `--fail-on-empty-test-suite` PHPUnit
+    uscirebbe con 0;
+  - `RefreshDatabase` al posto di `DatabaseTruncation`: fallisce il test
+    HTTP, perché i figli non vedono le righe del padre;
+  - senza la disconnessione nel padre, senza il `purge` nei figli, o senza
+    entrambi: fallisce il test di sanità;
+  - errori dei figli ignorati, oppure nessun timeout: falliscono i test
+    dell'helper.
+- **Laravel maschera la connessione condivisa.** Senza disconnessione e
+  `purge` la prima versione del test di sanità restava verde: quando il
+  socket condiviso si rompe, Laravel si riconnette da solo, e le sessioni
+  risultano comunque distinte. Per questo il test controlla l'oggetto PDO
+  invece delle sessioni.
+- **Il `purge` non è ridondante.** Dopo la disconnessione del padre, nel
+  figlio `getPdo()` resta nullo fino alla prima query. Senza `purge` il
+  figlio si collegherebbe solo dopo la partenza comune.
+
+*Deviazioni dal piano*
+1. **`--fail-on-empty-test-suite` nel passo CI**, oltre al comando del
+   piano: un gruppo rimasto vuoto non deve risultare verde.
+2. **Quattro test in più oltre a quello di sanità:** il modello HTTP e i tre
+   fallimenti dell'helper. Il test di sanità controlla anche connessioni e
+   sessioni.
+3. **Il passo separato, su CI, si vede dal commit di questo step**: il
+   criterio di completamento si verifica sul suo run.
+
+**Il piano originale**
 
 - Gruppo `pgsql`, escluso dalla run principale in `phpunit.xml` ed eseguito
   in un passo CI separato, dopo la suite principale:
