@@ -1640,9 +1640,79 @@ notifiche di gestione, e uno nel test del service worker.
 - `public/sw.test.ts`:
   `test_bug_adr009_notification_click_focuses_me_regardless_of_url`.
 
-### 0.8 — Appartenenza tra edizioni e ciclo di vita delle aree
+### 0.8 — Appartenenza tra edizioni e ciclo di vita delle aree ✔ fatto (4/12/2026)
 
 ADR-007 · Dipende da: 0.1 · Stima: 0,5 giorni
+
+**Esito.** Lo step aggiunge solo test (8, da 1154 a 1162), in
+`tests/Feature/Membership/`, quindi non c'è nessun deploy da fare. I bug
+congelati sono 4, come da piano.
+
+*`CrossEditionMembershipTest` (4 test bug)*
+- **Lo scenario dell'ADR-007, sul flusso reale.** Una volontaria ha lavorato
+  nella Cucina 2026. L'organizzatore replica l'edizione nel 2027 con
+  `POST /events/{event}/replicate`. La replica copia aree, turni e il
+  responsabile della Cucina.
+- Ogni test ha un controllo nello stesso scenario: chi ha storia nella nuova
+  Cucina riceve quello che la veterana perde.
+  - `test_bug_adr007_veteran_misses_new_shifts_of_the_next_edition`: un
+    turno creato su `/me` avvisa il nuovo arrivato, non la veterana;
+  - `test_bug_adr007_veteran_misses_seat_freed_of_the_next_edition`:
+    l'organizzatore libera un posto su `/me/signups`, e lo sa il collega
+    della nuova Cucina, non la veterana;
+  - `test_bug_adr007_new_edition_area_is_not_my_area`: su `/me` il turno
+    copiato ha `isMyArea = false` per la veterana, `true` per il collega;
+  - `test_bug_adr007_roster_forgets_last_years_volunteers`: il responsabile,
+    copiato dalla replica, vede il collega su `/manage/people`, non la
+    veterana.
+- I primi tre li inverte il 5.3, il quarto il 5.5: lo dicono i loro `@see`.
+
+*`AreaLifecycleTest` (4 test, su entrambi i motori)*
+- **Rinomina:** cambiano nome e famiglia. Turni, sotto-reparti, ruoli,
+  prodotti, casse, righe d'ordine e forniture restano sulla stessa area, e
+  per chi ci lavora resta "la sua area" su `/me`. Un nome vuoto è rifiutato
+  con il messaggio italiano.
+- **Cancellazione:** la fanno le chiavi esterne, perché `Area` non ha soft
+  delete.
+  - spariscono turni, iscrizioni, sotto-reparti e ruoli;
+  - le persone restano, e il responsabile non lo è più;
+  - le altre aree non vengono toccate;
+  - prodotti, casse, righe d'ordine e forniture restano, con area e
+    sotto-reparto nulli; la cassa continua a vendere il prodotto.
+
+*Verifiche*
+- Suite completa (1162 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito.
+- **Correzioni simulate del 5.3 e del 5.5**, confrontando per nome dell'area
+  invece che per id (la toppa A dell'ADR-007). Ognuna fa fallire solo il suo
+  test bug:
+  - "nuovi turni";
+  - "posto liberato";
+  - `isMyArea`;
+  - roster.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - la rinomina ignora la famiglia: fallisce la rinomina;
+  - i ruoli restano con area nulla (`nullOnDelete` sulla migrazione):
+    fallisce la cancellazione;
+  - i prodotti cancellati con l'area: falliscono i record dei moduli;
+  - le forniture senza `nullOnDelete` sul sotto-reparto: falliscono i due
+    test di cancellazione.
+
+*Per l'1.7*
+- **Decisione da prendere.** Cancellare un'area cancella anche i suoi turni
+  futuri con gli assegnati, e oggi non avvisa nessuno. L'1.7 elenca solo le
+  rotte dei turni. Il test lo fissa come caratterizzazione, con un commento:
+  se l'avviso deve valere anche qui, l'Action dell'1.7 va chiamata anche da
+  `AreaController::destroy`.
+
+*Deviazioni dal piano*
+1. **Il secondo bug si chiama
+   `test_bug_adr007_veteran_misses_seat_freed_of_the_next_edition`**: il piano
+   dava solo un frammento del nome.
+2. **I test di cancellazione coprono anche i sotto-reparti**, oltre a turni,
+   iscrizioni e ruoli.
+
+**Il piano originale**
 
 - `CrossEditionMembershipTest`:
   - `test_bug_adr007_veteran_misses_new_shifts_of_the_next_edition`;
