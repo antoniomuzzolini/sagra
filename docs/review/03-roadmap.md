@@ -581,7 +581,8 @@ deploy e i due criteri di completamento, che si verificano solo in produzione
    Dockerfile e lo stesso entrypoint.
 
 **Non verificato:**
-- la build e l'avvio con l'immagine FrankenPHP vera;
+- ~~la build e l'avvio con l'immagine FrankenPHP vera~~: verificati dal job
+  `image-smoke` dello step 0.13 (4/12/2026), con i due smoke test verdi;
 - i comandi di `DEPLOY.md` su Windows con Docker Desktop (PowerShell, un
   `BACKUP_DIR` su un'altra unità);
 - una notte vera alle 03:30 e la notte del cambio d'ora: crond è stato
@@ -2103,7 +2104,8 @@ nessun deploy da fare.
 - Worker e scheduler partono insieme all'app, non dopo. Il worker legge
   `illuminate:queue:restart` dalla cache, che sta su database, prima che
   l'app abbia creato la tabella `cache`. Muore, e Docker lo riavvia.
-- Succede 7 volte su 7 in locale. Dopo il riavvio resta su.
+- È una corsa, ma quasi sistematica: in locale 12 avvii su 13, e in CI
+  anche con l'immagine vera. Dopo il riavvio resta su.
 - Il 2.2b lo risolve già, perché fa dipendere worker e scheduler dall'app
   healthy. Fino ad allora `boot.sh` controlla che restino su una volta che
   l'app è pronta, e stampa il riavvio iniziale come `NOTE`.
@@ -2113,7 +2115,8 @@ nessun deploy da fare.
   in S.3. Gli script sono girati sull'immagine sostitutiva di S.3
   (Ubuntu e PHP 8.3, stessi passi di runtime e stesso entrypoint),
   ricostruita dal codice attuale:
-  - `boot.sh` verde 4 volte su 4, dopo la correzione della finestra;
+  - `boot.sh` verde a ogni giro: 3 volte con la finestra di 15 secondi e
+    una con quella definitiva di 30;
   - `storage-persistence.sh` con 4 controlli e `backup-restore.sh` con 22,
     tutti verdi.
 - Il sostituto non ha l'healthcheck di FrankenPHP, quindi in locale
@@ -2144,6 +2147,14 @@ nessun deploy da fare.
    al 2.2b (vedi sopra).
 4. **La prova con l'immagine vera è il primo run del job in CI**: in locale
    non si può costruire.
+
+*Verificato in CI* (commit `ce2787e`, annotato dopo il run): il job
+`image-smoke` è verde con l'immagine FrankenPHP vera.
+- Compose 5.1.3; build in 72 secondi, job intero in circa 3 minuti e mezzo.
+- `boot.sh` passa tutti i suoi 5 controlli, e stampa la `NOTE` del worker
+  riavviato una volta.
+- `storage-persistence.sh` (4 controlli) e `backup-restore.sh` (22) sono
+  verdi.
 
 **Il piano originale**
 
