@@ -44,6 +44,8 @@ interface SupplyRow {
 const props = defineProps<{
     event: { id: number; name: string } | null;
     areas: AreaOpt[];
+    // Any staff adds a supplier; the organizer edits and removes them.
+    canManageSuppliers: boolean;
     suppliers: SupplierRow[];
     supplies: SupplyRow[];
 }>();
@@ -310,12 +312,14 @@ function deleteSupplier(supplier: SupplierRow) {
                                     {{ [s.phone, s.email].filter(Boolean).join(' · ') }}
                                 </p>
                             </div>
-                            <Button variant="ghost" size="icon" aria-label="Modifica fornitore" @click="openEditSupplier(s)"
-                                ><Pencil class="h-4 w-4"
-                            /></Button>
-                            <Button variant="ghost" size="icon" aria-label="Elimina fornitore" @click="deleteSupplier(s)"
-                                ><Trash2 class="h-4 w-4"
-                            /></Button>
+                            <template v-if="canManageSuppliers">
+                                <Button variant="ghost" size="icon" aria-label="Modifica fornitore" @click="openEditSupplier(s)"
+                                    ><Pencil class="h-4 w-4"
+                                /></Button>
+                                <Button variant="ghost" size="icon" aria-label="Elimina fornitore" @click="deleteSupplier(s)"
+                                    ><Trash2 class="h-4 w-4"
+                                /></Button>
+                            </template>
                         </li>
                     </ul>
                     <form class="flex flex-wrap items-end gap-2" @submit.prevent="submitSupplier">

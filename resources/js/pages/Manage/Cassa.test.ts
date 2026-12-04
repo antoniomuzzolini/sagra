@@ -1,6 +1,6 @@
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, reactive } from 'vue';
+import { defineComponent, nextTick, reactive } from 'vue';
 import Cassa from './Cassa.vue';
 
 /**
@@ -184,6 +184,74 @@ describe('Cassa', () => {
 
             await checkoutButton(wrapper).trigger('click');
             expect(router.post).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    // Step 1.1: who runs the order's till changes its payment, and a till
+    // with orders stays.
+    describe('recent orders', () => {
+        const order = (id: number, canChangePayment: boolean) => ({
+            id,
+            number: id,
+            total: '3.50',
+            paid: true,
+            canChangePayment,
+            createdAt: '2027-06-12T19:30:00+02:00',
+            items: [{ name: 'Panino', quantity: 1 }],
+        });
+        const paidState = (wrapper: VueWrapper) =>
+            wrapper
+                .findAll('li')
+                .filter((li) => li.text().startsWith('#'))
+                .map((li) => li.find('button, span.rounded-full'));
+
+        it('lets whoever runs the till mark an order unpaid', async () => {
+            const wrapper = mount(Cassa, { props: { ...props, orders: [order(7, true)] } });
+
+            const [state] = paidState(wrapper);
+            expect(state.element.tagName).toBe('BUTTON');
+            await state.trigger('click');
+
+            expect(router.put).toHaveBeenCalledWith('orders.update', { paid: false }, { preserveScroll: true });
+        });
+
+        it('shows the others the state, not a button', async () => {
+            const wrapper = mount(Cassa, { props: { ...props, orders: [order(8, false)] } });
+
+            const [state] = paidState(wrapper);
+            expect(state.element.tagName).toBe('SPAN');
+            expect(state.text()).toBe('Pagato');
+            await state.trigger('click');
+
+            expect(router.put).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('deleting a till', () => {
+        const tills = [{ id: 3, name: 'Cassa centrale', areaId: null, canManage: true, productIds: [] }];
+        const message =
+            "La cassa «Cassa centrale» ha già degli ordini, quindi non si può eliminare: ogni ordine resta legato alla cassa che l'ha battuto.";
+
+        it('shows why a till with orders stays', async () => {
+            vi.stubGlobal('confirm', () => true);
+            const wrapper = mount(Cassa, { props: { ...props, tills, currentTillId: 3 } });
+            await wrapper
+                .findAll('button')
+                .find((b) => b.text() === 'Gestisci casse')!
+                .trigger('click');
+
+            await wrapper.find('[aria-label="Elimina cassa"]').trigger('click');
+            const [url, options] = router.delete.mock.calls.at(-1) as [
+                string,
+                { preserveScroll: boolean; onError: (errors: Record<string, string>) => void },
+            ];
+            expect(url).toBe('tills.destroy');
+            expect(wrapper.text()).not.toContain(message);
+
+            options.onError({ till: message });
+            await nextTick();
+
+            expect(wrapper.text()).toContain(message);
         });
     });
 });

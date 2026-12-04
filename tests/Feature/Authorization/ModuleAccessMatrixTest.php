@@ -37,6 +37,9 @@ class ModuleAccessMatrixTest extends TestCase
         $supply = fn (array $r) => ['type' => 'purchase', 'description' => 'Gas', 'area_id' => $r['area']->id];
         $till = fn (array $r) => ['name' => 'Cassa nuova', 'area_id' => $r['area']->id];
         $supplier = fn (array $r) => ['name' => 'Fornitore rinominato'];
+        $unpaid = fn (array $r) => ['paid' => false];
+        // A record of the association, not of an area or an edition.
+        $organizerOnly = ['organizer' => 302, 'cucina' => 403, 'bar' => 403, 'ex' => 403, 'volunteer' => 403, 'stranger' => 404];
         $page = fn (int|array $ex) => ['organizer' => 200, 'cucina' => 200, 'bar' => 200, 'ex' => $ex, 'volunteer' => 403, 'stranger' => 200];
         // A write on a record of the area: its manager and the organizer.
         $areaWrite = fn (array $ex = [404, null]) => [
@@ -78,32 +81,39 @@ class ModuleAccessMatrixTest extends TestCase
             'POST suppliers' => ['post', 'suppliers', fn (array $r) => ['name' => 'Fornitore nuovo'], [
                 'organizer' => 302, 'cucina' => 302, 'bar' => 302, 'ex' => self::bug(302, 403, '9.4'), 'volunteer' => 403, 'stranger' => 302,
             ]],
-            'PUT suppliers/{supplier}' => ['put', 'suppliers/{supplier}', $supplier, [
-                'organizer' => 302,
-                'cucina' => self::bug(302, 403, '1.1'),
-                'bar' => self::bug(302, 403, '1.1'),
-                'ex' => self::bug(302, 403, '1.1'),
-                'volunteer' => 403,
-                'stranger' => 404,
-            ]],
-            'DELETE suppliers/{supplier}' => ['delete', 'suppliers/{supplier}', $none, [
-                'organizer' => 302,
-                'cucina' => self::bug(302, 403, '1.1'),
-                'bar' => self::bug(302, 403, '1.1'),
-                'ex' => self::bug(302, 403, '1.1'),
-                'volunteer' => 403,
-                'stranger' => 404,
-            ]],
+            // Any staff adds a supplier; editing and removing are the
+            // organizer's (step 1.1).
+            'PUT suppliers/{supplier}' => ['put', 'suppliers/{supplier}', $supplier, $organizerOnly],
+            'DELETE suppliers/{supplier}' => ['delete', 'suppliers/{supplier}', $none, $organizerOnly],
 
             // Cassa: selling is open to any staff of the current event.
             'GET cassa' => ['get', 'cassa', $none, $page(self::bug(200, 403, '9.4'))],
             'POST orders' => ['post', 'orders', fn (array $r) => ['items' => [['product_id' => $r['product']->id, 'quantity' => 1]], 'paid' => true],
                 $areaCreate('items.0.product_id', 302)],
-            'PUT orders/{order}' => ['put', 'orders/{order}', fn (array $r) => ['paid' => false], [
+            // The payment of an order (step 1.1): at a till of an area, its
+            // manager; at a till with no area, the organizer only; with no
+            // till, anyone with a role in the order's event.
+            'PUT orders/{order}' => ['put', 'orders/{order}', $unpaid, [
                 'organizer' => [302, 302],
-                'cucina' => [302, self::bug(302, 403, '1.1')],
-                'bar' => [self::bug(302, 403, '1.1'), self::bug(302, 403, '1.1')],
-                'ex' => [self::bug(302, 403, '1.1'), self::bug(302, 403, '9.4')],
+                'cucina' => [302, 403],
+                'bar' => [403, 403],
+                'ex' => [403, self::bug(302, 403, '9.4')],
+                'volunteer' => [403, 403],
+                'stranger' => [404, 404],
+            ]],
+            'PUT orders/{eventOrder}' => ['put', 'orders/{eventOrder}', $unpaid, [
+                'organizer' => [302, 302],
+                'cucina' => [403, 403],
+                'bar' => [403, 403],
+                'ex' => [403, 403],
+                'volunteer' => [403, 403],
+                'stranger' => [404, 404],
+            ]],
+            'PUT orders/{looseOrder}' => ['put', 'orders/{looseOrder}', $unpaid, [
+                'organizer' => [302, 302],
+                'cucina' => [302, 403],
+                'bar' => [302, 403],
+                'ex' => [403, self::bug(302, 403, '9.4')],
                 'volunteer' => [403, 403],
                 'stranger' => [404, 404],
             ]],
@@ -117,7 +127,17 @@ class ModuleAccessMatrixTest extends TestCase
             ]],
             'POST tills' => ['post', 'tills', $till, $areaCreate('area_id')],
             'PUT tills/{till}' => ['put', 'tills/{till}', $till, $areaWrite()],
-            'DELETE tills/{till}' => ['delete', 'tills/{till}', $none, $areaWrite()],
+            'DELETE tills/{spareTill}' => ['delete', 'tills/{spareTill}', $none, $areaWrite()],
+            // A till with orders stays (step 1.1): who may delete it is told
+            // why not, the others don't reach the check.
+            'DELETE tills/{till}' => ['delete', 'tills/{till}', $none, [
+                'organizer' => ['invalid:till', 'invalid:till'],
+                'cucina' => ['invalid:till', 404],
+                'bar' => [404, 404],
+                'ex' => [404, self::bug('invalid:till', 403, '9.4')],
+                'volunteer' => [403, 403],
+                'stranger' => [404, 404],
+            ]],
             'PUT tills/{till}/menu' => ['put', 'tills/{till}/menu', fn (array $r) => ['products' => [$r['product']->id]], $areaWrite()],
 
             // Comande.
@@ -137,6 +157,10 @@ class ModuleAccessMatrixTest extends TestCase
     #[DataProvider('matrix')]
     public function test_each_actor_gets_the_frozen_outcome(string $method, string $uri, Closure $body, string $actor, ?string $set, int|string $now, int|string $target, ?string $step)
     {
+        // Selling happens at the set's till, as after choosing it on the
+        // page: with no choice the sale goes to the event's first till.
+        $this->withSession(['current_till_id' => $this->sets[$set ?? 'cucina']['till']->id]);
+
         $this->assertCell($method, $uri, $body, $actor, $set, $now, $target, $step);
     }
 
@@ -173,8 +197,9 @@ class ModuleAccessMatrixTest extends TestCase
                 ->where('items', fn ($items) => collect($items)->pluck('id')->all() === [$this->sets['bar']['item']->id]));
     }
 
-    // Frozen bugs: one test per row of the table of step 9.4 (past role),
-    // plus the two of step 1.1. Each asserts the effect, not only the status.
+    // Frozen bugs: one test per row of the table of step 9.4 (past role).
+    // Each asserts the effect, not only the status. Step 1.1 inverted the
+    // rows it fixes and its own two.
 
     /**
      * @see docs/review/03-roadmap.md step 9.4
@@ -199,11 +224,15 @@ class ModuleAccessMatrixTest extends TestCase
      */
     public function test_bug_adr005_past_role_creates_orders()
     {
+        $orders = Order::where('event_id', $this->sets['past']['event']->id);
+        $before = $orders->count();
+
+        $this->withSession(['current_till_id' => $this->sets['past']['till']->id]);
         $this->send($this->actors['ex'], 'post', 'orders', [], [
             'items' => [['product_id' => $this->sets['past']['product']->id, 'quantity' => 1]],
         ])->assertRedirect();
 
-        $this->assertSame(2, Order::where('event_id', $this->sets['past']['event']->id)->count());
+        $this->assertSame($before + 1, $orders->count());
     }
 
     /**
@@ -217,15 +246,16 @@ class ModuleAccessMatrixTest extends TestCase
     }
 
     /**
-     * A row of the table of step 9.4 that step 1.1 already inverts.
+     * A row of the table of step 9.4 that step 1.1 inverted. Was
+     * test_bug_adr005_past_role_toggles_paid_on_current_orders.
      *
      * @see docs/review/03-roadmap.md step 1.1
      */
-    public function test_bug_adr005_past_role_toggles_paid_on_current_orders()
+    public function test_a_past_role_cannot_toggle_paid_on_current_orders()
     {
-        $this->send($this->actors['ex'], 'put', 'orders/{order}', $this->sets['cucina'], ['paid' => false])->assertRedirect();
+        $this->send($this->actors['ex'], 'put', 'orders/{order}', $this->sets['cucina'], ['paid' => false])->assertForbidden();
 
-        $this->assertFalse($this->sets['cucina']['order']->fresh()->paid);
+        $this->assertTrue($this->sets['cucina']['order']->fresh()->paid);
     }
 
     /**
@@ -283,46 +313,94 @@ class ModuleAccessMatrixTest extends TestCase
     }
 
     /**
-     * A row of the table of step 9.4 that step 1.1 already inverts: editing
-     * a supplier becomes the organizer's.
+     * A row of the table of step 9.4 that step 1.1 inverted: editing a
+     * supplier is the organizer's. Was test_bug_adr005_past_role_edits_suppliers.
      *
      * @see docs/review/03-roadmap.md step 1.1
      */
-    public function test_bug_adr005_past_role_edits_suppliers()
+    public function test_a_past_role_cannot_edit_suppliers()
     {
         $this->send($this->actors['ex'], 'put', 'suppliers/{supplier}', ['supplier' => $this->supplier], ['name' => 'Rinominato'])
-            ->assertSessionHasNoErrors();
+            ->assertForbidden();
 
-        $this->assertSame('Rinominato', $this->supplier->fresh()->name);
+        $this->assertSame('Fornitore', $this->supplier->fresh()->name);
     }
 
     /**
-     * Any staff, here the Bar's manager, marks an order of the Cucina's till
-     * as unpaid, and one of the past edition.
+     * The Bar's manager doesn't touch the payment of an order of the
+     * Cucina's till, nor of the past edition; the Cucina's manager does.
+     * Was test_bug_adr005_any_staff_can_toggle_paid_on_any_order.
      *
      * @see docs/review/03-roadmap.md step 1.1
      */
-    public function test_bug_adr005_any_staff_can_toggle_paid_on_any_order()
+    public function test_only_the_manager_of_the_tills_area_toggles_paid()
     {
         foreach (['cucina', 'past'] as $set) {
-            $this->send($this->actors['bar'], 'put', 'orders/{order}', $this->sets[$set], ['paid' => false])->assertRedirect();
+            $this->send($this->actors['bar'], 'put', 'orders/{order}', $this->sets[$set], ['paid' => false])->assertForbidden();
 
-            $this->assertFalse($this->sets[$set]['order']->fresh()->paid, $set);
+            $this->assertTrue($this->sets[$set]['order']->fresh()->paid, $set);
         }
+
+        $this->send($this->actors['cucina'], 'put', 'orders/{order}', $this->sets['cucina'], ['paid' => false])->assertRedirect();
+        $this->assertFalse($this->sets['cucina']['order']->fresh()->paid);
     }
 
     /**
+     * An order at a till with no area is the organizer's; one with no till
+     * is open to a role in its event.
+     *
      * @see docs/review/03-roadmap.md step 1.1
      */
-    public function test_bug_adr005_any_staff_can_edit_and_delete_suppliers()
+    public function test_the_payment_without_an_area_or_a_till()
+    {
+        $this->send($this->actors['cucina'], 'put', 'orders/{eventOrder}', $this->sets['cucina'], ['paid' => false])->assertForbidden();
+        $this->assertTrue($this->sets['cucina']['eventOrder']->fresh()->paid);
+
+        $this->send($this->actors['organizer'], 'put', 'orders/{eventOrder}', $this->sets['cucina'], ['paid' => false])->assertRedirect();
+        $this->assertFalse($this->sets['cucina']['eventOrder']->fresh()->paid);
+
+        $this->send($this->actors['bar'], 'put', 'orders/{looseOrder}', $this->sets['cucina'], ['paid' => false])->assertRedirect();
+        $this->assertFalse($this->sets['cucina']['looseOrder']->fresh()->paid);
+    }
+
+    /**
+     * Was test_bug_adr005_any_staff_can_edit_and_delete_suppliers.
+     *
+     * @see docs/review/03-roadmap.md step 1.1
+     */
+    public function test_only_the_organizer_edits_and_deletes_suppliers()
     {
         $records = ['supplier' => $this->supplier];
 
-        $this->send($this->actors['bar'], 'put', 'suppliers/{supplier}', $records, ['name' => 'Rinominato dal bar'])->assertSessionHasNoErrors();
-        $this->assertSame('Rinominato dal bar', $this->supplier->fresh()->name);
+        $this->send($this->actors['bar'], 'put', 'suppliers/{supplier}', $records, ['name' => 'Rinominato dal bar'])->assertForbidden();
+        $this->send($this->actors['bar'], 'delete', 'suppliers/{supplier}', $records)->assertForbidden();
+        $this->assertSame('Fornitore', $this->supplier->fresh()->name);
 
-        $this->send($this->actors['bar'], 'delete', 'suppliers/{supplier}', $records)->assertRedirect();
+        // Adding stays open to any staff.
+        $this->send($this->actors['bar'], 'post', 'suppliers', [], ['name' => 'Fornitore del bar'])->assertSessionHasNoErrors();
+        $this->assertTrue(Supplier::where('name', 'Fornitore del bar')->exists());
+
+        $this->send($this->actors['organizer'], 'put', 'suppliers/{supplier}', $records, ['name' => 'Rinominato'])->assertSessionHasNoErrors();
+        $this->assertSame('Rinominato', $this->supplier->fresh()->name);
+        $this->send($this->actors['organizer'], 'delete', 'suppliers/{supplier}', $records)->assertRedirect();
         $this->assertModelMissing($this->supplier);
+    }
+
+    /**
+     * Who may delete a till is told why a till with orders stays; the
+     * spare one goes.
+     *
+     * @see docs/review/03-roadmap.md step 1.1
+     */
+    public function test_a_till_with_orders_stays()
+    {
+        $this->send($this->actors['cucina'], 'delete', 'tills/{till}', $this->sets['cucina'])
+            ->assertSessionHasErrors(['till' => "La cassa «Cassa Cucina» ha già degli ordini, quindi non si può eliminare: ogni ordine resta legato alla cassa che l'ha battuto."]);
+        $this->assertModelExists($this->sets['cucina']['till']);
+        $this->assertSame($this->sets['cucina']['till']->id, $this->sets['cucina']['order']->fresh()->till_id);
+
+        $this->send($this->actors['cucina'], 'delete', 'tills/{spareTill}', $this->sets['cucina'])->assertSessionHasNoErrors();
+        $this->assertModelMissing($this->sets['cucina']['spareTill']);
     }
 
     public function test_the_kitchen_line_moves_on_for_its_area_manager()

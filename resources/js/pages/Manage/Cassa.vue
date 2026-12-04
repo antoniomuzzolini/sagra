@@ -32,6 +32,8 @@ interface OrderRow {
     number: number;
     total: string;
     paid: boolean;
+    // Only whoever runs the order's till marks it paid or unpaid.
+    canChangePayment: boolean;
     createdAt: string;
     items: { name: string; quantity: number }[];
 }
@@ -110,6 +112,11 @@ function togglePaid(order: OrderRow) {
     router.put(route('orders.update', order.id), { paid: !order.paid }, { preserveScroll: true });
 }
 
+const paidClass = (order: OrderRow) =>
+    order.paid
+        ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-100'
+        : 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-100';
+
 const dayTime = (iso: string) => new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
 
 // --- Tills (points of sale) ---
@@ -126,9 +133,16 @@ function submitTill() {
     tillForm.post(route('tills.store'), { preserveScroll: true, onSuccess: () => tillForm.reset() });
 }
 
+// A till with orders isn't deleted: the server says why.
+const tillError = ref<string | null>(null);
+
 function deleteTill(till: TillRow) {
-    if (confirm(`Eliminare la cassa "${till.name}"? Gli ordini già battuti restano.`)) {
-        router.delete(route('tills.destroy', till.id), { preserveScroll: true });
+    if (confirm(`Eliminare la cassa "${till.name}"?`)) {
+        tillError.value = null;
+        router.delete(route('tills.destroy', till.id), {
+            preserveScroll: true,
+            onError: (errors) => (tillError.value = errors.till ?? null),
+        });
     }
 }
 
@@ -284,17 +298,17 @@ function deleteProduct(p: ProductRow) {
                             </p>
                         </div>
                         <button
+                            v-if="order.canChangePayment"
                             type="button"
                             class="rounded-full px-2 py-0.5 text-xs font-medium"
-                            :class="
-                                order.paid
-                                    ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-100'
-                                    : 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-100'
-                            "
+                            :class="paidClass(order)"
                             @click="togglePaid(order)"
                         >
                             {{ order.paid ? 'Pagato' : 'Da pagare' }}
                         </button>
+                        <span v-else class="rounded-full px-2 py-0.5 text-xs font-medium" :class="paidClass(order)">
+                            {{ order.paid ? 'Pagato' : 'Da pagare' }}
+                        </span>
                     </li>
                 </ul>
             </section>
@@ -327,6 +341,7 @@ function deleteProduct(p: ProductRow) {
                             </template>
                         </li>
                     </ul>
+                    <InputError :message="tillError ?? undefined" />
 
                     <form class="flex flex-wrap items-end gap-2" @submit.prevent="submitTill">
                         <div class="grid gap-1">

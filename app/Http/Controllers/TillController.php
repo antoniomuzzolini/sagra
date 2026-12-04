@@ -7,11 +7,13 @@ use App\Support\CurrentEvent;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Points of sale (Ordini/Cassa). A till belongs to an area, and that area
  * decides who configures it: its responsabile, or the organizer. A till with
- * no area is the organizer's, like an event-level supply.
+ * no area is the organizer's, like an event-level supply. A till with orders
+ * stays: they record where they were rung up.
  */
 class TillController extends Controller
 {
@@ -50,7 +52,14 @@ class TillController extends Controller
     {
         $this->authorizeTill($request, $till);
 
-        // Past orders keep their history; the till link goes null.
+        // An order keeps the till it was rung up at (D29). The foreign key
+        // refuses too: this check is there for the message.
+        if ($till->orders()->exists()) {
+            throw ValidationException::withMessages([
+                'till' => "La cassa «{$till->name}» ha già degli ordini, quindi non si può eliminare: ogni ordine resta legato alla cassa che l'ha battuto.",
+            ]);
+        }
+
         $till->delete();
 
         return back();

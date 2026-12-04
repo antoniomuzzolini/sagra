@@ -161,14 +161,14 @@ class CassaTest extends TestCase
     }
 
     /**
-     * With one till the page hides the selector and works at that till, but
-     * the sale reads the till from the session only, where nothing put it.
-     * The order has no till, so the till's list of recent orders leaves it
-     * out, and the till's menu isn't enforced.
+     * With one till the page hides the selector and works at that till; the
+     * sale goes there too, though nothing put it in the session. So the
+     * till's list of recent orders shows it, and the till's menu holds.
+     * Was test_bug_adr008_single_till_orders_have_no_till.
      *
      * @see docs/review/03-roadmap.md step 1.1
      */
-    public function test_bug_adr008_single_till_orders_have_no_till()
+    public function test_a_single_till_records_its_orders()
     {
         $panino = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
         $birra = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
@@ -182,16 +182,16 @@ class CassaTest extends TestCase
             'items' => [['product_id' => $panino->id, 'quantity' => 1]],
         ])->assertRedirect()->assertSessionHasNoErrors();
 
-        $this->assertNull(Order::firstOrFail()->till_id);
+        $this->assertSame($till->id, Order::firstOrFail()->till_id);
 
         $this->actingAs($this->organizer)->withSession($this->evSession())->get('/cassa')
-            ->assertInertia(fn ($page) => $page->where('currentTillId', $till->id)->has('orders', 0));
+            ->assertInertia(fn ($page) => $page->where('currentTillId', $till->id)->has('orders', 1));
 
-        // Not on the till's menu, sold all the same.
+        // Not on the till's menu: refused.
         $this->actingAs($this->organizer)->withSession($this->evSession())->post('/orders', [
             'items' => [['product_id' => $birra->id, 'quantity' => 1]],
-        ])->assertSessionHasNoErrors();
+        ])->assertSessionHasErrors('items.0.product_id');
 
-        $this->assertSame(2, Order::count());
+        $this->assertSame(1, Order::count());
     }
 }

@@ -25,11 +25,11 @@ use Illuminate\Testing\TestResponse;
 trait ChecksAccess
 {
     /**
-     * The steps that change a target cell.
+     * The steps that change a target cell. Step 1.1 inverted its cells.
      *
      * @var list<string>
      */
-    private static array $steps = ['1.1', '9.4'];
+    private static array $steps = ['9.4'];
 
     /**
      * @return array{now: int|string, target: int|string, step: string}

@@ -2177,8 +2177,171 @@ nessun deploy da fare.
 
 Ognuna è un commit piccolo che inverte test "bug" dello step 0.
 
-**1.1 — Autorizzazione su ordini e fornitori, cassa registrata** · ADR-005,
-ADR-008 · Dipende da: 0.3, 0.10 · Decisione: D29 · Stima: 1 giorno
+**1.1 — Autorizzazione su ordini e fornitori, cassa registrata ✔ fatto
+(4/12/2026)** · ADR-005, ADR-008 · Dipende da: 0.3, 0.10 · Decisione: D29 ·
+Stima: 1 giorno
+
+**Esito.** Tre comportamenti cambiano, più una migrazione correttiva.
+La suite passa da 1173 a 1215 test e Vitest da 70 a 75. Il deploy resta da
+fare (vedi *Completato quando*).
+
+*Codice*
+- **Cassa registrata.** `OrderController` sceglie la cassa in un solo metodo,
+  usato da `index` e da `store`: quella in sessione, altrimenti la prima
+  dell'evento, ordinate per nome e poi per id. Con una cassa sola, quindi,
+  l'ordine registra `till_id`, compare tra gli ordini recenti della cassa e
+  rispetta il suo menu.
+- **Una cassa con ordini non si cancella.**
+  - La migrazione `2026_12_04_000001_restrict_deleting_tills_with_orders`
+    cambia la FK `orders.till_id` da `nullOnDelete` a `restrictOnDelete`.
+    Il `down` la riporta a `nullOnDelete`.
+  - `TillController::destroy` controlla prima e risponde con un errore di
+    validazione sulla chiave `till` (D35): «La cassa «…» ha già degli
+    ordini, quindi non si può eliminare: ogni ordine resta legato alla cassa
+    che l'ha battuto.». La FK resta come ultima difesa, se una vendita arriva
+    tra il controllo e la cancellazione.
+- **Stato di pagamento (`PUT /orders/{id}`).** Dopo `authorizeTenant` (404
+  per gli altri tenant) passano:
+  - l'organizzatore;
+  - per una cassa con area, il responsabile di quell'area;
+  - per una cassa senza area, solo l'organizzatore;
+  - per un ordine senza cassa, chi ha un ruolo nell'evento dell'ordine.
+
+  Tutti gli altri ricevono 403. Vendere resta di tutto lo staff, a qualunque
+  cassa.
+- **Fornitori.** `update` e `destroy` rispondono 403 a chi non è
+  organizzatore, dopo il 404 per gli altri tenant. `store` resta aperto a
+  tutto lo staff.
+- **Interfaccia.**
+  - `/cassa` passa `canChangePayment` per ogni ordine, calcolato una volta
+    per cassa. Chi non può cambiarlo vede lo stato come etichetta, non come
+    pulsante.
+  - La cancellazione di una cassa mostra l'errore `till`. La conferma non
+    dice più «Gli ordini già battuti restano».
+  - `/forniture` passa `canManageSuppliers`, e Modifica ed Elimina compaiono
+    solo all'organizzatore.
+- `dominio-e-decisioni.md`: precisazioni nelle righe Ordini/Cassa e
+  Forniture del §8.
+
+*Test invertiti* (rinominati senza `bug`; il nome di prima è nel docblock)
+- **Matrice:** le 10 celle `bug(…, '1.1')`. Sono 6 su modifica e
+  cancellazione dei fornitori (cucina, bar, ex) e 4 su `PUT orders` (cucina
+  sull'ordine passato, bar su entrambi, ex sull'ordine corrente). Ora sono
+  tutte 403.
+- **Nella matrice:**
+  - `test_a_past_role_cannot_toggle_paid_on_current_orders`;
+  - `test_a_past_role_cannot_edit_suppliers`;
+  - `test_only_the_manager_of_the_tills_area_toggles_paid`;
+  - `test_only_the_organizer_edits_and_deletes_suppliers` (aggiungere resta
+    aperto allo staff).
+- **`CassaTest`:** `test_a_single_till_records_its_orders`. Con una cassa
+  sola, l'ordine registra la cassa, compare tra gli ordini della cassa, e un
+  prodotto fuori menu viene rifiutato.
+- **`TillTest`:** `test_deleting_a_till_keeps_its_orders` diventa
+  `test_a_till_with_orders_cannot_be_deleted`, con il messaggio e la cassa
+  che resta sull'ordine.
+
+*Test nuovi*
+- **Righe della matrice** (12 celle ciascuna):
+  - `PUT orders/{eventOrder}`, cassa senza area: solo l'organizzatore;
+  - `PUT orders/{looseOrder}`, ordine senza cassa: cucina e bar sull'ordine
+    corrente, ex su quello passato `bug(302, 403, '9.4')`;
+  - `DELETE tills/{till}`, cassa con ordini: `invalid:till` per chi la può
+    gestire, 404 per gli altri, ex sulla propria cassa passata
+    `bug('invalid:till', 403, '9.4')`.
+- **Nella matrice:**
+  - `test_the_payment_without_an_area_or_a_till`;
+  - `test_a_till_with_orders_stays`.
+- **`TillTest`:**
+  - `test_a_till_without_orders_is_deleted`;
+  - `test_the_database_keeps_a_till_with_orders`: la FK da sola, con la query
+    che fallisce come ultima azione (§4);
+  - `test_the_page_says_who_changes_the_payment`.
+- **`FornitureTest`:** `test_only_the_organizer_manages_the_suppliers_on_the_page`.
+- **Vitest:**
+  - `Cassa.test.ts`: pulsante o etichetta per lo stato, messaggio della cassa
+    con ordini (3 test);
+  - `Forniture.test.ts`, nuovo: Modifica ed Elimina solo all'organizzatore
+    (2 test).
+- **404 per gli altri tenant:** lo tengono le righe `stranger` della matrice
+  e `CrossTenantMatrixTest`.
+
+*Verifiche*
+- Suite completa (1215 test) verde su SQLite e su PostgreSQL 16 locale.
+  Gruppo `pgsql` (5 test) verde. Pint, ESLint, Prettier e Vitest (75 test)
+  puliti.
+- **Migrazione** provata su un database di test PostgreSQL e su un file
+  SQLite: `up` dà RESTRICT, `down` SET NULL, un nuovo `up` di nuovo
+  RESTRICT. Su SQLite Laravel ricrea la tabella, e le altre 3 FK di `orders`
+  restano.
+- **Cancellazione di un evento (D33).** Con il RESTRICT, la cascata
+  dall'evento funziona ancora su tutti e due i motori: gli ordini se ne vanno
+  prima delle casse. `test_bug_d33_…` resta invariato e verde fino all'1.3.
+- **Mutazioni**: 18, tutte uccise. Ognuna è stata provata e poi annullata.
+  - La vendita legge la cassa solo dalla sessione, oppure senza il ripiego
+    sulla prima cassa: fallisce `test_a_single_till_records_its_orders`.
+  - Sul pagamento fallisce sempre la matrice, nelle celle indicate:
+    - controllo tolto: `PUT orders/{order}`;
+    - l'organizzatore non più privilegiato: `PUT orders/{eventOrder}`;
+    - ordine senza cassa aperto a tutti, o a un ruolo in qualunque edizione:
+      `PUT orders/{looseOrder}`, cucina sull'ordine passato;
+    - cassa senza area aperta a tutti: `PUT orders/{eventOrder}`;
+    - cassa con area aperta a tutti: `PUT orders/{order}`.
+  - Il flag della pagina sempre vero: fallisce
+    `test_the_page_says_who_changes_the_payment`.
+  - Il controllo sugli ordini tolto dalla cancellazione della cassa: fallisce
+    `DELETE tills/{till}`.
+  - La FK di nuovo `nullOnDelete`: fallisce
+    `test_the_database_keeps_a_till_with_orders`.
+  - Fornitori:
+    - modifica o cancellazione aperte allo staff: le righe della matrice;
+    - senza il controllo di tenant, che il ruolo non sostituisce: la cella
+      `stranger`, perché l'organizzatore di un'altra associazione modifica
+      il fornitore;
+    - `canManageSuppliers` sempre vero: il test di `FornitureTest`.
+  - Frontend:
+    - stato sempre pulsante: «shows the others the state, not a button»;
+    - errore della cassa ignorato: «shows why a till with orders stays»;
+    - pulsanti dei fornitori sempre visibili: il test di `Forniture.test.ts`.
+
+*Completato quando*
+- Test elencati verdi su SQLite e PostgreSQL in CI e test bug invertiti nello
+  stesso commit: CI.
+- **Deploy e `/up`: da fare (maintainer).** Il deploy porta una migrazione:
+  `php artisan migrate`, poi `/up`.
+- **Compatibilità all'indietro.** Nella finestra di deploy, la versione N-1
+  che cancella una cassa con ordini riceve un 500 dalla FK, invece di
+  azzerare il collegamento. La produzione è vuota (S.1), quindi il caso non
+  si presenta. Al contrario, la versione N accetta gli ordini senza cassa
+  scritti dalla N-1: valgono per loro le regole dell'ordine senza cassa.
+
+*Deviazioni dal piano*
+1. **Una riga in più nella matrice, «ordine senza cassa»**, perché la regola
+   è nel piano ma non aveva una riga.
+2. **La riga `DELETE tills` già presente passa su una cassa senza ordini**
+   (`spareTill`), così continua a provare chi può cancellare. La riga sulla
+   cassa con ordini è quella nuova. Nella fixture ogni area ha ora una cassa
+   di riserva. Le due Cucine hanno in più una cassa senza area con il suo
+   ordine e un ordine senza cassa. Anche `TwoTenants` ha una cassa di
+   riserva, e la riga `DELETE tills` di `CrossTenantMatrixTest` punta lì:
+   la protezione tra tenant si prova senza che il controllo sugli ordini la
+   copra.
+3. **Nella matrice, ogni cella vende alla cassa del suo set (sessione).**
+   Senza scelta la vendita ora va alla prima cassa dell'evento, «Cassa Bar»,
+   che non vende il panino della Cucina. Per la stessa ragione
+   `test_bug_adr005_past_role_creates_orders` (9.4) mette la cassa in
+   sessione e conta gli ordini in modo relativo: resta un test bug.
+4. **Interfaccia** (non era nel piano): etichetta al posto del pulsante di
+   pagamento, errore della cassa con ordini, pulsanti dei fornitori. Senza,
+   chi non ha il permesso avrebbe pulsanti che rispondono 403.
+5. **I test invertiti cambiano nome** e perdono `bug`. Il nome di prima resta
+   nel docblock.
+6. **Messaggio comprensibile** come errore di validazione sulla chiave
+   `till`, mostrato dalla pagina Cassa. La chiave generica `domain` e il
+   componente globale arrivano con l'1.2.
+
+**Il piano originale**
+
 - *Cosa:*
   - `OrderController::store` risolve la cassa come fa `index`: dalla
     sessione, altrimenti la prima cassa dell'evento. Così con una sola cassa

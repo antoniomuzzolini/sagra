@@ -8,7 +8,10 @@ use Illuminate\Http\Request;
 
 /**
  * Suppliers address book (Forniture module). Tenant-level, shared across
- * editions; managed by the organizer and the area managers.
+ * editions and areas: any staff adds a supplier, only the organizer edits or
+ * removes one, since every area's supplies point at it.
+ *
+ * @see docs/review/03-roadmap.md step 1.1
  */
 class SupplierController extends Controller
 {
@@ -22,6 +25,7 @@ class SupplierController extends Controller
     public function update(Request $request, Supplier $supplier): RedirectResponse
     {
         $this->authorizeTenant($request, $supplier);
+        abort_unless($request->user()->isOrganizer(), 403);
 
         $supplier->update($this->validated($request));
 
@@ -31,6 +35,7 @@ class SupplierController extends Controller
     public function destroy(Request $request, Supplier $supplier): RedirectResponse
     {
         $this->authorizeTenant($request, $supplier);
+        abort_unless($request->user()->isOrganizer(), 403);
 
         // Supplies keep their history; the link goes null by the FK.
         $supplier->delete();

@@ -31,7 +31,9 @@ use Illuminate\Support\Facades\Storage;
  * Areas: Cucina and Bar in the current edition, Cucina in the past one.
  * Each has the same records (`sets`): a shift with an assigned and a
  * pending signup, a supply with its attachment, a till selling a product,
- * an order with a line to prepare.
+ * an order at that till with a line to prepare, a spare till with no
+ * orders. The two Cucinas also carry their edition's own records: a till
+ * with no area and its order, and an order with no till (older data).
  *
  * Actors (`actors`):
  * - organizer: runs the whole association;
@@ -72,9 +74,9 @@ trait AccessFixture
 
         $this->supplier = Supplier::factory()->create(['tenant_id' => $tenant->id, 'name' => 'Fornitore']);
         $this->sets = [
-            'cucina' => $this->areaSet($current, 'Cucina', $this->actors['cucina'], $this->actors['volunteer']),
+            'cucina' => $this->areaSet($current, 'Cucina', $this->actors['cucina'], $this->actors['volunteer']) + $this->eventSet($current),
             'bar' => $this->areaSet($current, 'Bar', $this->actors['bar']),
-            'past' => $this->areaSet($past, 'Cucina passata', $this->actors['ex']),
+            'past' => $this->areaSet($past, 'Cucina passata', $this->actors['ex']) + $this->eventSet($past),
         ];
     }
 
@@ -129,6 +131,7 @@ trait AccessFixture
         $product = Product::factory()->create(['event_id' => $event->id, 'area_id' => $area->id, 'name' => "Panino {$name}"]);
         $till = Till::factory()->create(['event_id' => $event->id, 'area_id' => $area->id, 'name' => "Cassa {$name}"]);
         $till->products()->attach($product);
+        $spareTill = Till::factory()->create(['event_id' => $event->id, 'area_id' => $area->id, 'name' => "Cassa {$name} di riserva"]);
         $order = Order::factory()->create(['event_id' => $event->id, 'till_id' => $till->id, 'paid' => true]);
         $item = OrderItem::create([
             'tenant_id' => $tenantId,
@@ -143,7 +146,24 @@ trait AccessFixture
 
         return compact(
             'event', 'area', 'subArea', 'role', 'shift', 'volunteer', 'candidate', 'signup', 'pending',
-            'supply', 'attachment', 'product', 'till', 'order', 'item',
+            'supply', 'attachment', 'product', 'till', 'spareTill', 'order', 'item',
         ) + ['day' => $day->toDateString()];
+    }
+
+    /**
+     * $event's records that belong to no area: a till with no area, which
+     * is the organizer's, with an order; an order with no till.
+     *
+     * @return array<string, mixed>
+     */
+    private function eventSet(Event $event): array
+    {
+        $eventTill = Till::factory()->create(['event_id' => $event->id, 'area_id' => null, 'name' => 'Cassa senza area']);
+
+        return [
+            'eventTill' => $eventTill,
+            'eventOrder' => Order::factory()->create(['event_id' => $event->id, 'till_id' => $eventTill->id, 'paid' => true]),
+            'looseOrder' => Order::factory()->create(['event_id' => $event->id, 'till_id' => null, 'paid' => true]),
+        ];
     }
 }

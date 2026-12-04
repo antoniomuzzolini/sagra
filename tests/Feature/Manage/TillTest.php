@@ -11,6 +11,7 @@ use App\Models\PersonRole;
 use App\Models\Product;
 use App\Models\Tenant;
 use App\Models\Till;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -156,15 +157,68 @@ class TillTest extends TestCase
         $this->assertNull(Order::firstOrFail()->till_id);
     }
 
-    public function test_deleting_a_till_keeps_its_orders()
+    /**
+     * An order keeps the till it was rung up at (D29): the till stays, with
+     * a message. It used to go, leaving its orders with no till.
+     *
+     * @see docs/review/03-roadmap.md step 1.1
+     */
+    public function test_a_till_with_orders_cannot_be_deleted()
     {
-        $till = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'area_id' => $this->cassa->id]);
+        $till = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'area_id' => $this->cassa->id, 'name' => 'Cassa centrale']);
         $order = Order::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'till_id' => $till->id]);
 
-        $this->actingAs($this->organizer)->delete("/tills/{$till->id}")->assertRedirect();
+        $this->actingAs($this->organizer)->from('/cassa')->delete("/tills/{$till->id}")
+            ->assertRedirect('/cassa')
+            ->assertSessionHasErrors(['till' => "La cassa «Cassa centrale» ha già degli ordini, quindi non si può eliminare: ogni ordine resta legato alla cassa che l'ha battuto."]);
 
-        $this->assertNotNull($order->fresh());
-        $this->assertNull($order->fresh()->till_id);
+        $this->assertModelExists($till);
+        $this->assertSame($till->id, $order->fresh()->till_id);
+    }
+
+    public function test_a_till_without_orders_is_deleted()
+    {
+        $till = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'area_id' => $this->cassa->id]);
+        $other = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'area_id' => $this->cassa->id]);
+        Order::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'till_id' => $other->id]);
+
+        $this->actingAs($this->organizer)->delete("/tills/{$till->id}")->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertModelMissing($till);
+    }
+
+    /**
+     * The foreign key refuses on its own, should a sale slip in between the
+     * check and the delete. The query fails as the last action (§4).
+     *
+     * @see docs/review/03-roadmap.md step 1.1
+     */
+    public function test_the_database_keeps_a_till_with_orders()
+    {
+        $till = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
+        Order::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'till_id' => $till->id]);
+
+        $this->expectException(QueryException::class);
+
+        $till->delete();
+    }
+
+    /**
+     * Anyone on the staff sells at any till, but only who runs it changes a
+     * payment: the page tells the others, so the state isn't a button.
+     *
+     * @see docs/review/03-roadmap.md step 1.1
+     */
+    public function test_the_page_says_who_changes_the_payment()
+    {
+        $till = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'area_id' => $this->cassa->id]);
+        Order::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'till_id' => $till->id]);
+        $bar = Area::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => 'Bar']);
+
+        foreach ([[$this->organizer, true], [$this->managerOf($this->cassa), true], [$this->managerOf($bar), false]] as [$person, $can]) {
+            $this->actingAs($person)->withSession($this->evSession($till->id))->get('/cassa')
+                ->assertInertia(fn ($page) => $page->has('orders', 1)->where('orders.0.canChangePayment', $can));
+        }
     }
 
     public function test_only_the_organizer_owns_a_till_with_no_area()

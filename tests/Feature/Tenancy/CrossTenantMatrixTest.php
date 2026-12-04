@@ -112,7 +112,7 @@ class CrossTenantMatrixTest extends TestCase
             ], 'organizer'],
             'DELETE products/{product}' => ['delete', 'products/{product}', $none, 'organizer'],
             'PUT tills/{till}' => ['put', 'tills/{till}', fn (array $t) => ['name' => 'Cassa nuova', 'area_id' => $t['area']->id], 'organizer'],
-            'DELETE tills/{till}' => ['delete', 'tills/{till}', $none, 'organizer'],
+            'DELETE tills/{till}' => ['delete', 'tills/{spareTill}', $none, 'organizer'],
             'PUT tills/{till}/menu' => ['put', 'tills/{till}/menu', fn (array $t) => ['products' => [$t['product']->id]], 'organizer'],
 
             // Forniture.
