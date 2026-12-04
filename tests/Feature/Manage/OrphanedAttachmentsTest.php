@@ -15,7 +15,7 @@ class OrphanedAttachmentsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Storage::fake('local');
+        Storage::fake(SupplyAttachment::DISK);
     }
 
     private function attachment(string $path, bool $withFile): SupplyAttachment
@@ -23,7 +23,7 @@ class OrphanedAttachmentsTest extends TestCase
         $supply = Supply::factory()->create();
 
         if ($withFile) {
-            Storage::disk('local')->put($path, 'pdf');
+            Storage::disk(SupplyAttachment::DISK)->put($path, 'pdf');
         }
 
         return SupplyAttachment::create([

@@ -1798,9 +1798,77 @@ l'1.4: lo dicono i loro `@see`.
 - `ProfileUpdateTest`: l'unico organizzatore non si cancella.
 - `ErasureTest`: tutti i campi azzerati, su entrambi i percorsi esistenti.
 
-### 0.10 — Cassa, comande, forniture
+### 0.10 — Cassa, comande, forniture ✔ fatto (4/12/2026)
 
 ADR-008 · Dipende da: 0.1 · Stima: 0,5 giorni
+
+**Esito.** Lo step aggiunge solo test (5, da 1168 a 1173), quindi non c'è
+nessun deploy da fare. I bug congelati sono 2, come da piano: il primo lo
+inverte l'1.1, il secondo l'1.3, come dicono i loro `@see`.
+
+*`CassaTest` (2 test)*
+- `test_an_order_without_client_uuid_is_still_accepted`: due carrelli
+  identici, inviati senza `client_uuid`, diventano due ordini (numeri 1 e 2).
+  Dopo il 4.1 deve restare verde: senza UUID non si deduplica per contenuto.
+- `test_bug_adr008_single_till_orders_have_no_till`: con una sola cassa,
+  `/cassa` lavora su quella cassa (`currentTillId`) e nasconde il selettore.
+  La vendita però legge la cassa solo dalla sessione, dove nessuno l'ha messa.
+  Le conseguenze:
+  - l'ordine ha `till_id` nullo;
+  - l'elenco degli ultimi ordini della cassa non lo mostra;
+  - il menu della cassa non viene applicato: un prodotto che la cassa non
+    vende passa lo stesso.
+
+*`SupplyAttachmentTest` (2 test nuovi)*
+- `Storage::fake(SupplyAttachment::DISK)` al posto di `'local'`.
+- **Forma del percorso:** `supply-attachments/{tenant}/{fornitura}/` più un
+  nome casuale di 40 caratteri con l'estensione. Il nome originale, che può
+  contenere dati personali, sta solo sulla riga. Il test verifica anche nome,
+  mime e dimensione.
+- **File mancante → 404.**
+
+*`EventDeletionTest` (1 test bug)*
+- `test_bug_d33_deleting_an_event_wipes_orders_and_orphans_invoices`:
+  - `DELETE /events/{id}` porta via ordini, righe, casse, prodotti, forniture
+    e righe degli allegati;
+  - il PDF della fattura resta su disco senza nessuna riga;
+  - l'altro evento conserva i suoi incassi.
+
+*Verifiche*
+- Suite completa (1173 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito.
+- **Correzioni simulate.** Ognuna fa fallire solo il suo test bug:
+  - 1.1: la vendita risolve la cassa come `index`, cioè dalla sessione,
+    altrimenti la prima;
+  - 1.3: la cancellazione rifiuta un evento con ordini;
+  - un rimedio parziale, cancellare le forniture con Eloquent prima
+    dell'evento: il test fallisce sul PDF.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - la vendita deduplica i carrelli: fallisce il test senza UUID, insieme a
+    quello esistente sulla numerazione;
+  - l'allegato salvato con il nome originale, oppure senza il tenant nel
+    percorso: fallisce la forma del percorso;
+  - il download senza il controllo di esistenza: fallisce il 404.
+- **Allineamento al disco.** Con `DISK` rinominato in `'public'`:
+  - i test nuovi restano verdi, perché seguono il codice;
+  - i test vecchi falliscono in 3 punti, e l'upload finisce sul disco reale
+    (`storage/app/public`). Il file creato dalla prova è stato rimosso.
+
+*Per l'1.3*
+- `attachments:orphans` trova le righe senza file, non i file senza riga:
+  nessun report vede i PDF lasciati da una cancellazione. Con la FK
+  `restrictOnDelete` non se ne creano di nuovi. Quelli eventualmente già su
+  disco in produzione richiedono un controllo a parte.
+
+*Deviazioni dal piano*
+1. **Anche `OrphanedAttachmentsTest` usa `SupplyAttachment::DISK`**, per la
+   stessa ragione di `SupplyAttachmentTest`.
+2. **Il test bug della cassa singola copre anche l'elenco degli ordini e il
+   menu**, conseguenze della stessa causa. L'1.1 li inverte insieme.
+3. **Il test D33 sta in un file nuovo, `EventDeletionTest`**: il piano non
+   indicava dove metterlo.
+
+**Il piano originale**
 
 - `CassaTest`:
   - `test_an_order_without_client_uuid_is_still_accepted`, che deve restare
