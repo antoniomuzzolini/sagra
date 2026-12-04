@@ -102,4 +102,30 @@ class ProfileUpdateTest extends TestCase
 
         $this->assertNotNull($user->fresh());
     }
+
+    /**
+     * Even with the right password: the tenant needs an organizer. Same
+     * guard as /me/erase (ErasureTest).
+     *
+     * @see docs/review/03-roadmap.md step 0.9
+     */
+    public function test_the_sole_organizer_cannot_delete_their_account()
+    {
+        $user = Person::factory()->organizer()->create(['email' => 'org@example.com']);
+
+        $this
+            ->actingAs($user)
+            ->from('/settings/profile')
+            ->delete('/settings/profile', ['password' => 'password'])
+            ->assertSessionHasErrors(['password' => "Sei l'unico organizzatore: nomina prima un altro organizzatore."])
+            ->assertRedirect('/settings/profile');
+
+        $this->assertAuthenticatedAs($user);
+
+        $user->refresh();
+        $this->assertNotSoftDeleted($user);
+        $this->assertSame('org@example.com', $user->email);
+        $this->assertNotNull($user->password);
+        $this->assertTrue($user->is_organizer);
+    }
 }

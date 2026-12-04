@@ -1722,9 +1722,75 @@ congelati sono 4, come da piano.
 - `AreaLifecycleTest`: rinomina; la cancellazione a cascata di turni,
   iscrizioni e ruoli; i record di modulo restano con area `null`.
 
-### 0.9 — Cancellazione delle persone
+### 0.9 — Cancellazione delle persone ✔ fatto (4/12/2026)
 
 ADR-010 · Dipende da: 0.1 · Stima: 0,5 giorni
+
+**Esito.** Lo step aggiunge solo test (6, da 1162 a 1168), quindi non c'è
+nessun deploy da fare. I bug congelati sono 2, come da piano, e li inverte
+l'1.4: lo dicono i loro `@see`.
+
+*`OrganizerDeletePersonTest` (2 test bug, in `tests/Feature/Identity/`)*
+- `test_bug_adr010_organizer_delete_keeps_pii_and_commitments`: dopo
+  `DELETE /people/{id}` la riga è in soft delete ma conserva nome, telefono,
+  email, password e preferenze. Restano anche l'iscrizione assegnata al turno
+  futuro, il ruolo di responsabile e la sottoscrizione push. Controllo: link
+  magici e token password spariscono.
+- `test_bug_adr010_the_last_organizer_can_delete_themselves_via_people`:
+  l'unico organizzatore si cancella da `/people` e il tenant resta senza
+  organizzatori attivi.
+
+*`ProfileUpdateTest` (1 test)*
+- L'unico organizzatore, anche con la password giusta, riceve l'errore
+  italiano su `password`. Resta autenticato, e la riga resta intatta.
+
+*`ErasureTest` (3 test)*
+- **Tutti i campi azzerati, con un provider sui due percorsi**,
+  `DELETE /me/erase` e `DELETE /settings/profile`.
+  - Nel fixture ogni campo personale ha un valore, e il test lo verifica
+    prima della cancellazione.
+  - Dopo: nome "Utente rimosso"; nulli telefono, email, password,
+    `email_verified_at`, `link_requested_at`, `remember_token` e preferenze;
+    `is_organizer` falso; soft delete.
+  - Spariscono link, token password, sottoscrizioni push, ruoli e iscrizioni
+    future; quelle passate restano sulla riga anonima. La persona è
+    disconnessa.
+- **Guardia sullo schema:** ogni colonna di `people` sta nell'elenco delle
+  azzerate o in quello delle conservate (`id`, `tenant_id`, timestamp,
+  `deleted_at`). Una nuova colonna fa fallire il test finché non si decide se
+  `anonymize()` la azzera.
+
+*Verifiche*
+- Suite completa (1168 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito.
+- **Correzioni simulate dell'1.4**, ognuna fa fallire solo il suo test bug:
+  - `PersonController::destroy` chiama `anonymize()`;
+  - `PersonController::destroy` rifiuta l'ultimo organizzatore.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - `anonymize()` non azzera la password, `link_requested_at` o
+    `is_organizer`, oppure lascia i token password: fallisce il test dei
+    campi, su entrambi i percorsi. Prima di questo step la password e i
+    token non li controllava nessun test;
+  - le impostazioni senza il blocco dell'ultimo organizzatore: fallisce il
+    nuovo test di `ProfileUpdateTest`;
+  - le impostazioni senza logout: falliscono il test dei campi e quello
+    esistente di cancellazione dell'account;
+  - `/people` non revoca i link: fallisce il controllo del primo bug;
+  - una colonna `nickname` aggiunta a `people`: fallisce la guardia sullo
+    schema.
+
+*Per l'1.4*
+- Oggi la persona cancellata dall'organizzatore resta assegnata ai turni
+  futuri, e il turno la conta ancora. L'1.4 la toglie e annuncia il posto
+  liberato: il primo test bug va invertito su entrambe le cose.
+- `orders.created_by` resta sulla riga anonima. Il contributo dei moduli
+  all'anonimizzazione (ADR-010, ADR-006) non è in questo step.
+
+*Deviazioni dal piano*
+1. **La guardia sullo schema di `people`** non era nel piano. Rende
+   verificabile "tutti i campi" anche per le colonne future.
+
+**Il piano originale**
 
 - `OrganizerDeletePersonTest`:
   - `test_bug_adr010_organizer_delete_keeps_pii_and_commitments`;

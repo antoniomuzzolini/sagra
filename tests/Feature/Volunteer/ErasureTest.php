@@ -11,11 +11,33 @@ use App\Models\Shift;
 use App\Models\ShiftSignup;
 use App\Models\Tenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class ErasureTest extends TestCase
 {
     use RefreshDatabase;
+
+    /**
+     * The columns of people that erasure scrubs, with the value it leaves.
+     */
+    private const SCRUBBED = [
+        'name' => 'Utente rimosso',
+        'phone' => null,
+        'email' => null,
+        'password' => null,
+        'email_verified_at' => null,
+        'link_requested_at' => null,
+        'remember_token' => null,
+        'notification_preferences' => null,
+        'is_organizer' => false,
+    ];
+
+    /**
+     * The columns it keeps: none of them says who the person was.
+     */
+    private const KEPT = ['id', 'tenant_id', 'created_at', 'updated_at', 'deleted_at'];
 
     private function shiftAt(Tenant $tenant, string $when): Shift
     {
@@ -114,5 +136,92 @@ class ErasureTest extends TestCase
         $this->assertSame('Utente rimosso', $person->name);
         $this->assertNull($person->email);
         $this->assertNotNull($person->deleted_at);
+    }
+
+    /**
+     * The two ways to erase oneself that exist today (ADR-010). The
+     * organizer's delete from /people doesn't anonymize yet
+     * (OrganizerDeletePersonTest).
+     *
+     * @return array<string, array{string, array<string, string>}>
+     */
+    public static function erasurePaths(): array
+    {
+        return [
+            'volunteer, /me/erase' => ['/me/erase', []],
+            'account, settings' => ['/settings/profile', ['password' => 'password']],
+        ];
+    }
+
+    /**
+     * @param  array<string, string>  $data
+     *
+     * @see docs/review/03-roadmap.md step 0.9
+     */
+    #[DataProvider('erasurePaths')]
+    public function test_erasure_scrubs_every_personal_field(string $path, array $data)
+    {
+        $tenant = Tenant::factory()->create();
+        Person::factory()->organizer()->for($tenant)->create(); // not the last organizer
+        $person = Person::factory()->organizer()->for($tenant)->create([
+            'name' => 'Mario Rossi',
+            'phone' => '+39 333 1112222',
+            'email' => 'mario@example.com',
+            'link_requested_at' => now(),
+            'notification_preferences' => ['seat_freed' => false],
+        ]);
+        $person->updatePushSubscription('https://push.test/endpoint', 'key', 'auth');
+        $person->createMagicLink();
+        $person->createPasswordToken();
+
+        $pastShift = $this->shiftAt($tenant, now()->subDays(5)->toDateTimeString());
+        $futureShift = $this->shiftAt($tenant, now()->addDays(5)->toDateTimeString());
+        $past = ShiftSignup::factory()->assigned()->for($pastShift)->for($person)->create(['tenant_id' => $tenant->id]);
+        $future = ShiftSignup::factory()->assigned()->for($futureShift)->for($person)->create(['tenant_id' => $tenant->id]);
+        PersonRole::factory()->for($person)->create([
+            'tenant_id' => $tenant->id,
+            'event_id' => $futureShift->area->event_id,
+            'area_id' => $futureShift->area_id,
+            'role' => Role::AreaManager,
+        ]);
+
+        // Every scrubbed field had a value to lose.
+        $filled = $person->fresh();
+        foreach (array_keys(self::SCRUBBED) as $column) {
+            $this->assertNotSame(self::SCRUBBED[$column], $filled->{$column}, "{$column} is filled before");
+        }
+
+        $this->actingAs($person)->delete($path, $data)->assertSessionHasNoErrors()->assertRedirect('/');
+
+        $this->assertGuest();
+        $this->assertSoftDeleted($person);
+        $erased = Person::withTrashed()->findOrFail($person->id);
+        $this->assertSame(self::SCRUBBED, $erased->only(array_keys(self::SCRUBBED)));
+
+        $this->assertSame(0, $erased->magicLinks()->count(), 'magic links');
+        $this->assertSame(0, $erased->passwordTokens()->count(), 'password tokens');
+        $this->assertSame(0, $erased->pushSubscriptions()->count(), 'push subscriptions');
+        $this->assertSame(0, PersonRole::query()->where('person_id', $person->id)->count(), 'roles');
+
+        // The past stays as anonymous history; the future is given up.
+        $this->assertSame($person->id, $past->fresh()?->person_id);
+        $this->assertModelMissing($future);
+    }
+
+    /**
+     * A new column of people must be sorted: scrubbed by anonymize() and
+     * listed in SCRUBBED, or listed in KEPT because it says nothing about
+     * the person.
+     *
+     * @see docs/review/03-roadmap.md step 0.9
+     */
+    public function test_every_column_of_people_is_either_scrubbed_or_kept()
+    {
+        $columns = Schema::getColumnListing('people');
+        $sorted = [...array_keys(self::SCRUBBED), ...self::KEPT];
+        sort($columns);
+        sort($sorted);
+
+        $this->assertSame($sorted, $columns);
     }
 }
