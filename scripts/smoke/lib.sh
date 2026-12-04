@@ -3,7 +3,8 @@
 # .env.docker.example with throwaway secrets, and a cleanup on exit.
 #
 # The image under test is SMOKE_IMAGE (default sagra:latest): build it first,
-# the scripts never build. They run by hand for now, in CI from step 0.13.
+# the scripts never build. CI builds it and runs them all (job image-smoke in
+# .github/workflows/tests.yml).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)

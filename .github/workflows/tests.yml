@@ -123,6 +123,38 @@ jobs:
           cat coverage.txt
           { echo '### Coverage (informational)'; echo '```'; cat coverage.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
 
+  # The production image as it is deployed (ADR-011): build it, boot it from
+  # a generated env file, then the smoke scripts of S.3. The scripts never
+  # build: they run the image named in SMOKE_IMAGE.
+  image-smoke:
+    runs-on: ubuntu-latest
+
+    env:
+      SMOKE_IMAGE: sagra:smoke
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # scripts/smoke/compose.smoke.yml uses !override and !reset.
+      - name: Check the Compose version (2.24.4 or later)
+        run: |
+          version=$(docker compose version --short)
+          echo "Compose $version"
+          test "$(printf '%s\n' 2.24.4 "${version#v}" | sort -V | head -n 1)" = 2.24.4
+
+      - name: Build the image
+        run: docker build --tag "$SMOKE_IMAGE" .
+
+      - name: Boot (up --wait, /up, migrations, worker and scheduler)
+        run: scripts/smoke/boot.sh
+
+      - name: Uploads survive a recreation
+        run: scripts/smoke/storage-persistence.sh
+
+      - name: Backup and restore
+        run: scripts/smoke/backup-restore.sh
+
   frontend:
     runs-on: ubuntu-latest
 

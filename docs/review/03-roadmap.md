@@ -2071,9 +2071,81 @@ Esistono già prototipi verificati nello scratchpad.
 - `Cassa.test.ts`: carrello, totale, payload di `checkout`, pulsante
   disabilitato.
 
-### 0.13 — Smoke dell'immagine in CI
+### 0.13 — Smoke dell'immagine in CI ✔ fatto (4/12/2026)
 
 ADR-011 · Dipende da: 0.1, S.3 · Stima: 1 giorno
+
+**Esito.** Il job `image-smoke` costruisce l'immagine vera a ogni push e la
+prova con tre script. Lo step tocca solo CI e script di prova, quindi non c'è
+nessun deploy da fare.
+
+*Job `image-smoke` (in `tests.yml`, accanto a backend e frontend)*
+- Controlla che Compose sia almeno 2.24.4. Il confronto è fatto con
+  `sort -V`, ed è stato provato anche con una versione più vecchia, che viene
+  rifiutata.
+- `docker build` con il nome in `SMOKE_IMAGE` (`sagra:smoke`).
+- Poi tre passi: `boot.sh`, `storage-persistence.sh` e `backup-restore.sh`.
+- Il controllo dei requisiti di piattaforma resta fuori, come da piano.
+
+*Nuovo `scripts/smoke/boot.sh`*
+- Usa la stessa `lib.sh` degli script di S.3: `.env` generato da
+  `.env.docker.example` con segreti usa e getta, progetto Compose isolato,
+  pulizia e ultimi log in caso di errore.
+- Controlla:
+  - `compose up -d --wait` di db, app, worker e scheduler;
+  - `/up` risponde 200, letto come codice HTTP dentro il container;
+  - `migrate:status --pending=1` esce con 0. Senza valore, `--pending` non
+    fa fallire niente (verificato nel codice di Laravel);
+  - worker e scheduler restano in esecuzione, senza nuovi riavvii, nei 30
+    secondi dopo che l'app è pronta.
+
+*Trovato: il worker si riavvia una volta su un database nuovo*
+- Worker e scheduler partono insieme all'app, non dopo. Il worker legge
+  `illuminate:queue:restart` dalla cache, che sta su database, prima che
+  l'app abbia creato la tabella `cache`. Muore, e Docker lo riavvia.
+- Succede 7 volte su 7 in locale. Dopo il riavvio resta su.
+- Il 2.2b lo risolve già, perché fa dipendere worker e scheduler dall'app
+  healthy. Fino ad allora `boot.sh` controlla che restino su una volta che
+  l'app è pronta, e stampa il riavvio iniziale come `NOTE`.
+
+*Verifiche (in locale)*
+- La build vera qui non si può fare: il proxy blocca `deb.debian.org`, come
+  in S.3. Gli script sono girati sull'immagine sostitutiva di S.3
+  (Ubuntu e PHP 8.3, stessi passi di runtime e stesso entrypoint),
+  ricostruita dal codice attuale:
+  - `boot.sh` verde 4 volte su 4, dopo la correzione della finestra;
+  - `storage-persistence.sh` con 4 controlli e `backup-restore.sh` con 22,
+    tutti verdi.
+- Il sostituto non ha l'healthcheck di FrankenPHP, quindi in locale
+  `--wait` aspetta solo che i container siano avviati. Con l'immagine vera,
+  in CI, aspetta anche l'app healthy.
+- Shellcheck pulito sugli script eseguibili.
+- **Mutazioni**, con modifiche temporanee all'override Compose, ognuna
+  provata e poi annullata:
+  - migrazioni all'avvio spente: fallisce `migrate:status`, e il worker va
+    in crash ciclico;
+  - worker che esce dopo 3 secondi: fallisce "resta su";
+  - scheduler che esce dopo 20 secondi: fallisce "resta su". Con la prima
+    finestra, di 15 secondi, passava: per questo è diventata di 30;
+  - app con un healthcheck che fallisce: fallisce `up --wait`.
+- Il 200 di `/up` non ha una mutazione sua: senza `/up`, `wait_for_app`
+  (già in `lib.sh`) fa fallire lo script prima.
+
+*Per il 2.2b*
+- Quando worker e scheduler aspettano l'app healthy, in `boot.sh` il
+  controllo diventa "mai riavviati" e la `NOTE` sparisce.
+
+*Deviazioni dal piano*
+1. **Uno script nuovo, `boot.sh`, invece di passi inline nel job**: così
+   si lancia anche a mano e usa la stessa `lib.sh` degli altri.
+2. **Worker e scheduler nel controllo**, oltre ad app e db; il servizio di
+   backup resta a `backup-restore.sh`, che ne controlla già l'healthcheck.
+3. **Il controllo "resta su" tollera il riavvio iniziale del worker**, fino
+   al 2.2b (vedi sopra).
+4. **La prova con l'immagine vera è il primo run del job in CI**: in locale
+   non si può costruire.
+
+**Il piano originale**
 
 - Job `image-smoke`:
   - `docker build`;
