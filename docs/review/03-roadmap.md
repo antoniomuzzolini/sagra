@@ -2305,8 +2305,10 @@ fare (vedi *Completato quando*).
     - pulsanti dei fornitori sempre visibili: il test di `Forniture.test.ts`.
 
 *Completato quando*
-- Test elencati verdi su SQLite e PostgreSQL in CI e test bug invertiti nello
-  stesso commit: CI.
+- **Test elencati verdi in CI e test bug invertiti nello stesso commit:
+  fatto.** Sul commit `2cf9106` sono verdi tutti e 5 i job: backend su
+  SQLite, backend su PostgreSQL con il gruppo `pgsql`, frontend, quality e
+  image-smoke.
 - **Deploy e `/up`: da fare (maintainer).** Il deploy porta una migrazione:
   `php artisan migrate`, poi `/up`.
 - **Compatibilità all'indietro.** Nella finestra di deploy, la versione N-1
