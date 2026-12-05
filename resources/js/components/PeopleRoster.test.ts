@@ -8,9 +8,11 @@ const people: PersonRosterRow[] = [
         name: 'Anna Ricci',
         phone: '123',
         email: null,
-        role: 'manager',
+        role: 'volunteer',
         areas: ['Cucina'],
         shiftsCount: 2,
+        hasAccount: false,
+        getsLinks: true,
         hasLink: true,
         linkLastUsedAt: '2026-07-01T10:00:00Z',
         linkRequested: false,
@@ -23,6 +25,8 @@ const people: PersonRosterRow[] = [
         role: 'volunteer',
         areas: ['Stage'],
         shiftsCount: 0,
+        hasAccount: false,
+        getsLinks: true,
         hasLink: true,
         linkLastUsedAt: null,
         linkRequested: false,
@@ -35,6 +39,8 @@ const people: PersonRosterRow[] = [
         role: 'volunteer',
         areas: [],
         shiftsCount: 0,
+        hasAccount: false,
+        getsLinks: true,
         hasLink: false,
         linkLastUsedAt: null,
         linkRequested: false,
@@ -47,6 +53,8 @@ const people: PersonRosterRow[] = [
         role: 'volunteer',
         areas: ['Cucina'],
         shiftsCount: 1,
+        hasAccount: false,
+        getsLinks: true,
         hasLink: true,
         linkLastUsedAt: 'x',
         linkRequested: true,
@@ -62,8 +70,32 @@ describe('PeopleRoster', () => {
         expect(text).toContain('Da ricontattare'); // Dario: asked for a new link
     });
 
+    /**
+     * An account signs in with email and password (D26): its status comes
+     * from the account, not from links.
+     *
+     * @see docs/review/03-roadmap.md step 1.9
+     */
+    it('derives an account status from the account', () => {
+        const account = (id: number, name: string, hasAccount: boolean): PersonRosterRow => ({
+            ...people[2],
+            id,
+            name,
+            role: 'manager',
+            hasAccount,
+            getsLinks: false,
+        });
+        const rows = mount(PeopleRoster, { props: { people: [account(10, 'Elena Conto', true), account(11, 'Fabio Attesa', false)] } }).text();
+
+        expect(rows).toMatch(/Elena Conto.*Attivo/s);
+        expect(rows).toMatch(/Fabio Attesa.*Account da attivare/s);
+        expect(rows).not.toContain('Da invitare');
+    });
+
     it('shows role badges', () => {
-        const text = mount(PeopleRoster, { props: { people } }).text();
+        const text = mount(PeopleRoster, {
+            props: { people: [...people, { ...people[2], id: 9, name: 'Gino Capo', role: 'manager', getsLinks: false }] },
+        }).text();
         expect(text).toContain('Responsabile');
         expect(text).toContain('Volontario');
     });

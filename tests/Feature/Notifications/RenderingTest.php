@@ -14,6 +14,7 @@ use App\Notifications\NewShiftsAvailable;
 use App\Notifications\SeatFreed;
 use App\Notifications\ShiftCancelled;
 use App\Notifications\ShiftReminder;
+use App\Notifications\SignInWithPassword;
 use App\Notifications\SubstitutionRequested;
 use App\Notifications\TestNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -96,6 +97,10 @@ class RenderingTest extends TestCase
             'ShiftReminder, without notes' => ['ShiftReminder',
                 ['Domani tocca a te: Cucina', $when, '/me'],
                 ['Promemoria turno: Cucina, sabato 10 luglio', ["Ti ricordiamo il tuo turno di domani in Cucina: {$when}."], null, null, [], self::SALUTATION],
+            ],
+            'SignInWithPassword' => ['SignInWithPassword',
+                null,
+                ['Come rientrare: accedi con email e password', ['Hai chiesto un nuovo link per entrare. Tu hai un account, quindi non ti serve un link: entri con la tua email e la password.'], 'Accedi', '/login', ["Non ricordi la password? Nella pagina di accesso c'è il link per sceglierne una nuova.", "Se non l'hai chiesto tu, puoi ignorare questa email."], "A presto,\nPro Loco"],
             ],
             'SubstitutionRequested' => ['SubstitutionRequested',
                 ['Giulia cerca un sostituto', "Cucina, {$when}", '/manage/shifts'],
@@ -204,6 +209,7 @@ class RenderingTest extends TestCase
             'NewShiftsAvailable' => new NewShiftsAvailable($area),
             'SeatFreed' => new SeatFreed($shift),
             'ShiftCancelled' => ShiftCancelled::of($shift),
+            'SignInWithPassword' => new SignInWithPassword($this->tenant->name),
             'ShiftReminder' => new ShiftReminder($shift),
             'SubstitutionRequested' => new SubstitutionRequested($volunteer->fresh(), $shift),
             'TestNotification' => new TestNotification,

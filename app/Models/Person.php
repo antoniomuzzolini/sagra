@@ -91,6 +91,22 @@ class Person extends Authenticatable
         return (bool) $this->is_organizer;
     }
 
+    /**
+     * Whether this person signs in with a magic link (D26). Only plain
+     * volunteers do: a password, the organizer flag or an area-manager role
+     * mean an account, entered with email and password.
+     */
+    public function getsMagicLinks(): bool
+    {
+        if (filled($this->password) || $this->isOrganizer()) {
+            return false;
+        }
+
+        $roles = $this->relationLoaded('roles') ? $this->roles : $this->roles()->get();
+
+        return $roles->doesntContain(fn (PersonRole $role) => $role->role === Role::AreaManager);
+    }
+
     public function tenant(): BelongsTo
     {
         return $this->belongsTo(Tenant::class);

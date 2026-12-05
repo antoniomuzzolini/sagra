@@ -62,6 +62,8 @@ class PersonRoster
             // An account holder logs in with a password (D19: managers);
             // people without one rely on magic links.
             'hasAccount' => filled($person->password),
+            // Accounts sign in with email and password, not a link (D26).
+            'getsLinks' => $person->getsMagicLinks(),
             'hasLink' => $person->magicLinks->isNotEmpty(),
             'linkLastUsedAt' => $person->magicLinks->first()?->last_used_at?->toIso8601String(),
             'linkRequested' => $person->link_requested_at !== null,

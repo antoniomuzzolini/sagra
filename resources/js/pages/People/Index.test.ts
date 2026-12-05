@@ -37,6 +37,7 @@ const person = {
     areas: [],
     shiftsCount: 2,
     hasAccount: false,
+    getsLinks: true,
     hasLink: true,
     linkLastUsedAt: null,
     linkRequested: false,
@@ -76,5 +77,32 @@ describe('People · delete', () => {
         await remove();
 
         expect(destroy).not.toHaveBeenCalled();
+    });
+});
+
+/**
+ * An account signs in with email and password (D26): no link button, only
+ * the account invite.
+ *
+ * @see docs/review/03-roadmap.md step 1.9
+ */
+describe('People · links', () => {
+    beforeEach(() => vi.stubGlobal('route', (name: string, id?: number) => `${name}:${id}`));
+    afterEach(() => vi.unstubAllGlobals());
+
+    const buttons = (row: typeof person) =>
+        mount(Index, { props: { people: [row], inviteUrl: 'https://example.test/join/x' } })
+            .findAll('button')
+            .map((button) => button.text());
+
+    it('offers a link to a plain volunteer', () => {
+        expect(buttons(person)).toContain('Nuovo link');
+    });
+
+    it('offers no link to an account', () => {
+        const labels = buttons({ ...person, role: 'manager', getsLinks: false });
+
+        expect(labels.some((label) => label.includes('link'))).toBe(false);
+        expect(labels).toContain('Invita account');
     });
 });

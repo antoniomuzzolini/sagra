@@ -3101,8 +3101,8 @@ passa da 1270 a 1281 test; Vitest resta a 88. Nessuna migrazione.
 - `starts_at` riportato al cast `datetime`.
 
 *Completato quando*
-- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
-  del commit.
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `9b35867` sono verdi tutti e 5 i job.
 - **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione dei dati: la
   produzione è vuota (S.1) e i valori sono già scritti come ora locale.
 
@@ -3131,8 +3131,150 @@ passa da 1270 a 1281 test; Vitest resta a 88. Nessuna migrazione.
   - `SeatFreedNotifier` alle 19:30 su un turno delle 19:00 non annuncia nulla;
   - scadenza di un magic link a cavallo dell'ora.
 
-**1.9 — Responsabili con password** · D26 · Dipende da: 0.4, S.2b ·
-Decisione: D26 · Stima: 0,5 giorni
+**1.9 — Responsabili con password ✔ fatto (5/12/2026)** · D26 · Dipende
+da: 0.4, S.2b · Decisione: D26 · Stima: 0,5 giorni
+
+**Esito.** Un responsabile si nomina solo con l'email, e alla nomina
+l'organizzatore riceve il link per attivare il suo account. Chi ha un account
+non riceve più link magici: né dall'organizzatore, né da `/recover`, né da un
+link rimasto in sospeso. La suite passa da 1281 a 1313 test e Vitest da 88 a
+101. Nessuna migrazione.
+
+*Codice*
+- **`Person::getsMagicLinks()`.** Vero solo per il volontario semplice;
+  falso con una password, con la spunta da organizzatore o con un ruolo da
+  responsabile. Usa i ruoli già caricati quando ci sono, come nel roster.
+- **`App\Actions\InviteToAccount`**, nuova. È l'unico modo di invitare a un
+  account (D23, due ingressi):
+  - controllo d'ingresso: un organizzatore della stessa associazione;
+  - salva l'email se arriva, e la richiede;
+  - rifiuta l'email che è già di un altro account;
+  - crea il token per la password (7 giorni) e restituisce l'URL.
+
+  La usano `PersonController::accountInvite`, che ora delega a lei, e la
+  nomina.
+- **`AreaManagerController::store`:**
+  - l'email è obbligatoria per una persona nuova o per chi non ne ha una.
+    L'email di chi ne ha già una resta, e quella mandata con la richiesta
+    viene ignorata;
+  - persona, ruolo e invito nascono in una sola transazione: un'email già di
+    un altro account non lascia indietro né la persona né il ruolo;
+  - chi non ha ancora una password riceve l'invito (`flash.accountInvite`);
+    chi ce l'ha non riceve niente.
+- **`PersonController::magicLink`** rifiuta chi ha un account con un errore
+  di dominio, che indica «Invita account».
+- **`/v/{token}` e lo switch** rifiutano il link di chi ha un account. La
+  pagina «Link non valido» ha il motivo `account`, che porta al login.
+- **`/recover`.** A chi ha un account non manda link:
+  - chi ha una password riceve `SignInWithPassword`, un'email che porta al
+    login e ricorda il link per scegliere una password nuova;
+  - il responsabile invitato che non ha ancora scelto la password viene
+    segnalato all'organizzatore (`link_requested_at`), che gli rimanda
+    l'invito;
+  - la risposta resta neutra.
+- **`people:managers-without-email`**, comando nuovo: elenca associazione,
+  persona, telefono e aree dei responsabili senza email.
+- **Il roster** ha `getsLinks`. Le props della pagina Aree dicono chi ha
+  un'email (`hasEmail`), ma non l'indirizzo.
+- **Frontend:**
+  - `PersonPicker` ha `withEmail`: il modulo «nuova persona» chiede l'email,
+    e la scelta di una persona senza email la chiede prima di associarla;
+  - nella pagina Aree l'errore compare sotto l'area, e il dialog
+    dell'invito si apre dopo la nomina;
+  - `AccountInviteDialog` è estratto da Volontari e usato da tutte e due le
+    pagine. Il testo diceva «scade tra un'ora», ma il link vale sette
+    giorni;
+  - in Volontari chi ha un account non ha il pulsante del link. Il suo stato
+    è «Attivo», oppure «Account da attivare» se manca la password.
+
+*Test invertiti.* Nessun test `bug_` era legato a questo step.
+
+*Test nuovi*
+- `ManageAreaManagersTest`:
+  - `test_naming_a_manager_hands_over_the_account_invite`;
+  - `test_a_new_manager_without_an_email_is_refused`: nessuna persona,
+    nessun ruolo;
+  - `test_a_known_person_without_an_email_needs_one`: rifiutata, poi
+    nominata con l'email;
+  - `test_a_known_email_is_kept`;
+  - `test_someone_with_a_password_gets_no_invite`;
+  - `test_an_email_of_another_account_leaves_nothing_behind`;
+  - `test_the_invite_leads_to_a_password_and_the_login`: dalla nomina al
+    login con la password scelta;
+  - `test_the_areas_page_tells_who_has_an_email`.
+
+  I test di nomina che c'erano mandano ora l'email.
+- `AccountAccessTest` (nuovo), per un responsabile, un organizzatore e un
+  volontario con password:
+  - `test_the_organizer_cannot_make_a_link_for_an_account`;
+  - `test_a_link_from_before_no_longer_opens`, anche dallo switch;
+  - `test_a_plain_volunteer_still_gets_a_link`;
+  - `test_recovery_tells_an_account_to_use_its_password`;
+  - `test_recovery_flags_a_manager_who_has_not_set_a_password`;
+  - `test_the_roster_offers_no_link_to_an_account`;
+  - `test_only_an_organizer_of_the_association_may_invite` e
+    `test_an_account_needs_an_email`, sull'Action.
+- `ManagersWithoutEmailCommandTest` (2 test): esclude chi ha l'email, le
+  persone cancellate e i volontari.
+- `ContactUniquenessTest`: la nomina con l'email entra nella tabella degli
+  ingressi, come ingresso che dà un account.
+- `ChannelsTest` e `RenderingTest` includono `SignInWithPassword`.
+- Resta verde `ManagerPowersTest::test_a_manager_can_add_a_volunteer_and_gets_their_link`.
+- Vitest: `PersonPicker.test.ts` (4), `Areas.test.ts` (4) e
+  `LinkInvalid.test.ts` (2), nuovi; un caso in `PeopleRoster.test.ts` e due
+  in `People/Index.test.ts`.
+- Sul codice di prima falliscono 15 dei 23 casi che allora avevano
+  `AccountAccessTest` e `ManageAreaManagersTest`. Gli altri sono i test di
+  prima e i controlli che devono restare veri.
+
+*Verifiche.* 31 mutazioni, tutte uccise; una solo dopo un test aggiunto:
+- `getsMagicLinks` che ignora la password, la spunta da organizzatore, i
+  ruoli o i ruoli già caricati;
+- la generazione, il consumo e lo switch senza il controllo;
+- il recupero: con i link agli account, che segnala chi ha una password,
+  che manda l'email a chi non l'ha ancora scelta;
+- la nomina: senza l'email, fuori dalla transazione, con l'invito anche a
+  chi ha una password, senza mai l'invito, con l'email della richiesta al
+  posto di quella nota;
+- l'Action: senza il controllo sull'account, senza il controllo d'ingresso,
+  senza l'email;
+- il comando che elenca tutti o anche i volontari;
+- il roster che offre sempre il link;
+- `hasEmail` sempre vero nelle props di Aree: sopravvissuta, uccisa da
+  `test_the_areas_page_tells_who_has_an_email`;
+- frontend: il pulsante del link per tutti; lo stato senza il ramo degli
+  account; il picker senza la richiesta dell'email, che crea senza email o
+  la perde; la pagina Aree senza `with-email`, che perde l'email o mostra
+  l'errore su ogni area; la pagina del link che manda gli account al
+  recupero.
+
+*Completato quando*
+- **Test verdi in CI:** vedi il run del commit.
+- **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione.
+- **`people:managers-without-email` in produzione: da fare (maintainer).**
+  La produzione è vuota (S.1), quindi non dovrebbe elencare nessuno.
+
+*Deviazioni dal piano*
+1. **Il consumo rifiuta i link degli account.** Il piano chiudeva la
+   generazione e il recupero. Un volontario nominato responsabile aveva però
+   ancora il suo link in sospeso, valido sette giorni.
+2. **Il responsabile invitato, senza password, non viene mandato a
+   «password dimenticata»**, che raggiunge solo chi ha già una password
+   (S.2b). La sua richiesta va all'organizzatore, come per chi ha solo il
+   telefono.
+3. **`ManagerPeopleController` resta com'è.** Crea solo persone nuove, senza
+   password né ruolo: il link lo ricevono sempre.
+4. **L'invito è un'Action**, `InviteToAccount`, perché gli ingressi sono
+   due (D23).
+5. **L'email di `SignInWithPassword` porta al login, non direttamente a
+   «password dimenticata».** Il link per sceglierne una nuova è nella pagina
+   di accesso, che però è ancora in inglese.
+6. **Corretto il testo del dialog dell'invito:** «un'ora» → «sette giorni».
+7. **Le sessioni di chi viene nominato restano aperte.** Si chiudono i link
+   magici, non i dispositivi già entrati.
+
+**Il piano originale**
+
 - *Cosa:*
   - nominare un responsabile (`AreaManagerController::store`, anche con
     persona nuova) richiede l'email e genera l'invito account;

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Volunteer;
 use App\Http\Controllers\Controller;
 use App\Models\Person;
 use App\Notifications\MagicLinkRecovery;
+use App\Notifications\SignInWithPassword;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -16,6 +17,7 @@ use Inertia\Response;
  * session enters the contact they registered and gets a fresh link —
  * by email automatically, or by flagging the request to the organizer
  * when only a phone is on file (no SMS/WhatsApp sending in the MVP).
+ * Someone with an account gets no link (D26).
  */
 class RecoveryController extends Controller
 {
@@ -33,7 +35,9 @@ class RecoveryController extends Controller
 
         // The response never reveals whether the contact exists.
         foreach ($this->matches($data['contact']) as $person) {
-            if ($person->email) {
+            if (! $person->getsMagicLinks()) {
+                $this->answerAnAccount($person);
+            } elseif ($person->email) {
                 // Whoever asks may not be the person: the link goes to their
                 // inbox, and their devices stay signed in (ADR-004).
                 $url = route('magic-link.consume', $person->createMagicLink(endSessions: false));
@@ -44,6 +48,21 @@ class RecoveryController extends Controller
         }
 
         return back()->with('recoveryRequested', true);
+    }
+
+    /**
+     * An account signs in with email and password, never with a magic link
+     * (D26). With a password, the person is told how to get in; invited and
+     * not yet active, the request reaches the organizer, who sends the
+     * invite again.
+     */
+    private function answerAnAccount(Person $person): void
+    {
+        if (filled($person->password) && $person->email) {
+            $person->notify(new SignInWithPassword($person->tenant->name));
+        } else {
+            $person->forceFill(['link_requested_at' => now()])->save();
+        }
     }
 
     /**

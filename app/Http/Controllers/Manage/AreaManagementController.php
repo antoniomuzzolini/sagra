@@ -51,8 +51,9 @@ class AreaManagementController extends Controller
                 ->where('tenant_id', $person->tenant_id)
                 ->where('is_organizer', false)
                 ->orderBy('name')
-                ->get(['id', 'name'])
-                ->map(fn (Person $p) => ['id' => $p->id, 'name' => $p->name]),
+                ->get(['id', 'name', 'email'])
+                // A manager needs an email (D26): the picker asks for it.
+                ->map(fn (Person $p) => ['id' => $p->id, 'name' => $p->name, 'hasEmail' => $p->email !== null]),
         ]);
     }
 }

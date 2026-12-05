@@ -29,6 +29,12 @@ class MagicLinkController extends Controller
                 : $this->invalid($request, 'used');
         }
 
+        // An account signs in with email and password (D26): a link from
+        // before the person got one no longer opens.
+        if (! $person->getsMagicLinks()) {
+            return $this->invalid($request, 'account');
+        }
+
         // The device already belongs to someone else: ask, never hijack
         // (D17 — think shared family phones). The link stays unused.
         if ($current && ! $current->is($person)) {
@@ -52,7 +58,7 @@ class MagicLinkController extends Controller
     {
         $link = MagicLink::findByToken($token);
 
-        abort_if($link === null || $link->person === null || $link->isExpired() || $link->isUsed(), 404);
+        abort_if($link === null || $link->person === null || $link->isExpired() || $link->isUsed() || ! $link->person->getsMagicLinks(), 404);
 
         $this->login($request, $link);
 

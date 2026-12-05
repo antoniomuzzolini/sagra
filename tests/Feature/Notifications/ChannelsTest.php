@@ -14,6 +14,7 @@ use App\Notifications\NewShiftsAvailable;
 use App\Notifications\SeatFreed;
 use App\Notifications\ShiftCancelled;
 use App\Notifications\ShiftReminder;
+use App\Notifications\SignInWithPassword;
 use App\Notifications\SubstitutionRequested;
 use App\Notifications\TestNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -46,6 +47,7 @@ class ChannelsTest extends TestCase
         'SeatFreed' => 'broadcast',
         'ShiftCancelled' => 'personal',
         'ShiftReminder' => 'personal',
+        'SignInWithPassword' => 'mail only',
         'SubstitutionRequested' => 'personal',
         'TestNotification' => 'personal',
     ];
@@ -127,6 +129,7 @@ class ChannelsTest extends TestCase
             'NewShiftsAvailable' => new NewShiftsAvailable($area),
             'SeatFreed' => new SeatFreed($shift),
             'ShiftCancelled' => ShiftCancelled::of($shift),
+            'SignInWithPassword' => new SignInWithPassword($tenant->name),
             'ShiftReminder' => new ShiftReminder($shift),
             'SubstitutionRequested' => new SubstitutionRequested($volunteer, $shift),
             'TestNotification' => new TestNotification,

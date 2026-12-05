@@ -16,6 +16,7 @@ export interface PersonRosterRow {
     areas: string[];
     shiftsCount: number;
     hasAccount: boolean;
+    getsLinks: boolean;
     hasLink: boolean;
     linkLastUsedAt: string | null;
     linkRequested: boolean;
@@ -44,6 +45,8 @@ const roleBadgeClass: Record<PersonRole, string> = {
 // organizer can act on. Participation lives in the "Turni" column.
 function statusOf(p: PersonRosterRow): { label: string; variant: 'good' | 'warn' | 'neutral' } {
     if (p.linkRequested) return { label: 'Da ricontattare', variant: 'warn' };
+    // Accounts sign in with email and password, not with a link (D26).
+    if (!p.getsLinks) return p.hasAccount ? { label: 'Attivo', variant: 'good' } : { label: 'Account da attivare', variant: 'warn' };
     if (!p.hasLink) return { label: 'Da invitare', variant: 'neutral' };
     if (!p.linkLastUsedAt) return { label: 'Invitato', variant: 'warn' };
     return { label: 'Attivo', variant: 'good' };

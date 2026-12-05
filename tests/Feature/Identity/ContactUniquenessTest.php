@@ -76,7 +76,9 @@ class ContactUniquenessTest extends TestCase
             'update, email' => ['organizer', 'put people/{volunteer}', fn (array $f, string $contact) => ['name' => 'Volontario', 'email' => $contact], 'email', false],
             'join, phone' => ['guest', 'post join/{token}', $new('phone'), 'phone', false],
             'ManagerPeople, phone' => ['manager', 'post me/people', $new('phone'), 'phone', false],
-            'AreaManager, phone' => ['organizer', 'post areas/{area}/managers', $new('phone'), 'phone', false],
+            // A manager needs an email (D26), and gets an account invite.
+            'AreaManager, phone' => ['organizer', 'post areas/{area}/managers', fn (array $f, string $contact) => ['name' => 'Persona nuova', 'phone' => $contact, 'email' => 'nuova.responsabile@example.com'], 'phone', true],
+            'AreaManager, email' => ['organizer', 'post areas/{area}/managers', $new('email'), 'email', true],
             'assign, phone' => ['manager', 'post me/shifts/{shift}/assign', $new('phone'), 'phone', false],
             '/me/contact, phone' => ['volunteer', 'put me/contact', fn (array $f, string $contact) => ['phone' => $contact], 'phone', false],
             '/me/contact, email' => ['volunteer', 'put me/contact', fn (array $f, string $contact) => ['email' => $contact], 'email', false],
