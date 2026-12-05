@@ -2913,8 +2913,8 @@ migrazione.
   confronto per prefisso.
 
 *Completato quando*
-- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
-  del commit.
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `7bdbb71` sono verdi tutti e 5 i job.
 - **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione. Il nuovo
   `sw.js` arriva ai dispositivi al prossimo aggiornamento del service worker.
 
@@ -2938,8 +2938,91 @@ migrazione.
   `resources/js/sw.test.ts`; nel provider di `RenderingTest` si scrive
   `/manage/shifts` per le due notifiche di gestione.
 
-**1.7 — Annullare turni avvisa gli assegnati** · ADR-002 · Dipende da: 0.5,
-0.7 · Decisione: D23 · Stima: 0,5 giorni
+**1.7 — Annullare turni avvisa gli assegnati ✔ fatto (5/12/2026)** ·
+ADR-002 · Dipende da: 0.5, 0.7 · Decisione: D23 · Stima: 0,5 giorni
+
+**Esito.** Chi era assegnato a un turno futuro viene avvisato quando il turno
+viene annullato, da qualunque delle tre strade. Prima nessuno lo sapeva. La
+suite passa da 1256 a 1270 test; Vitest resta a 88. Nessuna migrazione.
+
+*Codice*
+- **`App\Notifications\ShiftCancelled`**, nuova, in coda. Canali come le
+  altre notifiche personali: push se c'è un'iscrizione, email se c'è
+  l'indirizzo. Il push dice «Turno annullato» e porta a `/me`; l'email ha il
+  pulsante «I tuoi turni» e la firma dell'edizione.
+  - Porta solo testo (area, edizione, giorno e orario), non il turno: quando
+    la coda la manda, il turno non esiste più. `ShiftCancelled::of($shift)`
+    compone il testo prima della cancellazione.
+- **`App\Actions\CancelShifts`**, `__invoke(Person $actor, iterable $shifts)`:
+  - controllo d'ingresso (D23): l'attore gestisce l'area di ogni turno
+    (`managesArea`, che tiene l'organizzatore nella sua associazione),
+    altrimenti `AuthorizationException`;
+  - in una transazione raccoglie gli assegnati dei turni futuri, tranne
+    l'attore, e cancella i turni (le iscrizioni vanno con il turno, in
+    cascata);
+  - dopo il commit manda gli avvisi. Un turno passato è storia e se ne va
+    senza avvisi.
+- **I tre ingressi** chiamano l'Action e non cancellano più da soli:
+  `ManagerShiftController::destroy` (`DELETE /me/shifts/{shift}`),
+  `ShiftController::destroyDay` e `ShiftController::destroy`. I Gate delle
+  rotte restano dove erano.
+
+*Test invertiti* (in `ShiftDeletionTest`, per organizzatore e responsabile)
+- `test_bug_adr002_deleting_a_day_notifies_nobody` →
+  `test_deleting_a_day_tells_who_was_assigned`.
+- `test_bug_adr002_deleting_a_shift_notifies_nobody` →
+  `test_deleting_a_shift_tells_who_was_assigned`.
+
+*Test nuovi*
+- `ShiftDeletionTest`:
+  - `test_the_organizers_route_tells_who_was_assigned_too`: anche da
+    `/manage/shifts`;
+  - `test_only_the_others_assigned_hear_it`: non chi annulla, non chi si era
+    solo offerto;
+  - `test_a_day_tells_each_shifts_people`: ciascuno riceve l'avviso del suo
+    turno;
+  - `test_the_notice_survives_the_shift`: l'avviso serializzato come in coda
+    si riapre e si compone anche senza il turno;
+  - `test_only_who_runs_the_area_may_cancel`: l'Action rifiuta chi non
+    gestisce l'area, e il turno resta.
+- `ChannelsTest` (8 casi) e `RenderingTest` (1 riga) includono
+  `ShiftCancelled` tra le notifiche personali.
+- Resta verde `test_deleting_a_past_day_never_notifies`.
+
+*Verifiche.* 11 mutazioni:
+- uccise:
+  - ciascuno dei tre ingressi che cancella da solo, senza l'Action;
+  - avvisi anche per i turni passati, o per chi si era solo offerto, o per
+    chi annulla;
+  - l'Action senza controllo d'ingresso;
+  - l'edizione sbagliata nel testo;
+  - la notifica che si porta dietro il turno (`public ?Shift $shift`
+    dichiarata e valorizzata): la coda non la riapre più
+    (`ModelNotFoundException`).
+- sopravvissute, equivalenti: la stessa proprietà dichiarata ma lasciata
+  vuota, e il turno attaccato come proprietà dinamica. Nel primo caso non
+  c'è nessun turno da riaprire; nel secondo PHP serializza il modello intero
+  e la notifica si compone con il testo, come prima. Nessuna delle due
+  cambia ciò che arriva al volontario.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
+  del commit.
+- **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione. Gli avvisi
+  partono dalla coda, che in produzione deve girare (lo fa già per le altre
+  notifiche).
+
+*Deviazioni dal piano*
+1. **La notifica porta testo, non il turno.** Il piano non lo diceva; con il
+   turno dentro, la coda falliva su un modello cancellato e l'avviso non
+   arrivava mai. L'ha mostrato la mutazione uccisa.
+2. **Non si avvisa chi annulla**, anche se è assegnato a quel turno: sa già
+   che il turno non c'è più.
+3. **Il controllo d'ingresso è `managesArea`**, che copre anche il tenant:
+   un controllo separato sul tenant sarebbe stato ridondante.
+
+**Il piano originale**
+
 - *Cosa:* nuova notifica `ShiftCancelled` per gli assegnati a turni futuri,
   emessa da un'unica Action usata da:
   - `ManagerShiftController::destroy` (`DELETE /me/shifts/{shift}`);

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\CancelShifts;
 use App\Http\Requests\StoreShiftRequest;
 use App\Models\Area;
 use App\Models\Shift;
@@ -99,24 +100,25 @@ class ShiftController extends Controller
     /**
      * Delete every shift of one day in an area (and their signups, via the
      * cascade), e.g. to undo a day added by mistake or a bad replicate.
+     * Whoever was assigned to one of them is told.
      */
-    public function destroyDay(Request $request, Area $area, string $date): RedirectResponse
+    public function destroyDay(Request $request, Area $area, string $date, CancelShifts $cancel): RedirectResponse
     {
         $this->authorizeTenant($request, $area);
         abort_unless($request->user()->managesArea($area->id), 404);
 
         abort_unless(preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) === 1, 404);
 
-        $area->shifts()->whereDate('starts_at', $date)->delete();
+        $cancel($request->user(), $area->shifts()->whereDate('starts_at', $date)->get());
 
         return back();
     }
 
-    public function destroy(Request $request, Shift $shift): RedirectResponse
+    public function destroy(Request $request, Shift $shift, CancelShifts $cancel): RedirectResponse
     {
         $this->authorizeTenant($request, $shift);
 
-        $shift->delete();
+        $cancel($request->user(), [$shift]);
 
         return back();
     }

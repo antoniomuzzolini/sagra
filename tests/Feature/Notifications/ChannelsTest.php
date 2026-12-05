@@ -12,6 +12,7 @@ use App\Notifications\AvailabilityReceived;
 use App\Notifications\MagicLinkRecovery;
 use App\Notifications\NewShiftsAvailable;
 use App\Notifications\SeatFreed;
+use App\Notifications\ShiftCancelled;
 use App\Notifications\ShiftReminder;
 use App\Notifications\SubstitutionRequested;
 use App\Notifications\TestNotification;
@@ -43,6 +44,7 @@ class ChannelsTest extends TestCase
         'MagicLinkRecovery' => 'mail only',
         'NewShiftsAvailable' => 'broadcast',
         'SeatFreed' => 'broadcast',
+        'ShiftCancelled' => 'personal',
         'ShiftReminder' => 'personal',
         'SubstitutionRequested' => 'personal',
         'TestNotification' => 'personal',
@@ -124,6 +126,7 @@ class ChannelsTest extends TestCase
             'MagicLinkRecovery' => new MagicLinkRecovery('https://example.test/m/abc', $tenant->name),
             'NewShiftsAvailable' => new NewShiftsAvailable($area),
             'SeatFreed' => new SeatFreed($shift),
+            'ShiftCancelled' => ShiftCancelled::of($shift),
             'ShiftReminder' => new ShiftReminder($shift),
             'SubstitutionRequested' => new SubstitutionRequested($volunteer, $shift),
             'TestNotification' => new TestNotification,

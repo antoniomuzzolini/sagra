@@ -12,6 +12,7 @@ use App\Notifications\AvailabilityReceived;
 use App\Notifications\MagicLinkRecovery;
 use App\Notifications\NewShiftsAvailable;
 use App\Notifications\SeatFreed;
+use App\Notifications\ShiftCancelled;
 use App\Notifications\ShiftReminder;
 use App\Notifications\SubstitutionRequested;
 use App\Notifications\TestNotification;
@@ -83,6 +84,10 @@ class RenderingTest extends TestCase
             'SeatFreed' => ['SeatFreed',
                 ['Si è liberato un posto!', "Cucina, {$when} — Ci sei?", '/me'],
                 ["Si è liberato un posto: Cucina, {$when}", ["Si è liberato un posto nel turno di Cucina di {$when}."], 'Ci sono!', '/me', [], self::SALUTATION],
+            ],
+            'ShiftCancelled' => ['ShiftCancelled',
+                ['Turno annullato', "Cucina, {$when} — non ti aspettiamo più", '/me'],
+                ["Turno annullato: Cucina, {$when}", ["Il turno di Cucina di {$when} è stato annullato, quindi non ti aspettiamo più."], 'I tuoi turni', '/me', [], self::SALUTATION],
             ],
             'ShiftReminder, with notes' => ['ShiftReminder',
                 ['Domani tocca a te: Cucina', "{$when} — Portare il grembiule", '/me'],
@@ -198,6 +203,7 @@ class RenderingTest extends TestCase
             'MagicLinkRecovery' => new MagicLinkRecovery(self::RECOVERY_URL, $this->tenant->name),
             'NewShiftsAvailable' => new NewShiftsAvailable($area),
             'SeatFreed' => new SeatFreed($shift),
+            'ShiftCancelled' => ShiftCancelled::of($shift),
             'ShiftReminder' => new ShiftReminder($shift),
             'SubstitutionRequested' => new SubstitutionRequested($volunteer->fresh(), $shift),
             'TestNotification' => new TestNotification,
