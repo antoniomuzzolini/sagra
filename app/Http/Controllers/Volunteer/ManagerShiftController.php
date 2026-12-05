@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Volunteer;
 
+use App\Actions\CancelShifts;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreShiftRequest;
 use App\Models\Area;
@@ -56,11 +57,11 @@ class ManagerShiftController extends Controller
         return back();
     }
 
-    public function destroy(Request $request, Shift $shift): RedirectResponse
+    public function destroy(Request $request, Shift $shift, CancelShifts $cancel): RedirectResponse
     {
         $this->authorizeAreaManager($request, $shift->tenant_id, $shift->area_id);
 
-        $shift->delete();
+        $cancel($request->user(), [$shift]);
 
         return back();
     }

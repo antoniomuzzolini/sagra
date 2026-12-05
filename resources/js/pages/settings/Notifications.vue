@@ -35,7 +35,12 @@ function save() {
                         <Checkbox
                             :checked="form.new_shifts"
                             class="mt-0.5"
-                            @update:checked="(v: boolean) => { form.new_shifts = v; save(); }"
+                            @update:checked="
+                                (v: boolean) => {
+                                    form.new_shifts = v;
+                                    save();
+                                }
+                            "
                         />
                         <span>
                             Quando escono nuovi turni
@@ -46,7 +51,12 @@ function save() {
                         <Checkbox
                             :checked="form.seat_freed"
                             class="mt-0.5"
-                            @update:checked="(v: boolean) => { form.seat_freed = v; save(); }"
+                            @update:checked="
+                                (v: boolean) => {
+                                    form.seat_freed = v;
+                                    save();
+                                }
+                            "
                         />
                         <span>
                             Quando si libera un posto

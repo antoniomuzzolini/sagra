@@ -1,0 +1,4162 @@
+# 03 — Roadmap
+
+> Questa roadmap traduce in step gli ADR accettati, dopo averli messi alla
+> prova. Sostituisce la sezione "Ordine suggerito" di `02-sintesi.md`, che in
+> alcuni punti era sbagliata (vedi §1).
+>
+> **Base empirica.** Ogni affermazione marcata ✅ è stata riprodotta con un
+> test temporaneo, eseguito fuori dal repository, su SQLite **e** su
+> PostgreSQL 16. La suite attuale (276 test) passa già su entrambi.
+>
+> **Revisione.** La prima stesura è stata sottoposta a una revisione
+> avversariale indipendente, su tre fronti: dipendenze, verificabilità e
+> correttezza tecnica. Un verificatore ha confermato 43 dei 44 rilievi gravi,
+> tutti già applicati qui. Il più importante: il primo fix proposto per la
+> presa di controllo (S.2b) **non bastava**.
+
+---
+
+## 1. La sfida: dove "accetto tutto" sbaglia o sottovaluta un rischio
+
+### 1.1 Un rischio che la revisione non aveva visto: presa di controllo tra associazioni ✅
+
+Chi si registra come nuova associazione può impostare la password
+dell'organizzatore di un'altra associazione, se ne conosce l'email, ed entrare
+nel suo tenant. I passi sono quattro:
+
+1. registrarsi, perché `/register` è aperto a chiunque;
+2. mettere l'email della vittima su una persona del proprio tenant, cosa
+   permessa perché l'unicità è controllata solo per tenant. Funziona sia
+   creando una persona nuova sia cambiando la propria email con
+   `PUT /me/contact`;
+3. generare l'invito account, anche con il body vuoto: il token del broker è
+   legato all'**email**;
+4. aprire il link di reset: `Password::reset` cerca "la prima persona con
+   quell'email" su **tutti** i tenant e trova la vittima.
+
+Riprodotto su entrambi i database, in tutte e due le varianti del passo 2. Ma
+il problema è più largo dell'invito. Login, "password dimenticata" e reset
+scelgono sempre "la prima riga con quell'email", senza ordinamento. Su
+PostgreSQL l'ordine fisico cambia dopo ogni `UPDATE`. Basta quindi un omonimo
+senza password in un'altra associazione perché la vittima non riesca più a
+entrare, e perché la sua "password dimenticata" imposti la password sulla riga
+dell'altra associazione.
+
+L'ADR-004 stimava "ore" per la sua raccomandazione D (indice unico parziale),
+ma D **non chiude** nessuna di queste strade. Il problema vale per il SaaS e
+anche per ogni istanza self-hosted, perché la registrazione è aperta ovunque.
+Sono gli step **S.2a** (registrazione chiusa, già fatto) e **S.2b** (credenziali, fatto: versione finale del 3/12/2026, deploy da fare).
+
+### 1.2 "Accetto tutto" non decide quello che gli ADR lasciavano condizionale
+
+Diverse raccomandazioni accettate contengono un'alternativa, oppure rinviano a
+una risposta che non è arrivata:
+
+- numerazione per cassa o per evento;
+- sola lettura delle edizioni passate per i responsabili;
+- anni di retention;
+- magic link ai responsabili;
+- registry dell'immagine;
+- freeze dei deploy.
+
+Senza una risposta, alcuni step non hanno criteri di completamento: un test
+non può sapere se un ex responsabile deve ricevere 200 o 403. Ho quindi fissato
+un **default per ognuna** (§2, decisioni D22–D42). I default sono rivedibili:
+basta che mi dici quali non ti vanno. Quattro punti però non posso deciderli
+io (§11).
+
+### 1.3 Manca la domanda che decide il perimetro: il 2027 è un pilota o il lancio?
+
+Gli ADR dimensionano il lavoro per "centinaia di associazioni": RLS, registro
+dei moduli, account globali, export automatico, Tailwind 4. Ma niente nel
+codice o nei documenti indica tenant esterni reali: D19 dice "siamo in test",
+non c'è fatturazione e il modello di prezzo è aperto. Se il 2027 è una
+stagione pilota con poche associazioni accompagnate da te (default D22), circa
+due o tre settimane di quel lavoro escono dal percorso verso maggio. Al loro
+posto entra ciò che serve a una sagra vera: replica completa, cassa robusta,
+strumenti per accorgersi dei guasti.
+
+### 1.4 Le mie stime erano ottimistiche
+
+La revisione stimava 6-8 settimane. Le verifiche le portano a circa 10-13
+settimane a pieno perimetro. Alcuni esempi:
+
+| Raccomandazione | Stima ADR | Stima rivista | Perché |
+|---|---|---|---|
+| Scope di tenancy (ADR-003 B) | 1-2 giorni | 4-6 giorni | Ordine dei middleware rispetto al binding, provider di autenticazione, job in coda senza contesto, `whereHas`, 10 factory che creano dati senza contesto, rientro con il cookie remember che emette `Login` e non `Authenticated` (verificato con uno scope temporaneo che fallisce in modo chiuso) |
+| RLS (ADR-003 C) | 2-4 giorni | 5-8 giorni | L'utente creato da Compose è superuser e ignora la RLS anche con `FORCE`; dopo un `RESET` il worker va in errore (verificato in psql) |
+| Cassa (ADR-008 A) | 2-4 giorni | 6-9 giorni | Il token di dispositivo non entra nell'app attuale: ogni middleware e `HandleInertiaRequests` presuppongono una `Person` (verificato: `TypeError`). Idempotenza e contatore vanno coordinati, altrimenti un nuovo tentativo consuma un numero |
+| Reparti (ADR-007) | 2-3 giorni | 4-6 giorni | Nomi duplicati nella stessa edizione, factory che chiama "Cucina" ogni area, quattro consumatori da migrare |
+| Normalizzazione telefoni (ADR-004) | ore | 2-3 giorni | Il backfill collide su dati che l'app oggi accetta (verificato) e richiede uno strumento per unire le persone doppie |
+
+Lo sviluppatore lavora part-time e a ondate: la storia visibile mostra
+un'ondata a fine luglio e nessun commit dal 5 agosto al 14 ottobre. Per questo
+il calendario conta più della somma delle stime: vedi §3.
+
+### 1.5 L'ordine suggerito in 02 era sbagliato in quattro punti
+
+1. **Accesso per dispositivo prima di Access e Policy.** L'ADR-008 stesso dice
+   che dipende dall'ADR-005. La cassa va divisa: la robustezza (idempotenza,
+   numerazione) subito, il dispositivo dopo Access (step 4 contro step 11).
+2. **Scadenza dei ruoli prima dei reparti.** Oggi il responsabile ritrova i
+   veterani dell'anno prima solo selezionando l'edizione passata (✅). Far
+   scadere i ruoli prima di introdurre i reparti gli toglie l'unico modo per
+   ritrovarli. I reparti vanno prima (step 5 prima di 9.4).
+3. **Indici parziali prima dell'anonimizzazione unificata.** Con l'indice
+   parziale si può reinserire un telefono accanto a una riga cancellata che
+   conserva ancora nome ed email. Le due cose vanno nello stesso step (1.4).
+4. **ADR-004 dopo ADR-003.** Lo stesso ADR-003 chiedeva il contrario. Le
+   credenziali globali (step 6) vanno prima dello scope (step 10).
+
+### 1.6 Problemi trascurati da tutta la revisione
+
+- **Cancellare un evento cancella incassi e fatture** ✅. Le FK sono in
+  cascade, quindi spariscono ordini, righe d'ordine, forniture e allegati; il
+  PDF resta su disco senza riga. Il messaggio di conferma parla solo di "aree
+  e turni".
+- **Con una sola cassa gli ordini non registrano la cassa** ✅. La pagina
+  nasconde il selettore e la vendita prende la cassa solo dalla sessione,
+  quindi `till_id` resta vuoto. La riconciliazione per cassa sarebbe
+  impossibile proprio nel caso più comune.
+- **Una migrazione già applicata potrebbe non aver fatto nulla in produzione**
+  ✅. La normalizzazione delle email (`2026_07_22_000002`) cattura l'errore di
+  unicità dentro la transazione. Su PostgreSQL la transazione resta abortita,
+  il commit diventa un rollback e la migrazione risulta comunque eseguita. Se
+  in produzione c'era anche una sola collisione di maiuscole, nessuna email è
+  stata convertita, e chi ha un'email con maiuscole non riesce più a entrare
+  con la password.
+- **"Password dimenticata" non normalizza l'email**, a differenza del login.
+  Con la maiuscola iniziale messa dalla tastiera del telefono, il link non
+  arriva, e la risposta neutra non lo fa capire. *Corretto con S.2b
+  (verificato nello 0.4); il recupero con link magico ha ancora il problema
+  (1.5).*
+- **Nessuna osservabilità.** Nessun error tracking, gli healthcheck di worker e
+  scheduler sono disattivati, e la cassa non registra i fallimenti di rete. Le
+  misure che dovrebbero decidere la cassa offline e i canali a pagamento non
+  hanno strumenti, e si possono raccogliere solo in stagione.
+- **La cassa ferma da due ore risponde 419** (CSRF scaduto con
+  `SESSION_LIFETIME=120`) al primo "Incassa". È proprio il caso in cui il
+  cassiere riprova e duplica l'ordine.
+- **Un 422 è la forma sbagliata con Inertia:** apre il modale d'errore. Gli
+  errori di dominio vanno trasformati in errori di validazione.
+- **Fuso orario** ✅. La sessione Postgres è in UTC, l'app in `Europe/Rome`. Un
+  turno delle 19:00 viene salvato e riletto come "19:00 UTC". Formattazione e
+  confronti in SQL sono coerenti, ma `isPast()` in PHP sbaglia di 1-2 ore: lo
+  usano il notifier dei posti liberati e la scadenza dei magic link.
+- **La cancellazione da parte dell'organizzatore** lascia le iscrizioni future
+  assegnate: il turno risulta coperto da una persona cancellata ✅.
+- **Un ex responsabile** vede ancora il link d'invito attuale del tenant,
+  l'elenco di tutte le persone, e può segnare pagati gli ordini dell'edizione
+  corrente ✅.
+- **I file in `storage/app/private` finiscono dentro l'immagine Docker**
+  (`.dockerignore` non li esclude): un problema se l'immagine diventa pubblica.
+- **Alcuni test con date fisse** (luglio 2026) hanno cambiato significato con
+  il passare del tempo: oggi verificano turni passati invece che futuri.
+
+### 1.7 Dove l'accettazione in blocco mette insieme cose in tensione
+
+- **Magic link ai responsabili (ADR-004) e minimizzazione (ADR-010).**
+  Accettare il primo rende ufficiale da subito un link che, se inoltrato, apre
+  per un anno i telefoni dei volontari. La minimizzazione invece arriverebbe
+  mesi dopo. Le due decisioni vanno legate (D26).
+- **Retention (ADR-010) e appartenenza per reparto (ADR-007).** Pseudonimizzare
+  dopo tre anni cancella proprio il "ha lavorato in cucina" che ADR-007 vuole
+  conservare. Serve una retention a due livelli (D39).
+- **Contratto `ModuleDefinition` (ADR-006) prima della replica completa.** Con
+  un solo chiamante reale è generalizzazione prematura. Prima serve la replica
+  completa (step 5.4); il contratto si estrae al secondo chiamante.
+- **GDPR "fuori dal codice, più avanti".** `/join` raccoglie nome e telefono
+  senza informativa, e la registrazione crea un titolare senza contratto
+  art. 28. Per una qualunque associazione che non sia la tua, è un prerequisito
+  (step 8), non un dettaglio del gruppo 5.
+- **Fiscalità "prima di progettare la parte fiscale".** Il regime fiscale può
+  ribaltare l'ADR-008: se serve un registratore telematico, la cassa di Fieste
+  diventa un pre-conto. Il consulto va fatto ora (D32), non dopo.
+
+---
+
+## 2. Decisioni consolidate (D22–D42)
+
+Le decisioni marcate **⚠ conferma** sono irreversibili o dipendono da
+informazioni che ha solo il maintainer. Le altre sono default che la roadmap
+usa: cambiarne uno tocca solo gli step indicati. Lo step **D** le trascrive in
+`docs/dominio-e-decisioni.md`.
+
+| # | Decisione (default) | Sostituisce / precisa | Step |
+|---|---|---|---|
+| D22 | **Il 2027 è una stagione pilota** con 1-5 associazioni accompagnate. Registrazione pubblica **chiusa** (flag `REGISTRATION_ENABLED`, spento di default); le associazioni entrano con un invito monouso. **✔ confermata** (16/10/2026). Oggi non ci sono associazioni esterne. | ADR-003, ADR-006, ADR-010 (perimetro) | S.2a, 8.0, 8, §9 |
+| D23 | **Use-case-first** al posto di API-first. Ogni mutazione con effetti collaterali o con più ingressi passa da una Action, che riceve l'attore e verifica l'autorizzazione d'ingresso. D12 (MCP in Python) sospesa. | Regola 4, D5 (parte API), D12 | 1.4, 1.7, 4.1, 5.4, 9, 11 |
+| D24 | **I Turni sono un modulo di base.** Il flag per evento nasconde l'interfaccia **e** silenzia le notifiche automatiche. | D21 (parte Turni) | 1.6 |
+| D25 | **Credenziali globali.** Un'email appartiene al massimo a **un account** (persona con password) su tutta l'istanza: lo garantisce l'indice parziale `people_account_email_unique`. L'anagrafica resta per tenant, e i volontari senza password possono avere la stessa email in più associazioni. I token di set-password e di reset sono legati alla **persona** (tabella `password_tokens`, con hash), non all'email. **Login, password dimenticata e conferma password** considerano solo gli account. Un'email che appartiene già a un altro account viene rifiutata in tre casi: dall'invito account, dal cambio d'email di chi ha una password e da un link di set-password che la reclama dopo che un altro account l'ha presa. **Limite noto:** la stessa email non può avere un account in due associazioni (fino ad ADR-004 C). | ADR-004 D, corretta | S.2b, 6 |
+| D26 | **Accesso per ruolo** (✔ confermato il 16/10/2026). **Responsabili e organizzatori** entrano con invito, completano la registrazione con una password e poi fanno login (il D19 originale; l'invito account esiste già). **I volontari** restano con il link magico. Per nominare un responsabile serve l'email; chi ha un ruolo o una password non riceve link magici. | D19 | 1.9, 7, 9.4 |
+| D27 | **Ruolo per edizione.** Dà accesso operativo finché l'edizione non è conclusa, più **30 giorni** (per le fatture che arrivano dopo la sagra). Dopo, l'edizione resta in **sola lettura** per chi vi ha avuto un ruolo: Panoramica, Calendario, Volontari dell'edizione (contatti mascherati), Gestione turni senza azioni, senza elenco di tutte le persone e senza link d'invito, Forniture senza scrittura. Cassa e Comande rispondono 403. `auth.role` resta `manager`. Le Policy controllano l'evento del **record**, non quello della sessione. Tabella completa in 9.4. | ADR-005, domanda 9 | 0.3, 9.4 |
+| D28 | **Reparto stabile per tenant** (`departments`) per appartenenza, notifiche e replica. Ruoli e roster restano per edizione. Il roster del responsabile mostra anche i **veterani del reparto delle ultime 3 edizioni**, con i contatti mascherati. | ADR-007, domanda 10 | 5 |
+| D29 | **Cassa.** Contatore con lock e idempotenza obbligatoria; ogni ordine registra la sua cassa, e una cassa con ordini non si cancella; cambi di pagamento tracciati; riepilogo per cassa e per serata. **Numerazione e tagliandi** (dal flusso reale della sagra pilota, 16/10/2026): un **numero unico per ordine**, assegnato **solo agli ordini con piatti da preparare**, così la cucina chiama una sequenza senza buchi anche quando la cassa bevande vende; **un tagliando per ogni piatto** con il punto di ritiro stampato (oggi scritto a mano); **le bevande a tagliandino**, senza numero e senza coda, ritirate quando si vuole. Fieste stampa tutti i tagliandi (step 4.7). Caso reale: 2 casse in contemporanea, una per tutto e una per bevande e patatine. **✔ Deciso il 16/10/2026:** alla sagra 2027 resta la cassa **a noleggio** (configurata a inizio sagra, stampa scontrini e tagliandini, ha un display per i numeri). La cassa di Fieste si prova prima su **eventi piccoli**; sostituire il noleggio si valuta per il 2028, con dispositivi, stampanti e un display propri (step 4.7 e 4.8). | ADR-008, domanda 2 | 1.1, 4, 11 |
+| D30 | **Casse nel 2027: un account dedicato** con password e ruolo solo sull'area Cassa, già collegato sui tablet (✔ confermato il 16/10/2026). Nessun terzo sistema di accesso. L'accesso per dispositivo con QR resta in traccia C. | ADR-008 B (8b) | 4.5, 11 |
+| D31 | **Cassa offline** decisa a **ottobre 2027** sui dati raccolti durante gli eventi piccoli in cui si prova la cassa di Fieste (D29). La strumentazione va attivata prima del primo di questi eventi. | ADR-008 B | 3.2, 4.5, §9 |
+| D32 | **Fiscalità:** Fieste **non emette documenti fiscali**: è una cassa gestionale, che per chi deve certificare lavora affiancata a un registratore telematico o alla procedura web dell'Agenzia. Le comande sono marcate "documento non fiscale". La ricerca del 16/10/2026 (`04-fiscalita-cassa.md`) ha trovato che **le Pro Loco hanno perso il regime 398/91 dal 2026**. Consulto con un commercialista **entro novembre 2026** con le domande di quel documento. L'organizzazione pilota è una **ODV iscritta al RUNTS**: se è nel regime forfettario dell'art. 86 e resta sotto 85.000 € di proventi commerciali, secondo le fonti non deve emettere scontrini fiscali (domanda 2 del documento, da confermare). **⚠ azione tua** | ADR-008 | 4.4, §9 |
+| D33 | **Un evento con ordini, forniture o allegati non si cancella.** | nuova | 1.3 |
+| D34 | **Un solo percorso di cancellazione delle persone**, cioè l'anonimizzazione, con indici unici parziali `WHERE deleted_at IS NULL`. | ADR-010 A, ADR-004 | 1.4 |
+| D35 | **Errori di dominio come errori di validazione** in italiano (redirect con errore), mai un 500 né un 422. | ADR-002 p.4, corretta | 1.2, 1.3, 1.4 |
+| D36 | **Fuso orario.** La connessione PostgreSQL usa `UTC` in modo esplicito: la produzione è vuota (S.1), quindi non c'è nessun dato da reinterpretare. Gli orari dei turni sono **l'ora locale dell'evento**. In lettura, un cast comune reinterpreta i timestampTz come ora locale. Finché il cast non c'è, niente confronti in PHP sui timestampTz. | nuova | S.1, 0.1, 1.8 |
+| D37 | **Infrastruttura:** volume Docker per gli allegati (S3 rinviato); runtime PHP 8.4; immagine costruita in CI e pubblicata su GHCR (pubblica, amd64); deploy per tag con le migrazioni come passo separato; freeze calcolato dalle fasi di servizio dei tenant. | ADR-011 | S.3, 2.1, 2.2a, 2.2b, 2.3 |
+| D38 | **Associazioni esterne solo su una VPS in UE.** Il tunnel domestico serve solo per sviluppo e demo. Il trasloco conserva dominio, `APP_KEY` e chiavi VAPID. Oggi la produzione gira su un PC di casa: 8.1 è consigliato prima di maggio anche per la sola sagra del maintainer (se cadono la connessione o il PC di casa, la cassa si ferma), ed è obbligatorio prima della prima associazione esterna. | ADR-011, domanda 14 | 8.1 |
+| D39 | **Conservazione fino alla richiesta di cancellazione** (scelta del maintainer, 16/10/2026): lo storico resta finché la persona non chiede di essere cancellata, e la cancellazione la anonimizza (step 1.4). In più, **chi non ha attività da 5 anni viene anonimizzato** (confermato il 16/10), con un report in dry-run prima dell'esecuzione. Si fa dopo la stagione. | ADR-010, domanda 11 | §9 |
+| D40 | **Mercato solo Italia:** `Europe/Rome`, normalizzazione dei telefoni `+39`, niente i18n del frontend. | domanda 16 | §9 |
+| D41 | **Regole di scrittura del codice e dei dati:** niente `try/catch` su errori DB dentro una transazione (si usano `createOrFirst`, savepoint o `ON CONFLICT`); ogni migrazione di dati è preceduta da un comando di controllo con `--dry-run` eseguito in produzione e provata su un dump. | nuova | 1.4, 4.1, 5.2, 6, §9 |
+| D42 | **Open core:** non blocca nulla. Per ora: test architetturale e flag; il registro dei moduli è rinviato al secondo chiamante o alla risposta sul modello open core. | ADR-006 B, ridotta | 0.6, 5.4, §9 |
+
+---
+
+## 3. Calendario
+
+La stagione (maggio-settembre) è un vincolo rigido: in stagione si fanno solo
+hotfix. Le misure che decidono gli investimenti del 2028 si raccolgono solo in
+stagione.
+
+| Traguardo | Data | Cosa deve essere vero |
+|---|---|---|
+| **T0** | entro fine ottobre 2026 | S.1, S.2a e S.3 fatti: produzione vuota (S.1, ✔), registrazione chiusa (✔), allegati e database al sicuro (S.3 ✔ codice, deploy da fare). Decisioni scritte (D, ✔). |
+| **T1** | fine gennaio 2027 | Credenziali tra associazioni (S.2b, ✔ codice); step 0 completo; correzioni puntuali (1.1-1.8); rilascio affidabile (2.1, 2.2a, 2.2b); reparti e replica completa (5.1-5.4); ingresso su invito (8.0). Le associazioni replicano l'edizione tra febbraio e aprile: replica e reparti devono essere pronti prima. |
+| **T2** | 15 aprile 2027 (**freeze strutturale**) | In produzione: strumentazione (3), freeze calcolato (2.3), credenziali (6), minimizzazione (7), roster dei veterani (5.5), requisiti legali (8) e trasloco sul server (8.1). Ogni blocco della traccia B si fa tutto o si rimanda tutto (§8). |
+| Stagione | maggio-settembre 2027 | Solo hotfix, con il freeze calcolato (2.3). Raccolta delle misure. Alla sagra la cassa è quella a noleggio (D29). |
+| Dopo | da ottobre 2027 | Traccia C (§9), decisa sulle misure. |
+
+**Cassa.** Con la cassa a noleggio alla sagra 2027 (D29), il blocco 4 e gli
+step 3.2 e 1.1 non sono più legati a T1 e T2: si fanno **prima del primo
+evento piccolo** in cui si prova la cassa di Fieste. Vedi l'introduzione del
+blocco 4.
+
+**Capacità.** Traccia S, step D, step 0 e traccia A senza la cassa valgono
+circa 33 giorni di lavoro; la cassa per gli eventi piccoli circa 5; la traccia
+B circa 20. A due giorni a settimana, da metà ottobre a metà aprile ci sono
+circa 50 giorni: la traccia A ci sta, e resta spazio per buona parte della B o
+per la cassa.
+
+**Linea di taglio.** Se a fine febbraio T1 non è chiuso, la traccia B slitta a
+ottobre 2027. In ogni caso gli step della traccia A previsti per T2 hanno la
+precedenza sui blocchi B e sulla cassa.
+
+---
+
+## 4. Regole comuni a ogni step
+
+- **Niente PR: un commit per ADR**, con push diretto sul branch di lavoro
+  (scelta del maintainer, 16/10/2026). Il commit di uno step contiene il
+  codice, i test e l'aggiornamento di questa roadmap. Uno step che non
+  riguarda un ADR (per esempio D) ha un commit suo. La suite deve essere
+  verde su SQLite **e** PostgreSQL. Prima dello step 0.1, che porta
+  PostgreSQL in CI, la variante PostgreSQL si esegue in locale; dallo 0.1
+  la esegue la CI a ogni push. L'esito va
+  nel messaggio di commit e nella nota "Esito" dello step.
+- **Test "bug".**
+  - Lo step 0 congela anche i comportamenti sbagliati, con test chiamati
+    `test_bug_…`. Asseriscono lo **stato attuale** e hanno un docblock
+    `@see docs/review/03-roadmap.md step X`.
+  - Lo step che corregge il bug **inverte** l'asserzione nello stesso commit.
+    Un test non si cancella mai per far passare la CI.
+  - Un test bug che asserisce un 500 causato da una violazione di vincolo fa
+    **una sola** richiesta che fallisce, come ultima azione, senza asserzioni
+    sul database dopo: su PostgreSQL la transazione del test resta abortita. Lo
+    stato del database si verifica nel test invertito.
+- **I test P1** dell'audit di copertura non stanno nello step 0, salvo quelli
+  elencati nella sua intestazione. Diventano precondizione dello step che tocca
+  la loro area, nella voce "Prima del cambio".
+- **Migrazioni:**
+  - compatibili all'indietro: la versione N-1 dell'app funziona con lo schema
+    N, e la versione N tollera le scritture fatte dalla N-1 dopo la
+    migrazione (finestra di deploy del 2.2b e rollback automatico);
+  - le migrazioni di dati seguono D41 (controllo `--dry-run` in produzione,
+    prova su un dump);
+  - mai modificare una migrazione già applicata: si scrive una migrazione
+    correttiva.
+- **Deploy manuale** (il cron è spento da S.1) con verifica di `/up` dopo ogni
+  step. La produzione è vuota (S.1), quindi non c'è nessun allegato da copiare
+  fuori e ricopiare prima che il volume di S.3 sia in produzione. Dal 2.2b in
+  poi si fa il deploy per tag.
+- **Completato quando.** Se uno step non lo dice in modo esplicito, vale il
+  default: test elencati verdi su SQLite e PostgreSQL in CI, test bug citati
+  invertiti nello stesso commit, deploy fatto e `/up` verificato.
+- **Documentazione:** lo step aggiorna `docs/` se cambia una decisione o un
+  comportamento visibile.
+
+Formato degli step: **ADR · Dipende da · Decisione · Stima**, poi *Cosa*,
+*Test*, *Completato quando*. Le stime sono in giorni di lavoro effettivo.
+
+---
+
+## 5. Traccia S — urgenze (prima dello step 0)
+
+Lo step 0 è la copertura. Una vulnerabilità sfruttabile oggi però non aspetta
+la copertura: l'hotfix porta con sé i propri test di regressione, che sono a
+loro volta copertura.
+
+### S.1 — Mettere al sicuro la produzione (operativo, nessun codice) — produzione vuota (3/12/2026)
+
+ADR-011, ADR-004 · Dipende da: — · Decisione: — · Stima: 1-2 ore
+
+**Esito.** Il maintainer ha confermato il 3/12/2026 che il database di
+produzione non contiene dati. Di conseguenza:
+- **le query 1-5 non hanno niente da trovare:** non ci sono email condivise,
+  email da normalizzare, token di reset né allegati;
+- **la query 6 non serve più.** Fissare `UTC` sulla connessione (D36) non
+  reinterpreta nessun dato, quindi non serve una migrazione (D41). Lo fa lo
+  0.1;
+- **dump e copia degli allegati non servono:** non c'è niente da salvare;
+- **spegnere l'auto-deploy resta valido:** i deploy restano manuali fino al
+  2.2b (§4).
+
+Due avvertenze:
+- **La query 2 va ripetuta prima dello step 6.** Le persone inserite da qui
+  in poi possono avere email non normalizzate.
+- **La registrazione è aperta.** Su un'installazione senza associazioni
+  resta aperta per il primo che arriva (S.2a). Subito dopo il deploy, crea tu
+  la prima associazione: la registrazione si chiude da sola.
+
+Il piano originale:
+
+*Cosa*
+- Spegnere il cron o il Task Scheduler dell'auto-deploy. Ogni merge su `main`
+  ricrea il container e cancella gli allegati: d'ora in poi i deploy sono
+  manuali.
+- Copiare fuori dal container gli allegati
+  (`docker compose cp app:/app/storage/app/private …`) e fare un `pg_dump`
+  manuale su un supporto esterno.
+- Eseguire in produzione queste query diagnostiche e annotare i risultati in
+  una nota **privata**, fuori dal repository perché contengono dati
+  personali:
+  1. email presenti in più tenant
+     (`SELECT email, count(DISTINCT tenant_id) … HAVING count(DISTINCT tenant_id) > 1`);
+  2. email non normalizzate
+     (`SELECT count(*) FROM people WHERE email <> lower(trim(email))`);
+  3. token di reset creati per email che esistono anche in altri tenant
+     (`password_reset_tokens` incrociata con `people`);
+  4. tenant esistenti: quali non riconosci;
+  5. righe di `supply_attachments` il cui file non esiste più;
+  6. fuso della sessione vista dall'app:
+     `docker compose exec app php artisan tinker --execute="dump(DB::selectOne('show timezone'))"`.
+
+*Completato quando*
+- `crontab -l` (o il Task Scheduler) non contiene più il deploy;
+- dump e copia dei file esistono fuori dalla macchina;
+- le sei query hanno un risultato annotato. Se la 1 o la 3 trovano casi reali,
+  avvisa le persone coinvolte e reimposta le loro password. Se la 6 non dà
+  `UTC`, lo step 0.1 non imposta UTC e serve prima una migrazione dei dati
+  (D41).
+
+### S.2a — Registrazione chiusa ✔ fatto (16/10/2026)
+
+La registrazione di nuove associazioni è chiusa appena ne esiste una; un
+`REGISTRATION_ENABLED=true` la riapre. Un'installazione nuova, senza
+associazioni, resta aperta per il primo organizzatore. Le pagine nascondono il
+link. Il `POST /register` ha un throttle. Test: `RegistrationTest` (4 test
+nuovi, che falliscono sul codice precedente). Con una sola associazione in
+produzione, questo basta a chiudere la presa di controllo di §1.1, perché
+nessuno può creare la seconda.
+
+### S.2b — Credenziali tra associazioni ✔ fatto (3/12/2026, deploy da fare)
+
+Va fatto **prima di 8.0**, cioè prima di far entrare la seconda associazione
+del pilota. Fino ad allora S.2a basta.
+
+**Esito.** La versione finale è il commit `4cfe474` arrivato su `main` il
+3/12/2026, unito al branch con un merge. La prima versione del branch
+(16/10/2026) metteva le regole in `App\Support\Credentials`; è stata
+sostituita e il file è stato cancellato. La versione finale:
+- lega i token di set-password e di reset alla **persona**, con la tabella
+  `password_tokens`: hash SHA-256, scadenza di 7 giorni per l'invito e di 1
+  ora per il reset. Il link non porta più l'email, e i vecchi token di
+  `password_reset_tokens` sono cancellati;
+- ammette **un solo account per email** su tutta l'istanza, con l'indice
+  parziale `people_account_email_unique`;
+- rifiuta un'email che appartiene a un altro account in tre punti:
+  - l'invito account;
+  - il cambio d'email di chi ha una password;
+  - il link di set-password, quando un altro account ha preso l'email dopo
+    l'invito;
+- fa considerare solo gli account al login, a "password dimenticata" e alla
+  conferma password;
+- revoca i token pendenti quando una persona viene cancellata o
+  anonimizzata.
+
+**Test.**
+- `tests/Feature/Auth/CrossTenantAccountTest.php` (da `main`, 6 test). Il
+  primo test crea la seconda associazione con `/register`, quindi ora
+  riapre la registrazione con la configurazione: S.2a la chiude appena
+  esiste un'associazione.
+- `tests/Feature/Security/CrossTenantTakeoverTest.php` (del branch, ora 22
+  casi), adattato alla versione finale. Resta il suo valore aggiunto: gli
+  ingressi da cui arriva l'esca (`/people`, `/join` più `/me/contact`) e
+  l'ordine delle righe su PostgreSQL.
+
+Prima dell'adattamento, sul codice di `main` 13 casi su 19 fallivano, ma
+nessuno per un buco di sicurezza:
+- messaggi diversi;
+- il token del broker non è più valido;
+- tre casi partivano da due account con la stessa email, uno stato che
+  l'indice ora impedisce;
+- i comportamenti cambiati di proposito, elencati sotto.
+
+Suite completa verde (315 test) su SQLite e su PostgreSQL 16 con fuso
+`Europe/Rome`. Se si toglie il controllo in `NewPasswordController`, falliscono
+sia il test dell'invito pendente sia quello di `main`.
+
+**Deviazioni dal piano**
+1. **Token legati alla persona.** Il piano lasciava il broker di Laravel,
+   legato all'email, e correggeva le ricerche con delle closure. La versione
+   finale toglie la causa: un token non può più raggiungere un'altra
+   persona con la stessa email.
+2. **Indice unico parziale su `email`.** È una parte dello step 6, anticipata
+   qui.
+3. **Il limite noto di D25 è sparito.** Un volontario presente in più
+   associazioni con la stessa email ora può ricevere un invito account. Chi
+   ha una password può passare a un'email che altrove usa solo un volontario
+   senza password. Resta il limite opposto: la stessa email non può avere un
+   account in due associazioni. D25 è aggiornata.
+4. **Invito pendente e account che passa alla sua email.** Il passaggio è
+   permesso; il link pendente però non può più reclamare l'email. Nella
+   versione del 16/10 era rifiutato il passaggio.
+5. **"Password dimenticata" solo per chi ha una password.** Decide il punto
+   aperto dello step 1.9.
+
+**Da fare (tuo)**
+- Fare il deploy e verificare `/up`. La produzione è vuota (S.1): le query
+  1 e 3 e la procedura degli allegati non servono.
+- **Messaggi di rifiuto incoerenti.** L'email già usata da un altro account
+  viene rifiutata in tre modi diversi:
+  - l'invito e il link di set-password dicono "Questa email è già usata da
+    un altro account.";
+  - la modifica da parte dell'organizzatore dice "C'è già una persona con
+    questa email.";
+  - `settings/profile` mostra il messaggio predefinito di Laravel, in
+    inglese.
+
+  Da uniformare, insieme alle correzioni puntuali dello step 1.
+
+**Il piano originale**
+
+
+ADR-004, ADR-003 · Dipende da: S.2a · Decisione: D22, D25 · Stima: 1 giorno
+
+*Prima del cambio (test rossi sul codice attuale)*
+
+Nel file `tests/Feature/Security/CrossTenantTakeoverTest.php`, derivato dal
+test di verifica:
+
+- `test_account_invite_without_body_checks_the_stored_email`: esca creata con
+  `POST /people`, invito senza email nel body (il percorso del test di
+  verifica);
+- `test_me_contact_then_account_invite_cannot_take_over_another_tenant`;
+- `test_password_reset_never_reaches_another_tenants_person`;
+- `test_a_passwordless_namesake_elsewhere_never_blocks_login`: omonimo creato
+  sia con `POST /people` sia con `/join` più `PUT /me/contact`;
+- `test_forgot_password_reaches_the_row_with_a_password`.
+
+Su PostgreSQL gli ultimi tre fanno prima un `UPDATE` della riga della vittima,
+per portare l'omonimo in testa all'heap.
+
+*Cosa*
+- **Invito account.** `PersonController::accountInvite` controlla l'email
+  **effettiva** (`$data['email'] ?? $person->email`, quindi anche quella già
+  salvata quando il body è vuoto) contro **qualunque** riga non cancellata di
+  un altro tenant, con o senza password. Errore di validazione: "Questa email
+  è già usata su Fieste". Il controllo dell'invito non va mai ristretto alle
+  righe con password: riaprirebbe la presa di controllo dei responsabili senza
+  password (D26).
+- **Profilo e anagrafica.** `PersonController::update`,
+  `Settings\ProfileUpdateRequest` e `Volunteer\ProfileController::updateContact`
+  (`PUT /me/contact`), quando la persona modificata ha una password,
+  rifiutano un'email che in un altro tenant appartiene a una riga con
+  password. Il controllo scatta solo se l'email **cambia**, così chi ha un
+  omonimo senza password altrove può continuare a modificare il proprio nome.
+- **Login.** Credenziali con closure
+  `fn ($q) => $q->whereNotNull('password')->orderBy('id')`.
+- **Password dimenticata e reset.** Closure che **preferisce** la riga con
+  password senza escludere le altre
+  (`orderByRaw('case when password is null then 1 else 0 end')->orderBy('id')`),
+  così l'invito a chi non ha ancora una password continua a funzionare.
+- Se S.1 ha trovato email condivise, gestirle a mano prima del deploy.
+
+*Test*
+- i cinque test sopra, verdi su SQLite e PostgreSQL;
+- `test_editing_with_unchanged_email_works_when_a_namesake_exists_elsewhere`;
+- `test_invite_is_refused_when_a_passwordless_namesake_exists_elsewhere`, che
+  documenta il limite noto di D25;
+- `ManagePeopleTest::test_the_invited_person_can_set_a_password_and_log_in`
+  resta verde;
+
+*Completato quando*
+- i test sono verdi su entrambi i motori;
+- il deploy è in produzione;
+- se S.3 non è ancora in produzione, il deploy segue la procedura di S.3: si
+  copia fuori `storage/app/private` prima dell'`up`, poi la si ricopia dentro
+  e si verifica il download di un allegato.
+
+*Nota.* Restano allo step 6 l'indice parziale, la validazione globale
+completa e il comando di controllo.
+
+### S.3 — Volume per gli allegati, backup automatici, prova di restore ✔ fatto (2/12/2026, deploy e prova in produzione da fare)
+
+ADR-011, ADR-010 · Dipende da: S.1 · Decisione: D37 · Stima: 0,5 giorni più
+le operazioni
+
+**Esito.** Il codice e la documentazione sono fatti. Restano da fare il
+deploy e i due criteri di completamento, che si verificano solo in produzione
+(vedi *Da fare*).
+
+- **Volume.** Gli allegati stanno nel volume `app_storage`, su
+  `/app/storage/app`. Il `.dockerignore` tiene fuori dall'immagine allegati e
+  backup. Il Dockerfile ricrea le cartelle vuote, così un volume nuovo nasce
+  con le cartelle e il proprietario giusti.
+- **Backup.** Il servizio `backup` usa `postgres:16-alpine` con crond e gira
+  alle 03:30, ora italiana. Ogni notte scrive in `BACKUP_DIR` una cartella
+  `sagra-AAAAMMGG-hhmmss` con:
+  - `db.dump`;
+  - `storage.tar.gz`;
+  - `SHA256SUMS`.
+
+  La cartella viene scritta con un nome `.partial-` e rinominata solo dopo
+  aver riletto tutto. La rotazione a 30 giorni segue la data nel nome e gira
+  solo dopo un backup riuscito.
+- **Report degli orfani.** `php artisan attachments:orphans` elenca gli
+  allegati senza file (exit 1). Serve anche alla query 5 di S.1.
+- **`DEPLOY.md`.** Documenta il volume, lo spostamento una tantum degli
+  allegati, i backup e il restore, sulla stessa macchina e su una nuova (il
+  caso dell'8.1). Non dice più "stateless".
+- **Smoke test.** `scripts/smoke/storage-persistence.sh` e
+  `scripts/smoke/backup-restore.sh`, con `lib.sh` e `compose.smoke.yml` in
+  comune.
+
+**Verifiche fatte (2/12/2026)**
+- Suite completa (302 test) verde su SQLite e PostgreSQL 16; Pint pulito;
+  shellcheck pulito.
+- Il test del comando fallisce se il comando non riconosce più gli orfani.
+- I due smoke test passano: 4 controlli il primo, 22 il secondo. Ognuno
+  fallisce davvero quando lo si rompe apposta (senza il volume; con un backup
+  che salta una tabella e metà dei file).
+- Un file finto messo negli allegati, nei backup e in un file `.sqlite` del
+  checkout non entra nell'immagine.
+- Le procedure di `DEPLOY.md` sono state eseguite davvero su uno stack
+  isolato, partendo dal compose senza volume:
+  - spostamento una tantum, con 2 allegati su 2 ritrovati anche dopo un
+    `--force-recreate`;
+  - restore del database (la riga aggiunta dopo il backup sparisce);
+  - restore dei file;
+  - restore su una macchina nuova (dati e 32 migrazioni).
+- `pg_restore --file=/dev/null` scopre un dump troncato, che `--list` non
+  vede.
+
+**Deviazioni dal piano**
+1. **La "copia verso uno storage esterno" è una cartella su un altro
+   disco.** `BACKUP_DIR` punta a un disco esterno, a un NAS o a una cartella
+   sincronizzata. Il servizio non carica nulla in rete da solo: un upload
+   automatico, per esempio con restic su object storage UE come suggerisce
+   ADR-011, resta da fare. In cambio `BACKUP_DIR` deve contenere un file
+   `.fieste-backups` creato a mano: se manca, il backup fallisce. Così un
+   disco esterno non montato non finisce, senza che nessuno se ne accorga,
+   per riempire il disco del server. Il default `./backups` fallisce finché
+   non lo si configura.
+2. **Aggiunte che il piano non chiedeva:**
+   - un healthcheck che diventa *unhealthy* dopo un backup fallito e anche
+     quando l'ultimo backup ha più di 26 ore, così si vede anche un backup
+     mai partito;
+   - un primo backup all'avvio, se non ce n'è uno delle ultime 24 ore, così
+     un errore di configurazione si vede subito dopo il deploy;
+   - le variabili `BACKUP_CRON`, `BACKUP_MAX_AGE_HOURS` e `BACKUP_UID`;
+     l'ultima serve, su Linux, a un client di sincronizzazione che gira come
+     utente, perché i backup sono di root e leggibili solo da root.
+3. **Il volume è montato anche su `worker` e `scheduler`, non solo su
+   `app`.** Altrimenti un comando o un job lanciato lì vedrebbe un disco
+   vuoto: `attachments:orphans`, per esempio, segnalerebbe ogni allegato.
+4. **Nel `.dockerignore` anche `**/*.sqlite`.** Prima `*.sqlite` escludeva
+   solo i file nella radice; lo scopo è lo stesso, niente dati nell'immagine.
+5. **Gli smoke test non costruiscono l'immagine:** usano `SMOKE_IMAGE`
+   (default `sagra:latest`). Girano su un progetto Compose isolato, con un
+   loro file di env e senza porte pubblicate, quindi si possono lanciare
+   accanto a uno stack in uso. Richiedono Compose 2.24.4 o successivo.
+6. **Verificato su un'immagine sostitutiva.** Qui la build del Dockerfile
+   vero non si può fare: il proxy blocca `deb.debian.org`, quindi
+   `install-php-extensions` non gira. Gli smoke test sono girati su
+   un'immagine Ubuntu con PHP 8.3, con gli stessi passi di runtime del
+   Dockerfile e lo stesso entrypoint.
+
+**Non verificato:**
+- ~~la build e l'avvio con l'immagine FrankenPHP vera~~: verificati dal job
+  `image-smoke` dello step 0.13 (4/12/2026), con i due smoke test verdi;
+- i comandi di `DEPLOY.md` su Windows con Docker Desktop (PowerShell, un
+  `BACKUP_DIR` su un'altra unità);
+- una notte vera alle 03:30 e la notte del cambio d'ora: crond è stato
+  provato solo con orari ravvicinati;
+- la nota su Neon.
+
+**Da fare (tuo)**
+- Scegliere `BACKUP_DIR` su un disco esterno, un NAS o una cartella
+  sincronizzata, e crearci il file `.fieste-backups`.
+- Fare il deploy con l'auto-deploy spento (S.1). La produzione è vuota, quindi
+  "Moving existing attachments into the volume (once)" in `DEPLOY.md` non
+  serve: basta un `docker compose up -d`.
+- **Completato quando:**
+  - un allegato caricato in produzione sopravvive a un
+    `docker compose up -d --force-recreate app`;
+  - è stato provato il restore dell'ultimo backup notturno.
+- L'informativa privacy (step 8) deve dire che i dati delle persone
+  cancellate restano nei backup fino a 30 giorni (ADR-010).
+
+**Il piano originale**
+
+*Cosa*
+- `docker-compose.yml`: volume per `storage/app` del servizio `app`.
+- `.dockerignore`: escludere `storage/app/*`.
+- Un servizio di backup: `pg_dump` notturno più copia dei file verso uno
+  storage esterno, con rotazione di 30 giorni.
+- Procedura di deploy del volume: copia fuori, deploy, copia dentro, verifica
+  dei download.
+- Report delle righe orfane (righe di `supply_attachments` senza file).
+- `DEPLOY.md`: togliere "stateless" e documentare backup e restore.
+
+*Test*
+- `scripts/smoke/storage-persistence.sh`: un file scritto sopravvive a
+  `up --force-recreate`;
+- `scripts/smoke/backup-restore.sh`: dump, restore su un database di prova,
+  `migrate:status` senza pending, conteggi delle righe uguali.
+
+Per ora si eseguono a mano; dal 0.13 li esegue la CI.
+
+*Completato quando* un allegato caricato in produzione sopravvive a una
+ricreazione del container, e il restore dell'ultimo backup notturno è stato
+provato davvero.
+
+### D — Registro delle decisioni ✔ fatto (16/10/2026)
+
+Stima: mezza giornata · in parallelo a S
+
+**Esito.** Il commit tocca solo la documentazione: `docs/dominio-e-decisioni.md`
+e `docs/schema-core.md`.
+- D22–D42 sono trascritte in una sezione nuova di §2, con una colonna
+  *Stato*: default, ✔ confermata o ⚠ azione del maintainer.
+- Le parti superate sono **marcate, non cancellate**: D4, D5, D11–D14, D18,
+  D19, D21; il glossario (Turno, Ruolo, Area, Binding); il §4; il flusso di
+  configurazione; la mappa dei moduli e il kernel del §8; le domande aperte
+  del §6.
+- In `schema-core.md`:
+  - la tabella `users` è segnata come ritirata da D19;
+  - `people`, `assigned_by` e `person_roles` descrivono le colonne vere;
+  - `substitution_requests` è segnata come sostituita da una colonna;
+  - gli indici per `tenant_id` dicono dove si applicano davvero.
+
+Tutte le righe del §8.3 di 01-architettura che toccano questi due documenti
+sono risolte e verificate sul codice. Le righe che citano solo il
+`CLAUDE.md` originale sono fuori perimetro (2, 13, 14). La 15 (D17) era già
+corretta.
+
+Prima del commit due revisori indipendenti hanno controllato il lavoro, uno
+sull'accuratezza e uno sulla completezza. Dei 20 rilievi, 18 sono stati
+corretti dopo una verifica sul codice e 2 respinti come fuori perimetro.
+
+**Deviazioni dal piano**
+1. La regola 4 (API-first) esiste solo nel `CLAUDE.md` originale
+   archiviato, che resta com'è. È marcata come superata in
+   `dominio-e-decisioni.md`, attraverso D23 e il §4.
+2. Sono marcate anche frasi che il §8.3 non elenca, quando una decisione
+   D22–D42 le supera:
+   - D29 e D32 nella riga Ordini/Cassa;
+   - D34 sull'unicità e sul soft delete delle persone;
+   - D34, D39 e lo step 8 nel §6.
+3. **Restano fuori**, perché non sono righe del §8.3 né parti superate da
+   D22–D42, queste divergenze tra documenti e codice:
+   - in `schema-core.md`, global scope e Policy native che non esistono
+     ancora (step 10 e 9) e `declined` che "evita ri-proposte";
+   - nel §8 di `dominio-e-decisioni.md`, note di avanzamento ferme: i
+     sotto-reparti che Ordini/Cassa e Forniture "useranno", e già usano;
+     Forniture "in sviluppo"; l'ordine di costruzione;
+   - nel §7, il catalogo di template.
+4. Una lacuna trovata nella roadmap è annotata nello step 1.9: il recupero
+   dell'accesso.
+
+Trascrivere D22–D42 in `docs/dominio-e-decisioni.md`, marcando come superate
+le parti obsolete:
+
+- regola 4 (API-first);
+- glossario "turni nel core";
+- `schema-core.md` con `users`;
+- D19 sui responsabili.
+
+*Completato quando* il documento non contraddice più il codice nei punti
+elencati in 01-architettura §8.3.
+
+---
+
+## 6. Step 0 — Copertura delle parti che verranno toccate
+
+**Ordine.** **0.1 va per primo:** porta PostgreSQL e Vitest in CI e il fuso
+D36. Senza, il criterio comune non è verificabile in CI e i test di data su
+PostgreSQL dipendono dal fuso della macchina. Gli altri sotto-step dipendono
+solo da 0.1 e sono indipendenti tra loro; 0.13 dipende anche da S.3. Ogni
+sotto-step è un commit (§4). Ogni step successivo dipende solo dai sotto-step della sua
+area (§10), non da tutto lo step 0: la traccia A può partire prima che lo
+step 0 sia finito.
+
+**Contenuto.** I test P0 dell'audit, più alcuni P1 promossi perché uno step
+della traccia A tocca subito quel codice:
+
+- i test di rendering delle notifiche (0.7);
+- i test frontend di `AppSidebar`, `Cassa` e `Comande` (0.12);
+- i test sugli allegati (0.10).
+
+**Criterio comune.** I test nuovi sono verdi sul codice **attuale**, su
+SQLite e PostgreSQL. I bug noti sono congelati come `test_bug_…` (§4).
+
+**Stima complessiva:** circa 11 giorni.
+
+### 0.1 — La CI esegue davvero ciò che esiste ✔ fatto (3/12/2026, prova di rottura sulla CI di GitHub da fare)
+
+ADR-012 · Decisione: D36 · Stima: 0,5 giorni
+
+**Esito.** Lo step è in due commit, come da piano: la formattazione e poi lo
+step.
+
+*Workflow*
+- **`tests.yml`:**
+  - il job `backend` gira in matrice su SQLite e su PostgreSQL 16;
+  - il job `frontend` esegue Vitest;
+  - la copertura pcov è calcolata sulla gamba SQLite e finisce nel riepilogo
+    della run, senza soglia.
+- **`lint.yml`:** esegue `pint --test`, `prettier --check` ed
+  `eslint .` senza correggere nulla.
+
+*Fuso (D36)*
+- `config/database.php` fissa `UTC` sulla connessione pgsql.
+- `TimezoneConventionTest` contiene quattro test, tra cui il test bug.
+- **Misurato:** su un PostgreSQL con fuso predefinito `Europe/Rome`, senza il
+  `UTC` falliscono solo tre dei test nuovi. Oggi il resto della suite non
+  dipende dal fuso della sessione.
+
+*Verifiche*
+- Suite completa (306 test) verde su SQLite e su PostgreSQL 16 locale, con
+  fuso predefinito `Europe/Rome`.
+- Vitest: 33 test verdi.
+- Pint, Prettier ed ESLint puliti.
+- **Prova di rottura, in locale.** Ho introdotto un test rotto, un `.vue` non
+  formattato con una variabile inutilizzata e un PHP non formattato. Ogni
+  comando della CI esce con un codice diverso da 0:
+  - PHPUnit su entrambi i motori;
+  - `pint --test`;
+  - `prettier --check`;
+  - `eslint .`.
+- **Immagine Postgres.** Con `TZ=Europe/Rome`, `postgres:16` parte davvero con
+  quel fuso predefinito: è ciò che la CI presuppone.
+- La formattazione non ha cambiato gli import (controllati file per file) e la
+  build passa.
+
+*Deviazioni dal piano*
+1. **Formattazione:** i file da formattare erano 23, non 47.
+2. **Trigger della CI.** I workflow girano a ogni push su qualunque branch,
+   non solo su `main` e `develop`. Senza PR (§4), la CI non sarebbe mai
+   partita sul branch di lavoro.
+3. **PostgreSQL in CI con fuso predefinito `Europe/Rome`.** Lo imposto di
+   proposito, con un passo che lo controlla: così il `UTC` della connessione
+   è provato, non presunto. Anche il database di test locale è impostato su
+   `Europe/Rome`.
+4. **`TimezoneConventionTest`, test in più.** Controlla il valore grezzo
+   salvato (`19:00:00+00` su PostgreSQL) e il fuso della sessione: sono i
+   test che falliscono senza `UTC`. Il confronto in SQL è fatto con il
+   `now()` di PHP, che viene passato come ora locale. Il test passa con
+   qualunque fuso della sessione: documenta la convenzione. Il `now()` del
+   database, invece, non segue l'ora locale e non va usato.
+5. **Vitest** gira in un job a parte, una volta sola, invece che in ogni gamba
+   della matrice.
+6. **Script `lint:check`** (`eslint .`), simmetrico a `format:check`. Nel
+   lint ogni controllo gira anche se il precedente è fallito, così una run li
+   riporta tutti. Gli altri ritocchi:
+   - permessi del workflow ridotti a lettura;
+   - tolto l'auto-commit commentato;
+   - `npm ci` al posto di `npm install`;
+   - `CLAUDE.md` riporta i comandi per PostgreSQL e quelli di sola verifica.
+7. **La condizione sulla query 6 di S.1 è caduta:** la produzione è vuota
+   (S.1).
+
+*Copertura di partenza (SQLite):* righe 90,35%, metodi 73,89%, classi 40,70%.
+
+*Non verificato*
+- **La prova di rottura sulla CI di GitHub.** Richiede di pushare un commit
+  rotto, e il branch di lavoro è l'unico su cui posso pushare. La prova si fa
+  su un branch usa e getta, poi lo si cancella.
+- **Neon.** Con Neon attraverso il pooler, il `SET` di sessione potrebbe non
+  valere per tutte le transazioni. Se si usa Neon, il suo fuso predefinito va
+  controllato con la query 6 di S.1.
+
+**Il piano originale**
+
+- `tests.yml`:
+  - matrice SQLite e PostgreSQL 16 (service container);
+  - `npm run test` (Vitest: 33 test, già verdi);
+  - report di copertura con pcov, solo informativo;
+  - togliere la creazione inutile di `database.sqlite`.
+- `lint.yml`: `pint --test` e `eslint .` senza `--fix`. Passano già oggi.
+- Un commit separato con `npm run format` (47 file), poi
+  `prettier --check` bloccante.
+- `config/database.php`: `'timezone' => 'UTC'` sulla connessione pgsql (D36),
+  a condizione che la query 6 di S.1 abbia dato `UTC`. È un cambio di
+  configurazione, ma non cambia nulla in produzione; rende deterministici i
+  test su PostgreSQL.
+- `TimezoneConventionTest`: su entrambi i motori un turno delle 19:00 si
+  rilegge con `format('H:i') === '19:00'`, e il confronto in SQL con `now()`
+  è coerente.
+- `test_bug_d36_is_past_is_shifted_on_pgsql`: alle 20:00 un turno delle 19:00
+  dà `isPast() = false` su PostgreSQL e `true` su SQLite (`@see` step 1.8).
+
+*Completato quando* un commit di prova con un test rotto, uno non formattato
+e uno con un errore ESLint fa fallire la CI, su entrambi i motori.
+
+### 0.2 — Isolamento tra tenant ✔ fatto (3/12/2026)
+
+ADR-003 · Dipende da: 0.1 · Stima: 1 giorno
+
+**Esito.** Nessuna fuga trovata: ogni rotta e ogni endpoint rifiuta i dati di
+un'altra associazione, e i dati del tenant A restano identici. Per questo non
+c'è nessun `test_bug_`. Lo step aggiunge solo test (237, in
+`tests/Feature/Tenancy/`), quindi non c'è nessun deploy da fare.
+
+*Fixture (`TwoTenants`)*
+- Due associazioni complete, A e B. Ognuna ha:
+  - le persone dei tre ruoli, più un candidato in attesa;
+  - un evento corrente con tutti i moduli attivi, così un modulo spento non
+    risponde 404 al posto del controllo sul tenant;
+  - un record di ogni tipo che una rotta può indirizzare: turno, iscrizione,
+    ruolo, prodotto, cassa, ordine, riga, fornitore, fornitura e allegato con
+    il suo file.
+- Ogni campo di testo porta il marcatore del tenant (`mrka`, `mrkb`).
+- **Lo snapshot del tenant A** contiene le righe complete di ogni tabella con
+  `tenant_id`. Le tabelle si leggono dallo schema, quindi una tabella nuova
+  entra da sola. In più contiene:
+  - la riga del tenant;
+  - i menu delle sue casse (`product_till`);
+  - le sottoscrizioni push delle sue persone;
+  - i file degli allegati, con il loro md5.
+
+*`CrossTenantMatrixTest` (231 test)*
+- **Copertura delle rotte.** Le 48 rotte si leggono dal router, tolte quelle a
+  token (join, magic link, reset, verifica email) e quelle dello storage
+  locale di Laravel. Una rotta nuova senza una voce nella matrice fa fallire
+  il test.
+- **Organizzatore di B:** 404 su tutte le 48 rotte.
+- **Responsabile di B:** 403 su 24 rotte e 404 sulle altre 24. Le 404 sono le
+  rotte di `me/`, cassa e forniture, più le due rotte dei turni per giorno.
+  Il 10 può spostare dei 403 a 404, per questo il test accetta entrambi.
+- **Volontario di B:** 403 su 36 rotte e 404 su 12.
+- **Controllo positivo.** La stessa richiesta, fatta dalla persona di A che la
+  usa davvero, passa (non 403, 404 o 405, nessun errore di validazione).
+  Quindi il rifiuto per B viene dal controllo sul tenant, non da un URL o da un
+  body sbagliati.
+- **Id nel body.** I casi sono 18, su 15 endpoint, e per ognuno lo stesso body
+  con un id di B passa:
+  - 404 per i `person_id` (nomina di un responsabile e assegnazione di un
+    turno);
+  - errore di validazione sul campo per gli altri:
+    - `sub_area_id` dei turni (`areas/` e `me/`);
+    - `area_id` e `sub_area_id` di prodotti, forniture e casse;
+    - `supplier_id`;
+    - il menu della cassa;
+    - `till_id` della cassa corrente;
+    - `product_id` delle righe d'ordine.
+- **`POST /current-event`** con l'evento di A dà 403 e lascia la sessione
+  vuota. Con il proprio evento, la stessa richiesta passa.
+- In ogni caso di rifiuto, lo snapshot di A è identico prima e dopo.
+- Un test controlla lo snapshot stesso: contiene ogni tipo di record e vede una
+  modifica.
+
+*`ListingIsolationTest` (4 test)*
+- Per ognuno dei tre ruoli di B si aprono tutte le pagine GET autenticate
+  senza id, lette dal router: una pagina nuova è coperta da subito.
+- Nessuna pagina contiene il marcatore di A né i suoi numeri di telefono, né
+  risponde 500.
+- Per ogni ruolo c'è un elenco minimo di pagine che devono aprirsi con 200: un
+  ruolo che di colpo ne vede meno non testerebbe più nulla.
+- **Controllo positivo.** Il marcatore compare dove i dati sono propri.
+
+*`CrossTenantByDesignTest` (2 test)*
+- `shifts:send-reminders` raggiunge i volontari di entrambe le associazioni
+  in un solo giro e segna `reminded_at` su entrambe le iscrizioni.
+- I responsabili di A e di B confermano ognuno il proprio candidato, e la
+  conferma va in coda (`queue.default=database`). Poi si azzera lo stato della
+  richiesta e si asserisce `auth()->guest()`. Due `queue:work --once`
+  consegnano le due email, senza job falliti. Ogni email contiene l'area e
+  l'evento della propria associazione e nessun marcatore dell'altra.
+
+*Verifiche*
+- Suite completa (552 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito.
+- **Mutazioni.** Ogni test nuovo è stato provato contro una rottura del codice,
+  poi annullata:
+  - `authorizeTenant()` che non controlla nulla: falliscono 26 rotte su 48
+    per l'organizzatore di B;
+  - la regola di validazione del fornitore senza il tenant: falliscono i 2
+    casi con `supplier_id`;
+  - l'elenco delle persone senza il filtro sul tenant: `/people` mostra
+    `mrka` all'organizzatore di B;
+  - il promemoria limitato a una sola associazione: manca il promemoria per
+    il volontario dell'altra;
+  - una notifica che richiede una persona autenticata: il job fallisce nel
+    worker.
+- **Da sapere per il 10.3.** Uno scope globale "chiuso" su `Area` (filtro sul
+  tenant della persona autenticata, `null` da ospite) rompe già la fixture:
+  le factory di `SubArea` e `Shift` leggono l'area padre per ricavare il
+  `tenant_id`, senza nessuna persona autenticata. La "strategia per factory e
+  `TestCase`" del 10.3 deve coprire anche `TwoTenants`.
+
+*Deviazioni dal piano*
+1. **Id nel body: 18 casi su 15 endpoint, non 6.** Ho cercato nei controller
+   ogni id che arriva dal body. Per i `person_id` il rifiuto è un 404, non un
+   errore di validazione: lo fa il controllo esplicito del controller.
+2. **Il volontario come terzo ruolo** nella matrice, oltre a organizzatore e
+   responsabile.
+3. **Controlli positivi.** Ogni rotta e ogni body rifiutati sono provati anche
+   nel caso che deve passare. Senza questi controlli un 404 dovuto a un URL
+   sbagliato sembrerebbe un rifiuto corretto.
+4. **Snapshot a righe complete** invece dei conteggi e di alcuni campi
+   chiave, con un test che lo controlla.
+5. **Rotte e pagine lette dal router**, con un test che fallisce se una rotta
+   con id non è nella matrice.
+6. **Si cerca il marcatore in tutta la risposta**, non solo nelle props. Le
+   props di Inertia sono nell'HTML della pagina, quindi il controllo è più
+   largo, non diverso.
+
+**Il piano originale**
+
+- `tests/Feature/Tenancy/CrossTenantMatrixTest.php`, con data provider sulle
+  48 rotte con un id e sui 6 endpoint con l'id nel body:
+  - organizzatore del tenant B → `assertNotFound` sulle 48 rotte;
+  - responsabile del tenant B → status in [403, 404] (lo scope del 10 può
+    spostare un 403 a 404);
+  - id nel body → `assertSessionHasErrors(<campo atteso>)`;
+  - `POST /current-event` → 403;
+  - in tutti i casi lo snapshot del tenant A (conteggi di tutte le tabelle e
+    campi chiave come stato delle iscrizioni, `paid`, nomi, numero di magic
+    link) è identico prima e dopo.
+- `ListingIsolationTest`: nessuna pagina di elenco mostra dati di un altro
+  tenant. Il tenant A ha un marcatore in ogni campo; si cerca il marcatore
+  nelle props delle pagine del tenant B, per ognuno dei tre ruoli.
+- `CrossTenantByDesignTest`:
+  - il promemoria raggiunge tutti i tenant in un solo giro;
+  - una notifica in coda viene consegnata da `queue:work --once`
+    (`queue.default=database`) dopo aver azzerato lo stato della richiesta
+    (`app('auth')->forgetGuards()`, `app()->forgetScopedInstances()`,
+    `Facade::clearResolvedInstances()`). Subito prima si asserisce
+    `auth()->guest()`.
+
+### 0.3 — Matrice di accesso ✔ fatto (3/12/2026)
+
+ADR-005 · Dipende da: 0.1 · Decisione: D27 · Stima: 1,5 giorni
+
+**Esito.** Lo step aggiunge solo test (364, in
+`tests/Feature/Authorization/`), quindi non c'è nessun deploy da fare. I bug
+congelati sono quelli attesi: l'ex responsabile agisce ancora sulla sua
+edizione passata, qualunque staff segna pagato o non pagato qualunque ordine,
+qualunque staff modifica e cancella i fornitori. Non ne ho trovati altri.
+
+*Fixture (`AccessFixture`)*
+- **Edizioni:** una passata, conclusa da 60 giorni (oltre i 30 di D27), e una
+  corrente, tra una settimana. Tutti i moduli sono attivi in entrambe.
+- **Aree:** Cucina e Bar nella corrente, Cucina in quella passata. Ognuna ha
+  lo stesso insieme di record:
+  - un turno con un'iscrizione confermata e una in attesa;
+  - una fornitura con il suo allegato;
+  - una cassa che vende un prodotto;
+  - un ordine con una riga da preparare.
+- **Attori:**
+  - organizzatrice;
+  - responsabile della Cucina;
+  - responsabile del Bar;
+  - ex responsabile (ruolo solo sulla Cucina passata);
+  - volontario;
+  - organizzatore di un'altra associazione.
+- **Assi:**
+  - area propria o altrui: il responsabile della Cucina e quello del Bar
+    sugli stessi record;
+  - edizione corrente o passata: i record della Cucina corrente e di quella
+    passata.
+
+*Formato (`ChecksAccess`)*
+- Ogni rotta ha una cella per attore:
+  - un esito solo per le pagine senza record, che mostrano l'evento corrente;
+  - una coppia [Cucina corrente, Cucina passata] per le altre.
+- **Esiti possibili:**
+  - 200, 403, 404;
+  - 302 per una scrittura che passa, senza errori di validazione;
+  - `invalid:<campo>` per un rifiuto della validazione.
+- **Celle `bug(attuale, target, step)`:** quando lo status atteso è diverso,
+  la cella contiene lo status attuale, quello atteso e lo step che lo
+  cambierà. Il test asserisce lo status attuale.
+- Un test controlla che una cella abbia un target diverso esattamente quando
+  nomina uno step, e che lo step sia 1.1 o 9.4.
+
+*`ModuleAccessMatrixTest` (222 test)*
+- 20 rotte di Forniture, Cassa, casse e Comande, in 204 celle. 26 celle hanno
+  un target: 10 per l'1.1 (ordini e fornitori) e 16 per il 9.4 (ex
+  responsabile).
+- **Ambito della cucina:**
+  - il responsabile vede solo le righe della propria area nell'edizione
+    corrente;
+  - la cucina di un'altra area gli risponde 404;
+  - l'organizzatrice vede le aree dell'edizione corrente, non quelle passate.
+- 13 test bug.
+
+*`AccessMatrixTest` (142 test)*
+- 13 rotte del core in 126 celle, di cui 9 con target 9.4:
+  - Gestione turni;
+  - le tre pagine `manage/`;
+  - le azioni di gestione su `/me`;
+  - replica e cancellazione del giorno.
+- **Le 36 rotte dietro `organizer`**, lette dal router, rispondono 403 agli
+  altri quattro ruoli e passano per l'organizzatrice.
+- **Ex responsabile, invariato per 9.4:** `auth.role` resta `manager`, il
+  login porta a `/manage/overview` e la Panoramica mostra la sua edizione
+  passata.
+- **Ruoli in due edizioni:** Panoramica, Calendario, Gestione turni e
+  Volontari mostrano solo l'edizione selezionata.
+- **Contenuto del roster:**
+  - ci sono chi si è iscritto nelle aree del responsabile e chi le gestisce
+    con lui, compreso lui stesso;
+  - non ci sono gli organizzatori, nemmeno se iscritti, né le persone di
+    altre aree.
+- 8 test bug.
+
+*Test bug (21)*
+- **Tabella di 9.4, un test per rotta:**
+  - Gestione turni con le props `people` e `inviteUrl`;
+  - `/cassa` e `/comande`;
+  - creazione e modifica di ordini, casse, forniture e fornitori;
+  - persone, turni, assegnazioni e moderazione su `/me`.
+  - Ogni test asserisce anche l'effetto sul database.
+- **Due righe della tabella le inverte già l'1.1, non il 9.4** (lo dice il
+  loro docblock):
+  - `…_past_role_edits_suppliers`;
+  - `…_past_role_toggles_paid_on_current_orders`.
+- `test_bug_adr005_any_staff_can_toggle_paid_on_any_order`: il responsabile
+  del Bar segna non pagato un ordine della Cucina e uno dell'edizione
+  passata.
+- `test_bug_adr005_any_staff_can_edit_and_delete_suppliers`.
+
+*Comportamenti da sapere, congelati come sono*
+- **Pagine del responsabile:** l'organizzatrice le apre, perché "gestisce"
+  tutte le aree. Un organizzatore di un'associazione senza aree riceve 403.
+- **Volontario:** sulle azioni di gestione di `/me` riceve 404, non 403.
+- **Cassa aperta a qualunque staff:** il responsabile del Bar vende anche i
+  prodotti della Cucina, come dice il commento delle rotte.
+- **L'organizzatrice scrive sulle edizioni passate:** D27 limita solo i ruoli
+  passati.
+- **Da decidere:** chi il responsabile ha rifiutato resta nel suo roster,
+  senza area. L'ho congelato con un test che lo dice, senza chiamarlo bug.
+
+*Verifiche*
+- Suite completa (916 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - pagato modificabile solo dal responsabile dell'area della cassa: 6
+    fallimenti;
+  - controllo dell'area tolto dalle forniture: 9;
+  - guardia delle pagine del responsabile tolta: 6;
+  - rotte `organizer` aperte ai responsabili: fallisce il test sul router;
+  - Comande con le aree di ogni edizione: fallisce il test dell'ambito;
+  - organizzatori nel roster: fallisce il test del roster. All'inizio questa
+    mutazione passava: la fixture non iscriveva l'organizzatrice. Ora il test
+    la iscrive.
+- **Una correzione ingenua di D27.** Ho fatto contare al middleware `staff`
+  solo i ruoli di edizioni concluse da meno di 30 giorni. Falliscono i test
+  bug e le celle dell'ex responsabile, ma anche celle che D27 vuole
+  mantenere:
+  - Forniture in sola lettura (200);
+  - il download degli allegati passati;
+  - Gestione turni.
+  Il 9.4 non può risolversi chiudendo il middleware: serve la tabella.
+
+*Deviazioni dal piano*
+1. **Assi ricavati dagli attori.** "Area altrui" è il responsabile del Bar sui
+   record della Cucina, non un insieme di record per attore. Il Bar serve ai
+   test della cucina e del roster.
+2. **Due esiti in più:** `invalid:<campo>` per i rifiuti della validazione, e
+   302 solo senza errori in sessione. Altrimenti un body sbagliato sembrerebbe
+   un'azione riuscita.
+3. **Le rotte `organizer` dal router** invece che elencate, con la richiesta
+   dell'organizzatrice isolata in un savepoint: può cancellare i record che
+   servono alla rotta successiva.
+4. **Celle con target oltre la tabella di 9.4.** D27 vuole Forniture e Cassa
+   senza scrittura. Anche le cancellazioni, gli allegati, il menu, la cassa
+   corrente e le righe delle comande dell'ex responsabile hanno target 403
+   (9.4), ma senza un test bug: la tabella elenca solo POST e PUT.
+5. **Ex responsabile, invariati:** `auth.role` e il redirect dopo il login
+   (righe "invariato" del 9.4). `auth.role` per ogni attore resta nello 0.6.
+6. **Non qui:** i casi "mezzanotte più 30 giorni" e "due edizioni aperte
+   insieme" restano nel "Prima del cambio" dello step 9, come da piano. Il
+   terzo caso di quella lista, "record di un evento non corrente", è già nella
+   matrice (la coppia corrente/passata).
+
+**Il piano originale**
+
+- `tests/Feature/Authorization/AccessMatrixTest.php` e
+  `ModuleAccessMatrixTest.php`.
+  - Attori: organizzatore, responsabile della Cucina, responsabile del Bar,
+    ex responsabile (ruolo solo in un'edizione passata), volontario,
+    organizzatore di un altro tenant.
+  - Assi: area propria o altrui, edizione corrente o passata.
+  - Ogni riga ha lo **status attuale** e una colonna `target` con lo status
+    atteso e lo step che lo cambierà (tabella di 9.4 per l'ex responsabile).
+- Bug congelati, con un test per riga, così ogni riga si inverte da sola:
+  - `test_bug_adr005_past_role_…` (una riga per ogni rotta della tabella di
+    9.4);
+  - `test_bug_adr005_any_staff_can_toggle_paid_on_any_order`;
+  - fornitori modificabili da qualunque staff.
+- Ambito della cucina per un responsabile; pagine responsabile con ruoli in
+  due edizioni; contenuto del roster.
+
+### 0.4 — Identità e accesso ✔ fatto (3/12/2026)
+
+ADR-004 · Dipende da: 0.1 · Stima: 1 giorno
+
+**Esito.** Lo step aggiunge solo test (37), quindi non c'è nessun deploy da
+fare:
+- `ContactUniquenessTest` e `PhoneFormatTest`, in `tests/Feature/Identity/`;
+- quattro test in più in `RecoveryTest`.
+
+I bug congelati sono 5. Uno dei tre bug di `RecoveryTest` del piano non esiste
+più: "password dimenticata" normalizza già l'email da S.2b. Ne ho trovato uno
+nuovo, su settings/profile.
+
+*`ContactUniquenessTest` (24 test)*
+- **Ingressi che salvano un contatto:** sono 9, non 8:
+  - `store` e `update` dell'organizzatore;
+  - join;
+  - `ManagerPeople`;
+  - `AreaManager`;
+  - `assign`;
+  - `/me/contact`;
+  - invito account;
+  - settings/profile.
+- **Stesso tenant:** il duplicato è rifiutato su ogni campo che l'ingresso
+  salva (12 righe), e la persona non viene creata né modificata.
+- **Altro tenant:** lo stesso contatto è accettato nei 7 ingressi che non
+  danno una password (10 righe). Le righe con password restano in
+  `CrossTenantTakeoverTest` e `CrossTenantAccountTest`, come da piano.
+- `test_bug_adr004_readding_a_deleted_phone_is_a_500`: l'organizzatore
+  cancella una persona e ne reinserisce il telefono. La richiesta che dà 500
+  è l'ultima azione del test (§4). Il test usa `store`, ma lo stesso 500
+  arriva da ogni ingresso con `withoutTrashed()`.
+- **Nuovo:** `test_bug_adr004_settings_profile_counts_deleted_people`.
+  settings/profile non ha `withoutTrashed()`, quindi l'email di una persona
+  cancellata resta occupata, con il messaggio inglese di default. Oggi non è
+  un 500, ma dopo gli indici parziali dell'1.4 sarebbe l'unico ingresso a
+  rifiutarla ancora: lo inverte l'1.4.
+
+*`PhoneFormatTest` (9 test)*
+- `test_bug_adr004_same_number_in_two_formats_is_accepted_twice`:
+  `333 1234567` e `+393331234567` diventano due persone (step 16).
+- `test_recovery_matches_common_italian_formats`, su 5 coppie di formati
+  salvato e digitato:
+  - spazi;
+  - prefisso `+39` e `0039`;
+  - gruppi da tre cifre;
+  - trattini e punti.
+- `test_short_contacts_match_nobody`: meno di 9 cifre non riconoscono nessuno,
+  anche se coincidono con la coda di un numero.
+
+*`RecoveryTest` (4 test in più)*
+- `test_bug_adr004_recovery_rotates_remember_token`.
+- `test_bug_adr004_recovery_is_case_sensitive`.
+- `test_forgot_password_ignores_case_and_spaces`, al posto del bug previsto.
+- `test_organizer_regeneration_still_kills_sessions`.
+
+*Verifiche*
+- Suite completa (953 test) verde su SQLite e su PostgreSQL 16 locale,
+  compreso il test del 500. Pint pulito.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - unicità del telefono tolta dal join: fallisce la riga "join";
+  - unicità di `ManagerPeople` estesa a tutti i tenant: fallisce la sua riga
+    "altro tenant";
+  - la cancellazione dell'organizzatore svuota i contatti: fallisce il test
+    del 500;
+  - il recupero mette l'email in minuscolo: fallisce il test bug;
+  - il recupero accetta 7 cifre: falliscono i contatti corti;
+  - "password dimenticata" senza normalizzazione: fallisce il test positivo.
+- **Correzione ingenua dell'1.5.** Ho tolto la rotazione di
+  `remember_token` da `createMagicLink()`. Fallisce il test bug, ma anche
+  `test_organizer_regeneration_still_kills_sessions`: il link del recupero va
+  creato senza rotazione, senza toglierla all'organizzatore.
+
+*Deviazioni dal piano*
+1. **Il terzo bug di `RecoveryTest` è già corretto.** Con la versione di S.2b
+   presa da `main`, "password dimenticata" fa trim e minuscole prima di
+   cercare l'account. `NewPasswordController` non cerca più per email: il
+   token è legato alla persona. Al posto del bug c'è un test positivo, e l'1.5
+   è aggiornato.
+2. **9 ingressi, non 8.** Il conteggio del piano lasciava fuori uno tra invito
+   e settings/profile. Il duplicato nello stesso tenant è provato su tutti e 9.
+3. **Un test bug in più**, su settings/profile, da invertire nell'1.4.
+
+**Il piano originale**
+
+- `ContactUniquenessTest`, sugli 8 ingressi che salvano telefono o email:
+  - un duplicato nello stesso tenant viene rifiutato;
+  - lo stesso contatto in un altro tenant viene accettato negli ingressi che
+    non danno una password: `store`, join, `ManagerPeople`, `AreaManager`,
+    `assign`, `/me/contact` e `update` di chi non ha password;
+  - per l'invito account, per settings/profile e per l'`update` o
+    `/me/contact` di chi ha una password, un'email che altrove appartiene a
+    un account viene rifiutata, una usata solo da volontari senza password
+    viene accettata: queste righe sono già in `CrossTenantTakeoverTest` e
+    `CrossTenantAccountTest` (S.2b, fatto);
+  - `test_bug_adr004_readding_a_deleted_phone_is_a_500` (§4: ultima azione del
+    test).
+- `PhoneFormatTest`:
+  - `test_bug_adr004_same_number_in_two_formats_is_accepted_twice`;
+  - `test_recovery_matches_common_italian_formats` e
+    `test_short_contacts_match_nobody`, che servono a 10.3 e 16.
+- `RecoveryTest`:
+  - `test_bug_adr004_recovery_rotates_remember_token`;
+  - `test_bug_adr004_recovery_is_case_sensitive`;
+  - `test_bug_adr004_forgot_password_is_case_sensitive`;
+  - `test_organizer_regeneration_still_kills_sessions`, che deve restare
+    verde dopo l'1.5.
+
+### 0.5 — Turni e iscrizioni ✔ fatto (3/12/2026)
+
+ADR-002 · Dipende da: 0.1 · Stima: 1,5 giorni
+
+**Esito.** Lo step aggiunge solo test (85, da 953 a 1038), quindi non c'è
+nessun deploy da fare:
+- i duplicati `/me` dei 20 test originali, negli stessi file;
+- un trait `tests/Feature/Manage/RunsTheArea.php`, con il provider
+  `runners()` (organizzatore e responsabile d'area) e l'helper `runner()`;
+- cinque file nuovi in `tests/Feature/Shifts/`.
+
+I bug congelati sono 5, come da piano: 2 in `ShiftDeletionTest` (provati con
+entrambi gli attori) e 3 in `DomainErrorsTest`.
+
+*Checklist dei 20 originali.* Ogni duplicato è verde con entrambi gli attori
+e ha il docblock `@see <Test>::<originale>`.
+
+| # | Originale | Duplicato su `/me` |
+|---|---|---|
+| 1 | `ManageSignupsTest::test_an_organizer_can_confirm_an_availability` | `test_whoever_runs_the_area_can_confirm_an_availability_on_me` |
+| 2 | `ManageSignupsTest::test_an_organizer_can_decline_an_availability` | `test_whoever_runs_the_area_can_decline_an_availability_on_me` |
+| 3 | `ManageSignupsTest::test_unassigning_clears_the_assignment_metadata` | `test_unassigning_on_me_clears_the_assignment_metadata` |
+| 4 | `ManageSignupsTest::test_an_organizer_can_remove_a_signup` | `test_whoever_runs_the_area_can_remove_a_signup_on_me` |
+| 5 | `ManageSignupsTest::test_cross_tenant_signups_are_invisible` | `test_cross_tenant_signups_are_invisible_on_me` |
+| 6 | `OrganizationSettingsTest::test_freeing_a_seat_notifies_the_areas_volunteers` | `test_freeing_a_seat_on_me_notifies_the_areas_volunteers` |
+| 7 | `OrganizationSettingsTest::test_the_seat_freed_broadcast_can_be_turned_off` | `test_the_seat_freed_broadcast_can_be_turned_off_on_me` |
+| 8 | `SubAreaTest::test_a_shift_can_belong_to_a_sub_area_of_its_area` | `test_a_shift_created_on_me_can_belong_to_a_sub_area_of_its_area` |
+| 9 | `SubAreaTest::test_a_shift_rejects_a_sub_area_of_another_area` | `test_a_shift_created_on_me_rejects_a_sub_area_of_another_area` |
+| 10 | `ManageEventsTest::test_an_organizer_can_add_areas_and_shifts` | `test_whoever_runs_the_area_can_add_shifts_on_me` (solo la parte dei turni) |
+| 11 | `ManageEventsTest::test_an_organizer_can_update_a_shift` | `test_whoever_runs_the_area_can_update_a_shift_on_me` |
+| 12 | `ManageEventsTest::test_a_shift_past_midnight_rolls_to_the_next_day` | `test_a_shift_created_on_me_past_midnight_rolls_to_the_next_day` |
+| 13 | `ManageEventsTest::test_cross_tenant_event_access_is_a_404` | `test_cross_tenant_shift_creation_on_me_is_a_404` (solo la creazione del turno) |
+| 14 | `NewShiftsNotificationTest::test_opening_shifts_notifies_the_areas_volunteers` | righe `/me` del provider `entries()` |
+| 15 | `NewShiftsNotificationTest::test_a_newcomer_with_no_signups_is_also_notified` | righe `/me` del provider `entries()` |
+| 16 | `NewShiftsNotificationTest::test_a_volunteer_of_another_area_only_is_not_notified` | righe `/me` del provider `entries()` |
+| 17 | `NewShiftsNotificationTest::test_organizers_and_the_actor_are_not_notified` | righe `/me` del provider `entries()` |
+| 18 | `NewShiftsNotificationTest::test_the_throttle_collapses_a_batch_into_one_nudge` | righe `/me` del provider `entries()` |
+| 19 | `NewShiftsNotificationTest::test_past_shifts_do_not_notify` | righe `/me` del provider `entries()` |
+| 20 | `NewShiftsNotificationTest::test_the_new_shifts_broadcast_can_be_turned_off` | righe `/me` del provider `entries()` |
+
+In `NewShiftsNotificationTest` l'originale è la riga `organizer route` del
+provider: nel 9.3 si toglie quella riga, non i metodi.
+
+*Test nuovi in `tests/Feature/Shifts/`*
+- `ModerationStateTest` (20 test). La macchina a stati di
+  `PUT /me/signups/{signup}`: 3 stati di partenza × 3 stati richiesti × 2
+  attori. Per ogni caso controlla:
+  - lo stato;
+  - `assigned_at` e `assigned_by`, che è chi modera;
+  - la richiesta di sostituzione azzerata;
+  - "Sei confermato" solo se l'iscrizione diventa assegnata e prima non lo
+    era;
+  - "Si è liberato un posto" ai volontari dell'area solo se un'assegnata
+    smette di esserlo.
+
+  In più: il responsabile che conferma la propria disponibilità non riceve
+  notifiche, e un posto liberato su un turno ancora coperto non avvisa
+  nessuno.
+- `AssignTest` (8 test, con entrambi gli attori), come da piano:
+  - una notifica sola su due assegnazioni;
+  - nessuna notifica a sé stessi;
+  - la sostituzione azzerata;
+  - persona cancellata → 404 e nessuna iscrizione.
+- `ShiftCreationNotificationsTest` (8 test). Il confine dei "nuovi turni" con
+  `now()`, con l'orologio fermo alle 10:00 di oggi:
+  - un turno di oggi alle 18 avvisa, uno delle 8 no (`/me`);
+  - la replica del giorno su un giorno futuro avvisa, su uno passato no.
+- `ShiftDeletionTest` (6 test, con entrambi gli attori):
+  - `test_bug_adr002_deleting_a_day_notifies_nobody`;
+  - `test_bug_adr002_deleting_a_shift_notifies_nobody`, su
+    `DELETE /me/shifts/{shift}`;
+  - `test_deleting_a_past_day_never_notifies`.
+- `DomainErrorsTest` (3 test bug). La richiesta che dà 500 è l'ultima azione
+  di ogni test (§4). Ogni test controlla anche che il 500 venga proprio dalla
+  `DomainException` attesa, con il suo messaggio, e non da un altro errore:
+  - `PUT /events` con una fase `2027-7-11`: il confronto tra stringhe la
+    lascia passare, il modello `Phase` rifiuta la sovrapposizione;
+  - un turno 02:30–03:00 replicato, come giorno o come edizione, sul 28 marzo
+    2027 (ora legale): le 02:30 non esistono, il turno finirebbe prima di
+    iniziare.
+
+*Verifiche*
+- Suite completa (1038 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito.
+- **I due motori.** I bug dell'ora legale si riproducono su entrambi,
+  nonostante D36: nessun ramo per motore. Le asserzioni differiscono solo in
+  `ListingIsolationTest` e `TimezoneConventionTest`, che hanno già rami per
+  motore e che lo step non tocca.
+- **Nessun evento nuovo dopo il 500 della replica.** Con una sonda
+  temporanea, poi tolta, ho verificato che oggi la transazione lascia solo
+  l'edizione di partenza, su entrambi i motori. L'asserzione arriva con l'1.2:
+  il §4 vieta asserzioni sul db dopo il 500.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - "Sei confermato" anche a chi era già assegnato: fallisce
+    `ModerationStateTest` (assegnata → assegnata);
+  - niente "posto liberato" nella moderazione: fallisce `ModerationStateTest`;
+  - niente "posto liberato" nella rimozione: fallisce il duplicato 6;
+  - `assign` notifica anche sé stessi: fallisce `AssignTest`;
+  - `assign` notifica a ogni chiamata: falliscono due test di `AssignTest`;
+  - lo `store` su `/me` ignora `now()`: falliscono
+    `ShiftCreationNotificationsTest` e la riga `/me` di
+    `test_past_shifts_do_not_notify`;
+  - throttle spento: falliscono le tre righe del test del throttle;
+  - la replica avvisa anche sul passato: fallisce
+    `ShiftCreationNotificationsTest`;
+  - lo `store` su `/me` perde `sub_area_id`: fallisce il duplicato 8;
+  - la regola di `sub_area_id` ignora l'area: falliscono l'originale 9 e il
+    suo duplicato.
+- **Correzione dell'1.7 simulata.** Ho fatto avvisare gli assegnati dei soli
+  turni futuri, in `destroyDay` e nel `destroy` su `/me`. Falliscono i due
+  test bug, e `test_deleting_a_past_day_never_notifies` resta verde.
+
+*Per il 9.3*
+- Oltre ai 20 originali, usano le rotte da togliere 6 righe di
+  `CrossTenantMatrixTest`: 4 nella matrice e 2 sui riferimenti `sub_area_id`.
+  Hanno tutte la riga gemella `/me` nella stessa matrice.
+- `shifts.destroy` non ha test funzionali propri oltre alla matrice. Il suo
+  gemello su `/me` è coperto da `ShiftDeletionTest`.
+
+*Deviazioni dal piano*
+1. **I duplicati stanno negli stessi file**, subito dopo l'originale. Il
+   piano non diceva dove. Provider e attori sono nel trait `RunsTheArea`.
+2. **Due duplicati sono parziali**, ed è scritto nei loro docblock. Di
+   `add_areas_and_shifts` e `cross_tenant_event_access_is_a_404` si porta su
+   `/me` solo la parte dei turni: le rotte degli eventi e delle aree restano
+   all'organizzatore.
+3. **In `NewShiftsNotificationTest` il provider ha 3 righe, non 2:** la rotta
+   organizzatore con l'organizzatore, e `/me` con i due attori. Il test
+   "organizzatori e attore" controlla anche che chi crea il turno non venga
+   avvisato.
+4. **`ShiftCreationNotificationsTest`:** il piano non lo dettagliava. L'ho
+   letto come il confine con `now()`, sulle due rotte che restano: creazione
+   su `/me` e replica del giorno.
+5. **Igiene con `travelTo('2026-06-15 10:00')`**, non con date relative: le
+   date di luglio 2026 sono tante, e così restano leggibili. Sono servite
+   anche 4 `ends_at` esplicite: `ShiftFactory` calcola `ends_at` da `now()`,
+   non da `starts_at`. Oggi funzionava solo perché a dicembre quella data cade
+   dopo luglio.
+6. **Due test di `ModerationStateTest` in più del piano:** il responsabile
+   che conferma sé stesso, e il posto liberato su un turno ancora coperto.
+
+**Il piano originale**
+
+- **Portare i 20 test che usano le rotte organizzatore** che verranno rimosse
+  (ManageSignupsTest, OrganizationSettingsTest, SubAreaTest,
+  NewShiftsNotificationTest, ManageEventsTest), **duplicandoli** sulle rotte
+  `/me/...` con due attori (organizzatore e responsabile).
+  - Gli originali restano finché le rotte esistono.
+  - Ogni duplicato ha un docblock `@see <Test originale>::<metodo>`.
+  - In `NewShiftsNotificationTest` la duplicazione si fa con un data provider
+    sui due ingressi.
+- `ModerationStateTest`: macchina a stati della moderazione
+  (stato iniziale × stato richiesto × attore → effetti e notifiche).
+- `AssignTest`: notifica una sola volta, niente notifica a sé stessi, azzera
+  la sostituzione, persona cancellata → 404.
+- `ShiftCreationNotificationsTest`, con date relative a `now()`.
+- `ShiftDeletionTest`:
+  - `test_bug_adr002_deleting_a_day_notifies_nobody`;
+  - `test_bug_adr002_deleting_a_shift_notifies_nobody`, su
+    `DELETE /me/shifts/{shift}`, il percorso usato dall'interfaccia;
+  - `test_deleting_a_past_day_never_notifies`, verde oggi e dopo l'1.7.
+- `DomainErrorsTest`:
+  - `test_bug_adr002_domain_exception_is_a_500`: `PUT /events` con date non
+    zero-padded;
+  - `test_bug_adr002_replicating_a_day_onto_the_dst_day_is_a_500`;
+  - `test_bug_adr002_replicating_an_edition_onto_the_dst_day_is_a_500`
+    (ultima azione del test; nessun evento nuovo).
+- **Igiene:** sostituire le date fisse (2026-07-04, 2026-07-11) in
+  `ManagerPowersTest`, `ManagerPagesTest` e `ManageEventsTest` con date
+  relative o `travelTo`.
+
+*Completato quando* il commit contiene la checklist dei 20 metodi originali,
+ognuno con il suo duplicato verde.
+
+### 0.6 — Contratto con il frontend, moduli, architettura ✔ fatto (3/12/2026)
+
+ADR-005, ADR-006 · Dipende da: 0.1 · Stima: 0,5 giorni
+
+**Esito.** Lo step aggiunge solo test (36, da 1038 a 1074), quindi non c'è
+nessun deploy da fare. I bug congelati sono 3, come da piano:
+- uno in `SharedPropsTest`, provato su 4 pagine;
+- uno in `ShiftReminderTest`;
+- uno in `NewShiftsNotificationTest`, sui tre ingressi.
+
+*`SharedPropsTest` (15 test)*
+- **`auth.role` per attore:**
+  - volontario, responsabile e organizzatore;
+  - l'organizzatore che è anche responsabile resta `organizer`;
+  - l'ex responsabile, che ha un ruolo solo nell'edizione passata, resta
+    `manager` (D27);
+  - l'ospite ha `auth.user` e `auth.role` nulli.
+- **Forma di `auth.user`:** le 12 chiavi esatte di oggi, cioè il modello
+  `Person` meno `$hidden`. Senza `password` né `remember_token`.
+- **`test_bug_adr010_auth_user_leaks_tenant_invite_token`**, su 4 pagine:
+  volontario su `/me`, responsabile su `/me`, `/forniture` e
+  `/manage/shifts`. Quelle pagine leggono `$person->tenant`. La relazione
+  resta caricata sulla persona autenticata, e `auth.user` la serializza con
+  `invite_token` e `settings`.
+- Ogni richiesta autentica una copia fresca della persona, come fa il guard
+  di sessione. Riusare l'istanza della factory porterebbe le relazioni
+  caricate da una richiesta precedente e perderebbe le colonne che la factory
+  non imposta: la prima sonda ci era cascata.
+
+*`CurrentEventResolutionTest` (10 test, orologio fermo)*
+- **`options`:**
+  - l'organizzatore vede tutte le edizioni del tenant, dalla più vecchia, con
+    quelle senza fasi in coda;
+  - il responsabile vede solo quelle in cui ha un ruolo, una volta sola anche
+    con due aree;
+  - il volontario non ha opzioni, e `resolve` dà `null`.
+- **`resolve`:**
+  - vince la scelta in sessione, finché è tra le opzioni;
+  - una scelta fuori dalle opzioni (edizione senza ruolo, altro tenant, id
+    inesistente) ricade sull'edizione più vicina;
+  - vince la prima edizione non ancora finita, e una che finisce oggi conta
+    come non finita;
+  - se sono tutte finite, vince l'ultima;
+  - un'edizione senza fasi non finisce mai;
+  - l'ex responsabile ricade ancora sulla sua edizione passata (lo limiterà
+    il 9.4).
+
+*`tests/Feature/Architecture/` (7 test)*
+- **`Modules`:** la mappa delle classi di ogni modulo verticale (Forniture,
+  Ordini) e delle pagine del modulo di base (Turni: solo
+  `ShiftManagementController`, per D24). Non c'è ancora un namespace di
+  modulo, quindi la mappa è l'unico posto che lo dice. Tiene il posto del
+  registro rinviato da D42.
+- **`ModuleRoutesTest`**, sulla tabella reale delle rotte:
+  - ogni modulo dell'enum è nella mappa;
+  - ogni rotta di un controller di modulo ha esattamente il suo
+    `module:<chiave>`, e ogni modulo ha almeno una rotta;
+  - ogni `module:<chiave>` sta su un controller di quel modulo.
+- **`CoreModuleBoundaryTest`** scandisce `app/` con il tokenizer di PHP
+  (commenti e stringhe esclusi). Confronta i nomi delle classi di modulo
+  trovati nei file del core con l'elenco esplicito delle violazioni note,
+  che oggi è una sola: `Tenant.php → Supplier` (`Tenant::suppliers()`,
+  ADR-006). Il test fallisce anche quando una violazione nota sparisce:
+  l'elenco può solo accorciarsi. Un secondo test verifica che la mappa punti
+  a file reali.
+- **`FrontendRouteNamesTest`**: ogni `route('…')` in `resources/js` (test e
+  tipi esclusi) esiste. `@routes` è senza filtri, quindi esistere in Laravel
+  equivale ad arrivare al browser. Oggi le chiamate sono più di 50. Anche una
+  chiamata con un nome non letterale fa fallire il test. La scansione è
+  sull'intero file, perché Prettier può andare a capo dopo `route(`.
+
+*Test bug dei moduli (4 casi)*
+- `ShiftReminderTest::test_bug_adr006_reminders_ignore_the_shifts_module`.
+- `NewShiftsNotificationTest::test_bug_adr006_new_shifts_ignore_the_shifts_module`,
+  sui tre ingressi del provider.
+
+*Verifiche*
+- Suite completa (1074 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito. Tra i due motori le asserzioni differiscono solo in
+  `TimezoneConventionTest`, che ha già un ramo per motore.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - `role()` controlla il responsabile prima dell'organizzatore: fallisce
+    "organizzatore e responsabile";
+  - `phone` in `$hidden`: falliscono i test sulla forma;
+  - "finisce oggi" contato come finito, sessione ignorata, edizioni senza
+    fasi in testa, ultima passata sostituita dalla prima: fallisce ognuna la
+    sua regola;
+  - il gruppo delle Forniture senza `module:supplies`: fallisce la prima
+    direzione di `ModuleRoutesTest`;
+  - `module:orders` sul gruppo `manage`: fallisce la seconda;
+  - `Event::orders()` con `Order::class`: fallisce il confine;
+  - `Supplier::class` in `Tenant` scritto come stringa: il confine fallisce
+    per la voce nota che non serve più;
+  - `route('tills.menuu')` e `route(menuRoute)` in `Cassa.vue`: falliscono i
+    due test sul frontend.
+- **Correzioni simulate.** `tenant` in `$hidden` (al posto dello step 7):
+  falliscono i 4 casi del test bug, e i test sulla forma restano verdi. I
+  promemoria e il notifier saltano gli eventi con `shifts` spento (al posto
+  dell'1.6): falliscono solo i test bug.
+- **Mutazione equivalente:** togliere `distinct()` da `options` non cambia
+  nulla, perché `whereIn` deduplica già gli id. Il test delle due aree resta
+  verde, ed è corretto così.
+- **Limite noto del confine:** un nome di classe di modulo scritto in una
+  stringa (`hasMany('App\Models\Supplier')`) sfugge alla scansione.
+
+*Per lo step 7*
+- La fuga del token tocca 4 pagine, ma la causa è una sola. I campi espliciti
+  di `auth.user` la chiudono tutta; la correzione non va fatta pagina per
+  pagina. La forma di oggi è nel test sulle 12 chiavi, che lo step 7
+  sostituisce.
+
+*Deviazioni dal piano*
+1. **Una mappa dei moduli condivisa** (`tests/Feature/Architecture/Modules.php`)
+   per `ModuleRoutesTest` e `CoreModuleBoundaryTest`. Il piano non diceva
+   come riconoscere una "rotta di modulo" senza un namespace di modulo.
+2. **Il confine riguarda solo Forniture e Ordini.** Per D24 i Turni sono un
+   modulo di base: il core può dipenderne, e il flag nasconde solo
+   `manage/shifts`.
+3. **`CurrentEventResolutionTest` sta in `tests/Feature/`**, accanto a
+   `CurrentEventTest`, e chiama `CurrentEvent` direttamente: le pagine che lo
+   usano sono già coperte da `CurrentEventTest`.
+4. **I test bug dei moduli stanno nei file delle funzioni che toccano**
+   (`ShiftReminderTest` e `NewShiftsNotificationTest`). Il secondo segue il
+   provider dei tre ingressi dello 0.5.
+5. **`FrontendRouteNamesTest` fallisce anche sui nomi non letterali**, che
+   altrimenti sfuggirebbero al controllo.
+
+**Il piano originale**
+
+- `SharedPropsTest`:
+  - `auth.role` per attore. L'ex responsabile resta `manager`, una
+    caratterizzazione confermata da D27;
+  - forma di `auth.user`;
+  - `test_bug_adr010_auth_user_leaks_tenant_invite_token`.
+- `CurrentEventResolutionTest`: le regole di `resolve` e `options`.
+- `tests/Feature/Architecture/ModuleRoutesTest.php`: ogni rotta di modulo ha
+  `module:<chiave>`.
+- `FrontendRouteNamesTest`: ogni `route('…')` usato in `resources/js` esiste.
+- `CoreModuleBoundaryTest`, con le violazioni attuali in una whitelist
+  esplicita (D42).
+- `test_bug_adr006_reminders_ignore_the_shifts_module` e lo stesso per i
+  "nuovi turni".
+
+### 0.7 — Notifiche ✔ fatto (3/12/2026)
+
+ADR-009 · Dipende da: 0.1 · Stima: 1 giorno
+
+**Esito.** Lo step aggiunge solo test, quindi non c'è nessun deploy da fare:
+- 80 test PHP (da 1074 a 1154), in `tests/Feature/Notifications/`;
+- 8 test Vitest (da 33 a 41), in `resources/js/sw.test.ts`.
+
+I bug congelati sono 2, come da piano: uno in `RenderingTest`, sulle due
+notifiche di gestione, e uno nel test del service worker.
+
+*`ChannelsTest` (65 test)*
+- La matrice di `via()`: 8 notifiche × sottoscrizione push × email ×
+  preferenze (tutte le trasmissioni spente oppure no), 64 righe. Le regole di
+  oggi:
+  - push prima, poi mail, ognuno solo se la persona ce l'ha (D10);
+  - "nuovi turni" e "posto liberato" rispettano la loro preferenza, le altre
+    6 la ignorano;
+  - `MagicLinkRecovery` dà sempre `mail`, anche senza email: non manda
+    nulla, perché il canale mail non ha un indirizzo.
+- Un test confronta la matrice con i file di `app/Notifications`: una
+  notifica nuova, come `ShiftCancelled` dell'1.7, la fa fallire finché non
+  entra nella matrice.
+
+*`RenderingTest` (11 test)*
+- `toMail` e `toWebPush` di ogni notifica, con l'orologio fermo e un turno
+  di sabato 10 luglio 2027, 18–22. Le asserzioni esatte riguardano:
+  - del push: titolo, corpo e URL;
+  - della mail: oggetto, saluto iniziale, righe prima e dopo il pulsante,
+    testo e URL del pulsante, saluto finale.
+- Il promemoria è provato con e senza note.
+- La mail viene anche resa in HTML: il template funziona e contiene il link
+  del pulsante.
+- Il turno è riletto dal db senza relazioni caricate, come lo vede il job in
+  coda. Verde anche su PostgreSQL, quindi D36 non tocca l'orario mostrato.
+- `test_bug_adr009_management_notifications_link_to_me`: `AvailabilityReceived`
+  e `SubstitutionRequested` portano a `/me`, sia nel push sia nella mail.
+  Nel provider del test generale il loro URL è nullo, per non controllarlo
+  due volte: all'1.6 va scritto lì `/manage/shifts`.
+
+*`SeatFreedRecipientsTest` (4 test, sul notifier diretto)*
+- **Ricevono:** chi ha un'iscrizione nell'area, in qualunque stato
+  (assegnato, disponibile, rifiutato). Anche un organizzatore con storia
+  nell'area, a differenza dei "nuovi turni": l'ho fissato come
+  caratterizzazione, non come bug.
+- **Non ricevono:** chi agisce, chi è sul turno in qualunque stato, chi ha
+  storia solo in un'altra area, chi non ha iscrizioni, chi è cancellato.
+- **Nessuno riceve** se il turno è passato, se è già iniziato o se è ancora
+  coperto.
+
+*Test del service worker (8 test Vitest)*
+- Carica il vero `public/sw.js` con `?raw`, contro `self` e `clients`
+  finti.
+- **Push:** titolo, corpo, icona e URL del payload; i ripieghi "Turni" e
+  `/me`; un payload non JSON diventa testo.
+- **Click:**
+  - chiude la notifica e apre il suo link;
+  - senza link apre `/me`;
+  - se `/me` è aperta, la mette a fuoco;
+  - se è aperta solo un'altra pagina, apre il link.
+- `test_bug_adr009_notification_click_focuses_me_regardless_of_url`: con
+  `/me` aperta, il tocco su una notifica per `/manage/shifts` mette a fuoco
+  `/me`.
+
+*Verifiche*
+- Suite PHP completa (1154 test) verde su SQLite e su PostgreSQL 16 locale.
+  Vitest (41 test), `lint:check`, `format:check` e Pint puliti.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - "posto liberato" senza preferenza, mail prima del push, recupero solo
+    con email: falliscono le righe relative di `ChannelsTest`;
+  - formato della data e riga delle note sempre presente: fallisce
+    `RenderingTest`;
+  - il notifier non esclude chi agisce o chi è sul turno, guarda tutte le
+    aree o salta gli organizzatori: fallisce il test dei destinatari, con il
+    nome di chi riceve per sbaglio;
+  - il notifier guarda la fine del turno invece dell'inizio: fallisce "già
+    iniziato";
+  - `>=` diventa `>` nella copertura: fallisce "ancora coperto";
+  - il service worker senza corpo o con `/` come ripiego: falliscono i test
+    relativi.
+- **Correzioni dell'1.6 simulate.** Ho fatto puntare i due link di gestione
+  a `/manage/shifts`, e il service worker mettere a fuoco la finestra con
+  l'URL della notifica. Falliscono solo i test bug.
+
+*Deviazioni dal piano*
+1. **Il test del service worker è in `resources/js/sw.test.ts`, non in
+   `public/sw.test.ts`.** `public/` è la radice web: il test sarebbe stato
+   servito a tutti e copiato nell'immagine. In più Vitest (`include`) ed
+   ESLint (`ignores`) non guardano `public/`. Il test carica comunque il
+   vero `public/sw.js`.
+2. **Nel test JavaScript il nome del bug è il titolo del caso**
+   (`it('test_bug_adr009_…')`), per restare cercabile come i test PHP.
+3. **`ChannelsTest` controlla anche di coprire tutte le notifiche**, così
+   l'1.7 non può dimenticare `ShiftCancelled`.
+
+**Il piano originale**
+
+- `ChannelsTest`: la matrice di `via()`, cioè 8 notifiche × push × email ×
+  preferenze.
+- `RenderingTest`:
+  - `toMail` e `toWebPush` di ogni notifica (oggi 0 righe coperte), con data
+    fissa e asserzioni sulle stringhe e sugli URL;
+  - `test_bug_adr009_management_notifications_link_to_me`.
+- `SeatFreedRecipientsTest`: turno passato, turno ancora coperto, esclusi.
+- `public/sw.test.ts`:
+  `test_bug_adr009_notification_click_focuses_me_regardless_of_url`.
+
+### 0.8 — Appartenenza tra edizioni e ciclo di vita delle aree ✔ fatto (4/12/2026)
+
+ADR-007 · Dipende da: 0.1 · Stima: 0,5 giorni
+
+**Esito.** Lo step aggiunge solo test (8, da 1154 a 1162), in
+`tests/Feature/Membership/`, quindi non c'è nessun deploy da fare. I bug
+congelati sono 4, come da piano.
+
+*`CrossEditionMembershipTest` (4 test bug)*
+- **Lo scenario dell'ADR-007, sul flusso reale.** Una volontaria ha lavorato
+  nella Cucina 2026. L'organizzatore replica l'edizione nel 2027 con
+  `POST /events/{event}/replicate`. La replica copia aree, turni e il
+  responsabile della Cucina.
+- Ogni test ha un controllo nello stesso scenario: chi ha storia nella nuova
+  Cucina riceve quello che la veterana perde.
+  - `test_bug_adr007_veteran_misses_new_shifts_of_the_next_edition`: un
+    turno creato su `/me` avvisa il nuovo arrivato, non la veterana;
+  - `test_bug_adr007_veteran_misses_seat_freed_of_the_next_edition`:
+    l'organizzatore libera un posto su `/me/signups`, e lo sa il collega
+    della nuova Cucina, non la veterana;
+  - `test_bug_adr007_new_edition_area_is_not_my_area`: su `/me` il turno
+    copiato ha `isMyArea = false` per la veterana, `true` per il collega;
+  - `test_bug_adr007_roster_forgets_last_years_volunteers`: il responsabile,
+    copiato dalla replica, vede il collega su `/manage/people`, non la
+    veterana.
+- I primi tre li inverte il 5.3, il quarto il 5.5: lo dicono i loro `@see`.
+
+*`AreaLifecycleTest` (4 test, su entrambi i motori)*
+- **Rinomina:** cambiano nome e famiglia. Turni, sotto-reparti, ruoli,
+  prodotti, casse, righe d'ordine e forniture restano sulla stessa area, e
+  per chi ci lavora resta "la sua area" su `/me`. Un nome vuoto è rifiutato
+  con il messaggio italiano.
+- **Cancellazione:** la fanno le chiavi esterne, perché `Area` non ha soft
+  delete.
+  - spariscono turni, iscrizioni, sotto-reparti e ruoli;
+  - le persone restano, e il responsabile non lo è più;
+  - le altre aree non vengono toccate;
+  - prodotti, casse, righe d'ordine e forniture restano, con area e
+    sotto-reparto nulli; la cassa continua a vendere il prodotto.
+
+*Verifiche*
+- Suite completa (1162 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito.
+- **Correzioni simulate del 5.3 e del 5.5**, confrontando per nome dell'area
+  invece che per id (la toppa A dell'ADR-007). Ognuna fa fallire solo il suo
+  test bug:
+  - "nuovi turni";
+  - "posto liberato";
+  - `isMyArea`;
+  - roster.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - la rinomina ignora la famiglia: fallisce la rinomina;
+  - i ruoli restano con area nulla (`nullOnDelete` sulla migrazione):
+    fallisce la cancellazione;
+  - i prodotti cancellati con l'area: falliscono i record dei moduli;
+  - le forniture senza `nullOnDelete` sul sotto-reparto: falliscono i due
+    test di cancellazione.
+
+*Per l'1.7*
+- **Decisione da prendere.** Cancellare un'area cancella anche i suoi turni
+  futuri con gli assegnati, e oggi non avvisa nessuno. L'1.7 elenca solo le
+  rotte dei turni. Il test lo fissa come caratterizzazione, con un commento:
+  se l'avviso deve valere anche qui, l'Action dell'1.7 va chiamata anche da
+  `AreaController::destroy`.
+
+*Deviazioni dal piano*
+1. **Il secondo bug si chiama
+   `test_bug_adr007_veteran_misses_seat_freed_of_the_next_edition`**: il piano
+   dava solo un frammento del nome.
+2. **I test di cancellazione coprono anche i sotto-reparti**, oltre a turni,
+   iscrizioni e ruoli.
+
+**Il piano originale**
+
+- `CrossEditionMembershipTest`:
+  - `test_bug_adr007_veteran_misses_new_shifts_of_the_next_edition`;
+  - `…_misses_seat_freed…`;
+  - `…_new_edition_area_is_not_my_area`;
+  - `…_roster_forgets_last_years_volunteers`.
+- `AreaLifecycleTest`: rinomina; la cancellazione a cascata di turni,
+  iscrizioni e ruoli; i record di modulo restano con area `null`.
+
+### 0.9 — Cancellazione delle persone ✔ fatto (4/12/2026)
+
+ADR-010 · Dipende da: 0.1 · Stima: 0,5 giorni
+
+**Esito.** Lo step aggiunge solo test (6, da 1162 a 1168), quindi non c'è
+nessun deploy da fare. I bug congelati sono 2, come da piano, e li inverte
+l'1.4: lo dicono i loro `@see`.
+
+*`OrganizerDeletePersonTest` (2 test bug, in `tests/Feature/Identity/`)*
+- `test_bug_adr010_organizer_delete_keeps_pii_and_commitments`: dopo
+  `DELETE /people/{id}` la riga è in soft delete ma conserva nome, telefono,
+  email, password e preferenze. Restano anche l'iscrizione assegnata al turno
+  futuro, il ruolo di responsabile e la sottoscrizione push. Controllo: link
+  magici e token password spariscono.
+- `test_bug_adr010_the_last_organizer_can_delete_themselves_via_people`:
+  l'unico organizzatore si cancella da `/people` e il tenant resta senza
+  organizzatori attivi.
+
+*`ProfileUpdateTest` (1 test)*
+- L'unico organizzatore, anche con la password giusta, riceve l'errore
+  italiano su `password`. Resta autenticato, e la riga resta intatta.
+
+*`ErasureTest` (3 test)*
+- **Tutti i campi azzerati, con un provider sui due percorsi**,
+  `DELETE /me/erase` e `DELETE /settings/profile`.
+  - Nel fixture ogni campo personale ha un valore, e il test lo verifica
+    prima della cancellazione.
+  - Dopo: nome "Utente rimosso"; nulli telefono, email, password,
+    `email_verified_at`, `link_requested_at`, `remember_token` e preferenze;
+    `is_organizer` falso; soft delete.
+  - Spariscono link, token password, sottoscrizioni push, ruoli e iscrizioni
+    future; quelle passate restano sulla riga anonima. La persona è
+    disconnessa.
+- **Guardia sullo schema:** ogni colonna di `people` sta nell'elenco delle
+  azzerate o in quello delle conservate (`id`, `tenant_id`, timestamp,
+  `deleted_at`). Una nuova colonna fa fallire il test finché non si decide se
+  `anonymize()` la azzera.
+
+*Verifiche*
+- Suite completa (1168 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito.
+- **Correzioni simulate dell'1.4**, ognuna fa fallire solo il suo test bug:
+  - `PersonController::destroy` chiama `anonymize()`;
+  - `PersonController::destroy` rifiuta l'ultimo organizzatore.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - `anonymize()` non azzera la password, `link_requested_at` o
+    `is_organizer`, oppure lascia i token password: fallisce il test dei
+    campi, su entrambi i percorsi. Prima di questo step la password e i
+    token non li controllava nessun test;
+  - le impostazioni senza il blocco dell'ultimo organizzatore: fallisce il
+    nuovo test di `ProfileUpdateTest`;
+  - le impostazioni senza logout: falliscono il test dei campi e quello
+    esistente di cancellazione dell'account;
+  - `/people` non revoca i link: fallisce il controllo del primo bug;
+  - una colonna `nickname` aggiunta a `people`: fallisce la guardia sullo
+    schema.
+
+*Per l'1.4*
+- Oggi la persona cancellata dall'organizzatore resta assegnata ai turni
+  futuri, e il turno la conta ancora. L'1.4 la toglie e annuncia il posto
+  liberato: il primo test bug va invertito su entrambe le cose.
+- `orders.created_by` resta sulla riga anonima. Il contributo dei moduli
+  all'anonimizzazione (ADR-010, ADR-006) non è in questo step.
+
+*Deviazioni dal piano*
+1. **La guardia sullo schema di `people`** non era nel piano. Rende
+   verificabile "tutti i campi" anche per le colonne future.
+
+**Il piano originale**
+
+- `OrganizerDeletePersonTest`:
+  - `test_bug_adr010_organizer_delete_keeps_pii_and_commitments`;
+  - `test_bug_adr010_the_last_organizer_can_delete_themselves_via_people`.
+- `ProfileUpdateTest`: l'unico organizzatore non si cancella.
+- `ErasureTest`: tutti i campi azzerati, su entrambi i percorsi esistenti.
+
+### 0.10 — Cassa, comande, forniture ✔ fatto (4/12/2026)
+
+ADR-008 · Dipende da: 0.1 · Stima: 0,5 giorni
+
+**Esito.** Lo step aggiunge solo test (5, da 1168 a 1173), quindi non c'è
+nessun deploy da fare. I bug congelati sono 2, come da piano: il primo lo
+inverte l'1.1, il secondo l'1.3, come dicono i loro `@see`.
+
+*`CassaTest` (2 test)*
+- `test_an_order_without_client_uuid_is_still_accepted`: due carrelli
+  identici, inviati senza `client_uuid`, diventano due ordini (numeri 1 e 2).
+  Dopo il 4.1 deve restare verde: senza UUID non si deduplica per contenuto.
+- `test_bug_adr008_single_till_orders_have_no_till`: con una sola cassa,
+  `/cassa` lavora su quella cassa (`currentTillId`) e nasconde il selettore.
+  La vendita però legge la cassa solo dalla sessione, dove nessuno l'ha messa.
+  Le conseguenze:
+  - l'ordine ha `till_id` nullo;
+  - l'elenco degli ultimi ordini della cassa non lo mostra;
+  - il menu della cassa non viene applicato: un prodotto che la cassa non
+    vende passa lo stesso.
+
+*`SupplyAttachmentTest` (2 test nuovi)*
+- `Storage::fake(SupplyAttachment::DISK)` al posto di `'local'`.
+- **Forma del percorso:** `supply-attachments/{tenant}/{fornitura}/` più un
+  nome casuale di 40 caratteri con l'estensione. Il nome originale, che può
+  contenere dati personali, sta solo sulla riga. Il test verifica anche nome,
+  mime e dimensione.
+- **File mancante → 404.**
+
+*`EventDeletionTest` (1 test bug)*
+- `test_bug_d33_deleting_an_event_wipes_orders_and_orphans_invoices`:
+  - `DELETE /events/{id}` porta via ordini, righe, casse, prodotti, forniture
+    e righe degli allegati;
+  - il PDF della fattura resta su disco senza nessuna riga;
+  - l'altro evento conserva i suoi incassi.
+
+*Verifiche*
+- Suite completa (1173 test) verde su SQLite e su PostgreSQL 16 locale. Pint
+  pulito.
+- **Correzioni simulate.** Ognuna fa fallire solo il suo test bug:
+  - 1.1: la vendita risolve la cassa come `index`, cioè dalla sessione,
+    altrimenti la prima;
+  - 1.3: la cancellazione rifiuta un evento con ordini;
+  - un rimedio parziale, cancellare le forniture con Eloquent prima
+    dell'evento: il test fallisce sul PDF.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - la vendita deduplica i carrelli: fallisce il test senza UUID, insieme a
+    quello esistente sulla numerazione;
+  - l'allegato salvato con il nome originale, oppure senza il tenant nel
+    percorso: fallisce la forma del percorso;
+  - il download senza il controllo di esistenza: fallisce il 404.
+- **Allineamento al disco.** Con `DISK` rinominato in `'public'`:
+  - i test nuovi restano verdi, perché seguono il codice;
+  - i test vecchi falliscono in 3 punti, e l'upload finisce sul disco reale
+    (`storage/app/public`). Il file creato dalla prova è stato rimosso.
+
+*Per l'1.3*
+- `attachments:orphans` trova le righe senza file, non i file senza riga:
+  nessun report vede i PDF lasciati da una cancellazione. Con la FK
+  `restrictOnDelete` non se ne creano di nuovi. Quelli eventualmente già su
+  disco in produzione richiedono un controllo a parte.
+
+*Deviazioni dal piano*
+1. **Anche `OrphanedAttachmentsTest` usa `SupplyAttachment::DISK`**, per la
+   stessa ragione di `SupplyAttachmentTest`.
+2. **Il test bug della cassa singola copre anche l'elenco degli ordini e il
+   menu**, conseguenze della stessa causa. L'1.1 li inverte insieme.
+3. **Il test D33 sta in un file nuovo, `EventDeletionTest`**: il piano non
+   indicava dove metterlo.
+
+**Il piano originale**
+
+- `CassaTest`:
+  - `test_an_order_without_client_uuid_is_still_accepted`, che deve restare
+    verde anche dopo il 4.1;
+  - `test_bug_adr008_single_till_orders_have_no_till`.
+- `SupplyAttachmentTest`: `Storage::fake(SupplyAttachment::DISK)` al posto di
+  `'local'` (allinea il test al codice, non cambia il comportamento); forma
+  del percorso; file mancante → 404.
+- `test_bug_d33_deleting_an_event_wipes_orders_and_orphans_invoices`.
+
+### 0.11 — Infrastruttura per i test di concorrenza ✔ fatto (4/12/2026)
+
+ADR-012 · Dipende da: 0.1 · Stima: 0,5 giorni
+
+**Esito.** L'infrastruttura è pronta per il 4.1, il 4.2 e il 10.x. Lo step
+tocca solo test e CI, quindi non c'è nessun deploy da fare. La run principale
+resta di 1173 test; il gruppo `pgsql` ne ha 5 e gira a parte.
+
+*Configurazione*
+- `phpunit.xml` esclude il gruppo `pgsql`. PHPUnit lo riammette quando si
+  passa `--group pgsql`: nel suo codice i gruppi passati da riga di comando
+  vengono tolti da quelli esclusi.
+- **CI**, nella gamba pgsql e dopo la suite principale:
+  - `createdb sagra_race`;
+  - `phpunit --group pgsql --fail-on-empty-test-suite` su quel database.
+- `CLAUDE.md` riporta il comando locale.
+
+*`tests/ConcurrencyTestCase.php`*
+- Usa `DatabaseTruncation`.
+- Prima dei trait, quindi prima di toccare il database, controlla:
+  - l'attributo `#[Group('pgsql')]` sulla classe, che PHPUnit non eredita;
+  - il driver PostgreSQL;
+  - le estensioni `pcntl` e `posix`.
+
+  Se uno manca, il test fallisce con il comando giusto nel messaggio. Così
+  un test di concorrenza finito nella run principale la fa fallire.
+- **`inParallel(n, closure, timeout)`**:
+  - nel padre `DB::disconnect()` prima del fork;
+  - nei figli `DB::purge()`, poi `mt_srand(getmypid())` e
+    `fake()->seed(getmypid())`;
+  - i figli si collegano, poi partono insieme, mezzo secondo dopo l'ultimo
+    fork;
+  - ogni figlio scrive il risultato, o l'eccezione con la traccia, in un file
+    temporaneo, poi esce con SIGKILL. Non esegue niente del padre: niente
+    buffer di output, funzioni di shutdown o distruttori;
+  - il padre raccoglie i risultati per indice. Un figlio che lancia
+    un'eccezione, muore senza risultato o supera il timeout (60 secondi di
+    default) fa fallire il test, e i figli rimasti vengono terminati.
+
+*`tests/Feature/Concurrency/ForkSanityTest.php` (5 test)*
+- **Il test di sanità del piano:** due figli inseriscono righe con valori
+  espliciti e il padre ne vede due. In più verifica che:
+  - ogni figlio sia già collegato quando parte;
+  - nessun figlio usi la connessione ereditata, controllato con una
+    `WeakMap` sul PDO del padre;
+  - il padre abbia chiuso la connessione prima del fork;
+  - processi e sessioni PostgreSQL (`pg_backend_pid()`) siano distinti.
+- **Il modello dei test di gara:** il padre crea tenant e organizzatore, due
+  figli creano persone con `POST /people`, il padre le vede.
+- **L'helper stesso:** un figlio che lancia, uno che muore e uno che resta
+  appeso fanno fallire il test, con un messaggio che dice quale figlio.
+
+*Verifiche*
+- Run principale (1173 test) verde su SQLite e su PostgreSQL 16 locale,
+  senza nessun test del gruppo (`--list-tests`). Gruppo `pgsql` verde in
+  locale 10 volte su 10. Pint pulito.
+- **Mutazioni**, ognuna provata e poi annullata:
+  - senza il blocco `<groups>` la run principale su SQLite fallisce nei 5
+    test, con il messaggio della guardia. Gli altri test restano verdi,
+    perché la guardia scatta prima di `DatabaseTruncation`;
+  - senza l'attributo `#[Group]`: la run principale fallisce, e il passo
+    separato non trova test. Senza `--fail-on-empty-test-suite` PHPUnit
+    uscirebbe con 0;
+  - `RefreshDatabase` al posto di `DatabaseTruncation`: fallisce il test
+    HTTP, perché i figli non vedono le righe del padre;
+  - senza la disconnessione nel padre, senza il `purge` nei figli, o senza
+    entrambi: fallisce il test di sanità;
+  - errori dei figli ignorati, oppure nessun timeout: falliscono i test
+    dell'helper.
+- **Laravel maschera la connessione condivisa.** Senza disconnessione e
+  `purge` la prima versione del test di sanità restava verde: quando il
+  socket condiviso si rompe, Laravel si riconnette da solo, e le sessioni
+  risultano comunque distinte. Per questo il test controlla l'oggetto PDO
+  invece delle sessioni.
+- **Il `purge` non è ridondante.** Dopo la disconnessione del padre, nel
+  figlio `getPdo()` resta nullo fino alla prima query. Senza `purge` il
+  figlio si collegherebbe solo dopo la partenza comune.
+
+*Deviazioni dal piano*
+1. **`--fail-on-empty-test-suite` nel passo CI**, oltre al comando del
+   piano: un gruppo rimasto vuoto non deve risultare verde.
+2. **Quattro test in più oltre a quello di sanità:** il modello HTTP e i tre
+   fallimenti dell'helper. Il test di sanità controlla anche connessioni e
+   sessioni.
+3. **Il passo separato, su CI, si vede dal commit di questo step**: il
+   criterio di completamento si verifica sul suo run.
+
+*Criterio verificato in CI* (commit `4fa0c0e`, annotato con lo 0.12): nella
+gamba pgsql la run principale esegue 1173 test, nessuno del gruppo, e il
+passo "Concurrency tests (PostgreSQL)" ne esegue 5, verdi.
+
+**Il piano originale**
+
+- Gruppo `pgsql`, escluso dalla run principale in `phpunit.xml` ed eseguito
+  in un passo CI separato, dopo la suite principale:
+  `DB_DATABASE=sagra_race vendor/bin/phpunit --group pgsql`.
+- `DatabaseTruncation` solo in quell'invocazione. Nella stessa run della
+  suite principale non migrerebbe il database, perché `RefreshDatabase` ha già
+  segnato lo schema come migrato.
+- Prima del fork `DB::disconnect()`; nei figli `DB::purge()`. I figli fanno
+  solo richieste HTTP su dati creati dal padre, oppure inseriscono valori
+  espliciti. Se un figlio usa le factory, serve `mt_srand(getmypid())` e
+  `fake()->seed(getmypid())`.
+- Test di sanità: due figli inseriscono righe con valori espliciti e il padre
+  ne vede due.
+
+*Completato quando* il passo separato è verde in CI e la run principale non
+esegue il gruppo.
+
+### 0.12 — Frontend ✔ fatto (4/12/2026)
+
+ADR-013 · Dipende da: 0.1 · Stima: 1 giorno
+
+**Esito.** Lo step aggiunge solo test Vitest (29, da 41 a 70, in 3 file
+nuovi), quindi non c'è nessun deploy da fare. Nessun bug congelato. I test
+simulano Inertia (`usePage`, `router`, `useForm`), `route()` e `AppLayout`;
+i componenti UI sono quelli veri.
+
+*`AppSidebar.test.ts` (13 test)*
+- **Tabella ruolo × moduli:** organizzatore e responsabile, con tutti i
+  moduli, nessuno e ciascuno da solo. Per ogni caso controlla le voci dei due
+  gruppi (titolo e link, in ordine) e il link del logo:
+  - l'organizzatore ha "Aree" e, sotto il separatore, Volontari (`/people`),
+    Eventi e Impostazioni;
+  - il responsabile ha le viste `/manage/...` e solo Volontari
+    (`/manage/people`);
+  - le voci di modulo hanno sempre lo stesso ordine, qualunque ordine
+    mandi il server;
+  - senza `modules` non c'è nessuna voce di modulo.
+- **Il ruolo `volunteer`** riceve il menu dell'organizzatore: il codice
+  controlla solo `manager`. Un volontario arriva alla sidebar solo
+  digitando un indirizzo `/settings/...`, e il server rifiuta comunque
+  quelle pagine. Lo fissa un test di caratterizzazione con un commento.
+
+*`Comande.test.ts` (7 test)*
+- **Polling:** `router.reload({ only: ['items'] })` a 15 secondi esatti (a
+  14,999 non parte), poi ogni 15. Con la scheda nascosta salta, e riprende
+  quando torna visibile. Dopo lo smontaggio si ferma.
+- **`setStatus`:** Pronto, Consegnato e Rimetti in coda chiamano
+  `PUT kitchen.update` con lo stato giusto e
+  `{ preserveScroll: true, preserveState: false }`. In più, coda e "pronto"
+  sono elencati a parte.
+
+*`Cassa.test.ts` (9 test)*
+- **Carrello:** una riga per prodotto, i tocchi si sommano; più e meno; a
+  zero la riga sparisce.
+- **Totale:** prezzo × quantità, arrotondato al centesimo (3 × 0,10 =
+  € 0.30).
+- **`checkout`:** `POST orders.store` con
+  `{ items: [{ product_id, quantity }], paid: true }` e
+  `preserveScroll`. Dopo il successo il carrello si svuota. Dopo un errore
+  il carrello resta e il pulsante torna attivo: è il nuovo tentativo a cui il
+  4.1 dà un `client_uuid` stabile.
+- **Pulsante:** disabilitato con il carrello vuoto e durante l'invio; un
+  secondo tocco non invia niente.
+
+*Verifiche*
+- `npm run test` (70 test), `lint:check` e `format:check` puliti.
+- **Mutazioni**, 16, ognuna provata e poi annullata. Ognuna fa fallire
+  almeno un test:
+  - sidebar: Forniture sempre visibile, "Aree" al responsabile, Comande
+    prima di Cassa, logo sempre su `/dashboard`;
+  - comande: polling a 30 secondi, anche a scheda nascosta, senza `only`,
+    timer mai fermato, `setStatus` senza `preserveState: false`;
+  - cassa: totale senza quantità o senza arrotondamento, `checkout` senza
+    `paid`, carrello non svuotato dopo il successo, pulsante bloccato dopo un
+    errore, pulsante attivo durante l'invio, righe a zero che restano.
+- `vue-tsc --noEmit` non parte per il `tsconfig` (problema già noto, step
+  13), quindi i nuovi test non hanno un controllo dei tipi. La CI non lo
+  esegue.
+
+*Note*
+- In `Comande.vue` la variabile `paused` non diventa mai vera: il polling
+  dipende solo dalla visibilità della scheda. Da togliere nello step 13.
+
+*Deviazioni dal piano*
+1. **I prototipi dello scratchpad del piano non erano disponibili** in
+   questa sessione: i test sono scritti da zero.
+2. **Test in più:** il ruolo `volunteer` nella sidebar; nelle comande la
+   separazione tra coda e "pronto"; nella cassa il carrello che resta dopo un
+   errore.
+
+**Il piano originale**
+
+Esistono già prototipi verificati nello scratchpad.
+
+- `AppSidebar.test.ts`: voci per ruolo × moduli.
+- `Comande.test.ts`: polling a 15 secondi solo con la scheda visibile;
+  `setStatus`.
+- `Cassa.test.ts`: carrello, totale, payload di `checkout`, pulsante
+  disabilitato.
+
+### 0.13 — Smoke dell'immagine in CI ✔ fatto (4/12/2026)
+
+ADR-011 · Dipende da: 0.1, S.3 · Stima: 1 giorno
+
+**Esito.** Il job `image-smoke` costruisce l'immagine vera a ogni push e la
+prova con tre script. Lo step tocca solo CI e script di prova, quindi non c'è
+nessun deploy da fare.
+
+*Job `image-smoke` (in `tests.yml`, accanto a backend e frontend)*
+- Controlla che Compose sia almeno 2.24.4. Il confronto è fatto con
+  `sort -V`, ed è stato provato anche con una versione più vecchia, che viene
+  rifiutata.
+- `docker build` con il nome in `SMOKE_IMAGE` (`sagra:smoke`).
+- Poi tre passi: `boot.sh`, `storage-persistence.sh` e `backup-restore.sh`.
+- Il controllo dei requisiti di piattaforma resta fuori, come da piano.
+
+*Nuovo `scripts/smoke/boot.sh`*
+- Usa la stessa `lib.sh` degli script di S.3: `.env` generato da
+  `.env.docker.example` con segreti usa e getta, progetto Compose isolato,
+  pulizia e ultimi log in caso di errore.
+- Controlla:
+  - `compose up -d --wait` di db, app, worker e scheduler;
+  - `/up` risponde 200, letto come codice HTTP dentro il container;
+  - `migrate:status --pending=1` esce con 0. Senza valore, `--pending` non
+    fa fallire niente (verificato nel codice di Laravel);
+  - worker e scheduler restano in esecuzione, senza nuovi riavvii, nei 30
+    secondi dopo che l'app è pronta.
+
+*Trovato: il worker si riavvia una volta su un database nuovo*
+- Worker e scheduler partono insieme all'app, non dopo. Il worker legge
+  `illuminate:queue:restart` dalla cache, che sta su database, prima che
+  l'app abbia creato la tabella `cache`. Muore, e Docker lo riavvia.
+- È una corsa, ma quasi sistematica: in locale 12 avvii su 13, e in CI
+  anche con l'immagine vera. Dopo il riavvio resta su.
+- Il 2.2b lo risolve già, perché fa dipendere worker e scheduler dall'app
+  healthy. Fino ad allora `boot.sh` controlla che restino su una volta che
+  l'app è pronta, e stampa il riavvio iniziale come `NOTE`.
+
+*Verifiche (in locale)*
+- La build vera qui non si può fare: il proxy blocca `deb.debian.org`, come
+  in S.3. Gli script sono girati sull'immagine sostitutiva di S.3
+  (Ubuntu e PHP 8.3, stessi passi di runtime e stesso entrypoint),
+  ricostruita dal codice attuale:
+  - `boot.sh` verde a ogni giro: 3 volte con la finestra di 15 secondi e
+    una con quella definitiva di 30;
+  - `storage-persistence.sh` con 4 controlli e `backup-restore.sh` con 22,
+    tutti verdi.
+- Il sostituto non ha l'healthcheck di FrankenPHP, quindi in locale
+  `--wait` aspetta solo che i container siano avviati. Con l'immagine vera,
+  in CI, aspetta anche l'app healthy.
+- Shellcheck pulito sugli script eseguibili.
+- **Mutazioni**, con modifiche temporanee all'override Compose, ognuna
+  provata e poi annullata:
+  - migrazioni all'avvio spente: fallisce `migrate:status`, e il worker va
+    in crash ciclico;
+  - worker che esce dopo 3 secondi: fallisce "resta su";
+  - scheduler che esce dopo 20 secondi: fallisce "resta su". Con la prima
+    finestra, di 15 secondi, passava: per questo è diventata di 30;
+  - app con un healthcheck che fallisce: fallisce `up --wait`.
+- Il 200 di `/up` non ha una mutazione sua: senza `/up`, `wait_for_app`
+  (già in `lib.sh`) fa fallire lo script prima.
+
+*Per il 2.2b*
+- Quando worker e scheduler aspettano l'app healthy, in `boot.sh` il
+  controllo diventa "mai riavviati" e la `NOTE` sparisce.
+
+*Deviazioni dal piano*
+1. **Uno script nuovo, `boot.sh`, invece di passi inline nel job**: così
+   si lancia anche a mano e usa la stessa `lib.sh` degli altri.
+2. **Worker e scheduler nel controllo**, oltre ad app e db; il servizio di
+   backup resta a `backup-restore.sh`, che ne controlla già l'healthcheck.
+3. **Il controllo "resta su" tollera il riavvio iniziale del worker**, fino
+   al 2.2b (vedi sopra).
+4. **La prova con l'immagine vera è il primo run del job in CI**: in locale
+   non si può costruire.
+
+*Verificato in CI* (commit `ce2787e`, annotato dopo il run): il job
+`image-smoke` è verde con l'immagine FrankenPHP vera.
+- Compose 5.1.3; build in 72 secondi, job intero in circa 3 minuti e mezzo.
+- `boot.sh` passa tutti i suoi 5 controlli, e stampa la `NOTE` del worker
+  riavviato una volta.
+- `storage-persistence.sh` (4 controlli) e `backup-restore.sh` (22) sono
+  verdi.
+
+**Il piano originale**
+
+- Job `image-smoke`:
+  - `docker build`;
+  - `compose up --wait` con un `.env` generato;
+  - `/up` risponde 200;
+  - `migrate:status` senza pending;
+  - gli script di S.3. Non costruiscono l'immagine: il job la costruisce e
+    passa il nome in `SMOKE_IMAGE`. Serve Compose 2.24.4 o successivo
+    (`!override`, `!reset` in `scripts/smoke/compose.smoke.yml`).
+- Il controllo dei requisiti di piattaforma **non** entra qui, perché oggi
+  fallirebbe: arriva con il 2.1.
+
+---
+
+## 7. Traccia A — prima della stagione
+
+### 1 — Correzioni puntuali
+
+Ognuna è un commit piccolo che inverte test "bug" dello step 0.
+
+**1.1 — Autorizzazione su ordini e fornitori, cassa registrata ✔ fatto
+(4/12/2026)** · ADR-005, ADR-008 · Dipende da: 0.3, 0.10 · Decisione: D29 ·
+Stima: 1 giorno
+
+**Esito.** Tre comportamenti cambiano, più una migrazione correttiva.
+La suite passa da 1173 a 1215 test e Vitest da 70 a 75. Il deploy resta da
+fare (vedi *Completato quando*).
+
+*Codice*
+- **Cassa registrata.** `OrderController` sceglie la cassa in un solo metodo,
+  usato da `index` e da `store`: quella in sessione, altrimenti la prima
+  dell'evento, ordinate per nome e poi per id. Con una cassa sola, quindi,
+  l'ordine registra `till_id`, compare tra gli ordini recenti della cassa e
+  rispetta il suo menu.
+- **Una cassa con ordini non si cancella.**
+  - La migrazione `2026_12_04_000001_restrict_deleting_tills_with_orders`
+    cambia la FK `orders.till_id` da `nullOnDelete` a `restrictOnDelete`.
+    Il `down` la riporta a `nullOnDelete`.
+  - `TillController::destroy` controlla prima e risponde con un errore di
+    validazione sulla chiave `till` (D35): «La cassa «…» ha già degli
+    ordini, quindi non si può eliminare: ogni ordine resta legato alla cassa
+    che l'ha battuto.». La FK resta come ultima difesa, se una vendita arriva
+    tra il controllo e la cancellazione.
+- **Stato di pagamento (`PUT /orders/{id}`).** Dopo `authorizeTenant` (404
+  per gli altri tenant) passano:
+  - l'organizzatore;
+  - per una cassa con area, il responsabile di quell'area;
+  - per una cassa senza area, solo l'organizzatore;
+  - per un ordine senza cassa, chi ha un ruolo nell'evento dell'ordine.
+
+  Tutti gli altri ricevono 403. Vendere resta di tutto lo staff, a qualunque
+  cassa.
+- **Fornitori.** `update` e `destroy` rispondono 403 a chi non è
+  organizzatore, dopo il 404 per gli altri tenant. `store` resta aperto a
+  tutto lo staff.
+- **Interfaccia.**
+  - `/cassa` passa `canChangePayment` per ogni ordine, calcolato una volta
+    per cassa. Chi non può cambiarlo vede lo stato come etichetta, non come
+    pulsante.
+  - La cancellazione di una cassa mostra l'errore `till`. La conferma non
+    dice più «Gli ordini già battuti restano».
+  - `/forniture` passa `canManageSuppliers`, e Modifica ed Elimina compaiono
+    solo all'organizzatore.
+- `dominio-e-decisioni.md`: precisazioni nelle righe Ordini/Cassa e
+  Forniture del §8.
+
+*Test invertiti* (rinominati senza `bug`; il nome di prima è nel docblock)
+- **Matrice:** le 10 celle `bug(…, '1.1')`. Sono 6 su modifica e
+  cancellazione dei fornitori (cucina, bar, ex) e 4 su `PUT orders` (cucina
+  sull'ordine passato, bar su entrambi, ex sull'ordine corrente). Ora sono
+  tutte 403.
+- **Nella matrice:**
+  - `test_a_past_role_cannot_toggle_paid_on_current_orders`;
+  - `test_a_past_role_cannot_edit_suppliers`;
+  - `test_only_the_manager_of_the_tills_area_toggles_paid`;
+  - `test_only_the_organizer_edits_and_deletes_suppliers` (aggiungere resta
+    aperto allo staff).
+- **`CassaTest`:** `test_a_single_till_records_its_orders`. Con una cassa
+  sola, l'ordine registra la cassa, compare tra gli ordini della cassa, e un
+  prodotto fuori menu viene rifiutato.
+- **`TillTest`:** `test_deleting_a_till_keeps_its_orders` diventa
+  `test_a_till_with_orders_cannot_be_deleted`, con il messaggio e la cassa
+  che resta sull'ordine.
+
+*Test nuovi*
+- **Righe della matrice** (12 celle ciascuna):
+  - `PUT orders/{eventOrder}`, cassa senza area: solo l'organizzatore;
+  - `PUT orders/{looseOrder}`, ordine senza cassa: cucina e bar sull'ordine
+    corrente, ex su quello passato `bug(302, 403, '9.4')`;
+  - `DELETE tills/{till}`, cassa con ordini: `invalid:till` per chi la può
+    gestire, 404 per gli altri, ex sulla propria cassa passata
+    `bug('invalid:till', 403, '9.4')`.
+- **Nella matrice:**
+  - `test_the_payment_without_an_area_or_a_till`;
+  - `test_a_till_with_orders_stays`.
+- **`TillTest`:**
+  - `test_a_till_without_orders_is_deleted`;
+  - `test_the_database_keeps_a_till_with_orders`: la FK da sola, con la query
+    che fallisce come ultima azione (§4);
+  - `test_the_page_says_who_changes_the_payment`.
+- **`FornitureTest`:** `test_only_the_organizer_manages_the_suppliers_on_the_page`.
+- **Vitest:**
+  - `Cassa.test.ts`: pulsante o etichetta per lo stato, messaggio della cassa
+    con ordini (3 test);
+  - `Forniture.test.ts`, nuovo: Modifica ed Elimina solo all'organizzatore
+    (2 test).
+- **404 per gli altri tenant:** lo tengono le righe `stranger` della matrice
+  e `CrossTenantMatrixTest`.
+
+*Verifiche*
+- Suite completa (1215 test) verde su SQLite e su PostgreSQL 16 locale.
+  Gruppo `pgsql` (5 test) verde. Pint, ESLint, Prettier e Vitest (75 test)
+  puliti.
+- **Migrazione** provata su un database di test PostgreSQL e su un file
+  SQLite: `up` dà RESTRICT, `down` SET NULL, un nuovo `up` di nuovo
+  RESTRICT. Su SQLite Laravel ricrea la tabella, e le altre 3 FK di `orders`
+  restano.
+- **Cancellazione di un evento (D33).** Con il RESTRICT, la cascata
+  dall'evento funziona ancora su tutti e due i motori: gli ordini se ne vanno
+  prima delle casse. `test_bug_d33_…` resta invariato e verde fino all'1.3.
+- **Mutazioni**: 18, tutte uccise. Ognuna è stata provata e poi annullata.
+  - La vendita legge la cassa solo dalla sessione, oppure senza il ripiego
+    sulla prima cassa: fallisce `test_a_single_till_records_its_orders`.
+  - Sul pagamento fallisce sempre la matrice, nelle celle indicate:
+    - controllo tolto: `PUT orders/{order}`;
+    - l'organizzatore non più privilegiato: `PUT orders/{eventOrder}`;
+    - ordine senza cassa aperto a tutti, o a un ruolo in qualunque edizione:
+      `PUT orders/{looseOrder}`, cucina sull'ordine passato;
+    - cassa senza area aperta a tutti: `PUT orders/{eventOrder}`;
+    - cassa con area aperta a tutti: `PUT orders/{order}`.
+  - Il flag della pagina sempre vero: fallisce
+    `test_the_page_says_who_changes_the_payment`.
+  - Il controllo sugli ordini tolto dalla cancellazione della cassa: fallisce
+    `DELETE tills/{till}`.
+  - La FK di nuovo `nullOnDelete`: fallisce
+    `test_the_database_keeps_a_till_with_orders`.
+  - Fornitori:
+    - modifica o cancellazione aperte allo staff: le righe della matrice;
+    - senza il controllo di tenant, che il ruolo non sostituisce: la cella
+      `stranger`, perché l'organizzatore di un'altra associazione modifica
+      il fornitore;
+    - `canManageSuppliers` sempre vero: il test di `FornitureTest`.
+  - Frontend:
+    - stato sempre pulsante: «shows the others the state, not a button»;
+    - errore della cassa ignorato: «shows why a till with orders stays»;
+    - pulsanti dei fornitori sempre visibili: il test di `Forniture.test.ts`.
+
+*Completato quando*
+- **Test elencati verdi in CI e test bug invertiti nello stesso commit:
+  fatto.** Sul commit `2cf9106` sono verdi tutti e 5 i job: backend su
+  SQLite, backend su PostgreSQL con il gruppo `pgsql`, frontend, quality e
+  image-smoke.
+- **Deploy e `/up`: da fare (maintainer).** Il deploy porta una migrazione:
+  `php artisan migrate`, poi `/up`.
+- **Compatibilità all'indietro.** Nella finestra di deploy, la versione N-1
+  che cancella una cassa con ordini riceve un 500 dalla FK, invece di
+  azzerare il collegamento. La produzione è vuota (S.1), quindi il caso non
+  si presenta. Al contrario, la versione N accetta gli ordini senza cassa
+  scritti dalla N-1: valgono per loro le regole dell'ordine senza cassa.
+
+*Deviazioni dal piano*
+1. **Una riga in più nella matrice, «ordine senza cassa»**, perché la regola
+   è nel piano ma non aveva una riga.
+2. **La riga `DELETE tills` già presente passa su una cassa senza ordini**
+   (`spareTill`), così continua a provare chi può cancellare. La riga sulla
+   cassa con ordini è quella nuova. Nella fixture ogni area ha ora una cassa
+   di riserva. Le due Cucine hanno in più una cassa senza area con il suo
+   ordine e un ordine senza cassa. Anche `TwoTenants` ha una cassa di
+   riserva, e la riga `DELETE tills` di `CrossTenantMatrixTest` punta lì:
+   la protezione tra tenant si prova senza che il controllo sugli ordini la
+   copra.
+3. **Nella matrice, ogni cella vende alla cassa del suo set (sessione).**
+   Senza scelta la vendita ora va alla prima cassa dell'evento, «Cassa Bar»,
+   che non vende il panino della Cucina. Per la stessa ragione
+   `test_bug_adr005_past_role_creates_orders` (9.4) mette la cassa in
+   sessione e conta gli ordini in modo relativo: resta un test bug.
+4. **Interfaccia** (non era nel piano): etichetta al posto del pulsante di
+   pagamento, errore della cassa con ordini, pulsanti dei fornitori. Senza,
+   chi non ha il permesso avrebbe pulsanti che rispondono 403.
+5. **I test invertiti cambiano nome** e perdono `bug`. Il nome di prima resta
+   nel docblock.
+6. **Messaggio comprensibile** come errore di validazione sulla chiave
+   `till`, mostrato dalla pagina Cassa. La chiave generica `domain` e il
+   componente globale arrivano con l'1.2.
+
+**Il piano originale**
+
+- *Cosa:*
+  - `OrderController::store` risolve la cassa come fa `index`: dalla
+    sessione, altrimenti la prima cassa dell'evento. Così con una sola cassa
+    l'ordine registra `till_id`;
+  - una cassa con ordini non si cancella: `orders.till_id` passa a
+    `restrictOnDelete`, con un messaggio comprensibile;
+  - `PUT /orders/{id}`:
+    - ordine con una cassa che ha un'area: lo possono fare l'organizzatore o
+      il responsabile di quell'area;
+    - cassa senza area: solo l'organizzatore;
+    - ordine senza cassa (evento senza casse, o dati storici): basta un ruolo
+      nell'evento dell'ordine;
+  - fornitori: chiunque sia staff può crearli; modificarli e cancellarli
+    resta all'organizzatore.
+- *Test:*
+  - si invertono le righe "bug" della matrice e
+    `test_bug_adr008_single_till_orders_have_no_till`;
+  - nuove righe: "cassa senza area", "cassa con ordini non cancellabile";
+  - il 404 si mantiene per gli altri tenant.
+
+**1.2 — Errori di dominio come errori di validazione ✔ fatto (5/12/2026)** ·
+ADR-002 · Dipende da: 0.5 · Decisione: D35 · Stima: 1 giorno
+
+**Esito.** Una regola di dominio violata arriva come errore sul modulo, in
+italiano. La suite passa da 1215 a 1222 test e Vitest da 75 a 81. Il deploy
+non porta migrazioni.
+
+*Codice*
+- **`App\Exceptions\DomainRuleException`**, sottoclasse di
+  `DomainException`. La lanciano le quattro regole dei modelli, con messaggi
+  in italiano:
+  - `Shift`: «Un turno non può finire prima di iniziare.»;
+  - `Phase`: «Una fase non può finire prima di iniziare.» e «Le fasi non
+    possono sovrapporsi.»;
+  - `PersonRole`: «Un responsabile deve avere un'area.».
+- **`withExceptions`** la trasforma con `map()` in una `ValidationException`
+  sulla chiave `domain`: redirect indietro con l'errore, come ogni errore di
+  validazione. Non la segnala nei log (`dontReport`).
+- **`FlashMessages`** nel layout (`AppLayout`), sopra ogni pagina:
+  - `errors.domain` come avviso rosso (`role="alert"`) e `flash.success` come
+    esito verde (`role="status"`), ognuno con un pulsante per chiuderlo;
+  - un messaggio chiuso resta chiuso finché una visita nuova non porta props
+    nuove. Così la ricarica parziale delle comande non lo riapre;
+  - gli errori dei campi restano vicino ai campi.
+- **`flash.success`** condiviso da `HandleInertiaRequests`. La notifica di
+  prova manda «Notifica di prova inviata: arriva a momenti.», al posto di
+  `testNotificationSent`, che nessuna pagina riceveva. La pagina
+  Organizzazione perde il suo messaggio locale, che sarebbe un doppione.
+- **`validateEvent`** ordina e confronta le date delle fasi con Carbon.
+- **`App\Support\ShiftSchedule::moveByDays`** sposta un turno di N giorni
+  conservando gli orari. Se un orario non esiste nel giorno di arrivo, dà un
+  errore di dominio: «Il turno 02:30–03:00 non si può copiare al
+  28/03/2027: quel giorno le 02:30 non esistono, perché scatta l'ora
+  legale.». L'helper legge gli orari come ora locale (D36), perché
+  PostgreSQL li restituisce etichettati UTC: è quello che farà il cast
+  dell'1.8.
+- **`replicateDay`** usa l'helper dentro una transazione: o tutti i turni del
+  giorno, o nessuno. Anche la replica dell'edizione usa l'helper.
+- `dominio-e-decisioni.md`: la riga D35 dice com'è implementata.
+
+*Test invertiti* (rinominati; il nome di prima è nel docblock)
+- `test_overlapping_phases_without_leading_zeros_are_refused_by_the_form`:
+  errore su `phases`, nessuna fase scritta.
+- `test_replicating_a_day_onto_the_dst_day_is_refused`: errore su `domain`
+  con il messaggio dell'ora legale, nessun turno copiato.
+- `test_replicating_an_edition_onto_the_dst_day_is_refused`: errore su
+  `domain`. Nessun evento, fase o turno in più.
+
+*Test nuovi*
+- **In `DomainErrorsTest`:**
+  - fasi senza zeri iniziali che non si sovrappongono: accettate;
+  - un turno che solo con la fine cade nell'ora che salta: rifiutato
+    anche lui;
+  - un giorno che non si può copiare tutto non viene copiato per niente;
+  - un giorno normale si copia con gli stessi orari;
+  - una `DomainRuleException` lanciata da una rotta del test diventa un
+    errore su `domain` e non viene segnalata;
+  - una `DomainException` generica resta 500 e viene segnalata.
+- **I test dei modelli** in `tests/Feature/Core` controllano classe e
+  messaggio italiano delle quattro regole.
+- **`OrganizationSettingsTest`:** `test_the_test_notification_says_it_went`.
+  Il flash arriva alla pagina una volta sola.
+- **Vitest:**
+  - `FlashMessages.test.ts` (5 test): niente senza messaggi, avviso,
+    errori dei campi esclusi, esito, chiusura che resiste alla ricarica
+    parziale;
+  - `AppLayout.test.ts`: i messaggi stanno sopra la pagina.
+
+*Verifiche*
+- Suite completa (1222 test) verde su SQLite e su PostgreSQL 16 locale.
+  Gruppo `pgsql` verde. Pint, ESLint, Prettier e Vitest (81 test) puliti.
+- **Mutazioni**: 16, tutte uccise, ognuna provata e poi annullata. Due erano
+  sopravvissute al primo giro e hanno portato due test:
+  - **ordinamento delle fasi come testo:** il caso che si sovrappone lo
+    prendeva comunque. Ora c'è il caso che non si sovrappone;
+  - **messaggio del modello in inglese:** nessun test lo fissava. Ora lo
+    fissano i test dei modelli.
+
+  Le altre:
+  - senza `map()`: 500;
+  - senza `dontReport`: segnalata;
+  - `map()` su ogni `DomainException`: il 500 generico sparisce;
+  - confronto come stringhe;
+  - helper senza controllo dell'ora legale, o senza la lettura come ora
+    locale (che fallisce solo su PostgreSQL);
+  - replica del giorno senza transazione;
+  - replica dell'edizione senza helper;
+  - `success` non condiviso;
+  - `PersonRole` con una `DomainException` generica;
+  - nel componente: errori dei campi mostrati, chiusura per sempre,
+    `FlashMessages` tolto dal layout.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `158fe42` sono verdi tutti e 5 i job.
+- **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione.
+
+*Deviazioni dal piano*
+1. **Una sottoclasse invece di `DomainException`.** Symfony ne lancia un paio
+   al suo interno. Convertirle tutte in errori per l'utente nasconderebbe un
+   bug, che invece deve restare un 500 nei log.
+2. **La chiave del flash è `success`, non `status`.** Le pagine di
+   autenticazione e delle impostazioni usano `status` per i loro codici
+   (`verification-link-sent`): il componente globale li mostrerebbe grezzi.
+3. **L'helper serve anche la replica dell'edizione, non solo
+   `replicateDay`.** Il piano lo lasciava al 5.4. Senza, la replica
+   dell'edizione sull'ora legale darebbe il messaggio generico del modello.
+4. **L'helper controlla l'ora legale da sé**, invece di lasciar fare
+   all'invariante del modello. Il messaggio è chiaro, e prende anche il caso
+   in cui solo la fine cade nell'ora che salta: lì il modello non direbbe
+   niente e il turno finirebbe un'ora dopo.
+5. **L'helper legge gli orari come ora locale**, anticipando per i soli turni
+   copiati il cast dell'1.8. Senza, su PostgreSQL il controllo non vede il
+   cambio d'ora.
+
+**Il piano originale**
+
+- *Cosa:*
+  - `withExceptions` trasforma un `DomainException` in un redirect `back()`
+    con un errore sulla chiave `domain`, con messaggi in italiano;
+  - un componente globale di errori e flash nel layout (corregge anche il
+    flash `testNotificationSent`, che oggi non arriva);
+  - confronto delle date in `EventController::validateEvent` fatto con
+    Carbon, non sulle stringhe;
+  - un unico helper per spostare i turni di N giorni, usato da `replicateDay`
+    (e poi da 5.4). La replica del giorno e dell'edizione sull'ora legale
+    diventa un errore di dominio: nessun 500 e nessun evento creato.
+- *Test:* si invertono i tre test bug di `DomainErrorsTest`; un test Vitest
+  mostra l'errore globale.
+
+**1.3 — Cancellazione dell'evento protetta ✔ fatto (5/12/2026)** · D33 ·
+Dipende da: 0.10, 1.2 · Decisione: D33, D35 · Stima: 0,5 giorni
+
+**Esito.** Un evento con ordini o forniture non si cancella più: si riceve un
+errore che dice perché. Un evento senza ordini né forniture si cancella come
+prima, e la conferma dice cosa porta via. La suite passa da 1222 a 1230 test
+e Vitest da 81 a 84. C'è una migrazione correttiva.
+
+*Codice*
+- **Il rifiuto lo danno i moduli, non il core.**
+  - `OrdersServiceProvider` e `SuppliesServiceProvider` ascoltano
+    `Event::deleting`. Se l'evento ha ordini o forniture lanciano una
+    `DomainRuleException`, che l'1.2 trasforma in un errore sulla chiave
+    `domain`: «L'evento «Sagra 2027» ha già 3 ordini, cioè un incasso: per
+    questo non si può eliminare.» e «… ha già 2 forniture, cioè delle spese:
+    …».
+  - Il controllo non guarda il flag del modulo. Spegnere un modulo nasconde i
+    dati ma non li cancella, quindi un evento con il modulo spento resta
+    protetto.
+  - Gli allegati appartengono a una fornitura, quindi basta contare le
+    forniture.
+  - I due provider stanno in `bootstrap/providers.php` e nella mappa dei
+    moduli (`Tests\Feature\Architecture\Modules`): il core non nomina
+    nessuna classe di modulo, e `CoreModuleBoundaryTest` resta com'era.
+- **L'ultima difesa è nel database.** La migrazione
+  `2026_12_05_000001_restrict_deleting_events_with_orders_or_supplies` porta
+  `orders.event_id` e `supplies.event_id` da `cascadeOnDelete` a
+  `restrictOnDelete`. Il `down` le riporta a `cascadeOnDelete`. Provata su
+  PostgreSQL avanti, indietro e di nuovo avanti.
+- **La conferma dice cosa si cancella davvero.**
+  - `EventController::show` passa `event.deletes`, con il numero di turni,
+    iscrizioni e responsabili (persone distinte) dell'evento.
+  - `Events/Show.vue` costruisce il messaggio: le fasi, N aree, N turni, N
+    iscrizioni (disponibilità e assegnazioni) e N responsabili, insieme al
+    listino e alle casse; non si può annullare; un evento con ordini o
+    forniture invece non si elimina.
+  - Se il server rifiuta, l'errore compare nell'area messaggi del layout
+    (1.2).
+
+*Test invertiti*
+- `EventDeletionTest::test_bug_d33_deleting_an_event_wipes_orders_and_orphans_invoices`
+  → `test_an_event_with_orders_and_invoices_is_not_deleted`. Ora l'evento,
+  gli ordini, la fornitura, la riga dell'allegato e il file su disco restano,
+  e la risposta torna alla pagina con l'errore `domain`.
+
+*Test nuovi*
+- In `EventDeletionTest`:
+  - un evento con un ordine e il modulo spento è rifiutato, con il messaggio
+    al singolare;
+  - un evento con sole forniture è rifiutato;
+  - il messaggio conta gli ordini (3) e dice «una fornitura» al singolare;
+  - un evento senza ordini né forniture si cancella con fasi, aree,
+    sotto-aree, turni, iscrizioni, responsabili, listino e casse. Un altro
+    evento conserva i suoi, compresi i suoi ordini e le sue forniture;
+  - la pagina dell'evento conta turni, iscrizioni e responsabili del solo
+    evento, e conta una volta sola un responsabile con due aree;
+  - le chiavi esterne rifiutano da sole: una cancellazione di massa salta gli
+    eventi del modello, e la query che fallisce è l'ultima azione (§4). Un
+    test per gli ordini e uno per le forniture.
+- Vitest, `Events/Show.test.ts`: il messaggio di conferma con i numeri e
+  l'avviso su ordini e forniture, il singolare, e nessuna richiesta se la
+  conferma è annullata.
+- Fixture cross-tenant: `TwoTenants` ha uno `spareEvent` vuoto. Il controllo
+  positivo di `DELETE events/{event}` lo usa, perché l'evento del fixture ha
+  ordini e forniture.
+
+*Verifiche.* 18 mutazioni, tutte uccise. Una era sopravvissuta al primo giro:
+le forniture contate su tutti gli eventi. Nel test dell'evento cancellabile
+l'altro evento non aveva né ordini né forniture; ora li ha, e lo stesso test
+uccide anche la mutazione gemella sugli ordini.
+
+Le altre:
+- un provider non registrato (una per modulo);
+- il controllo degli ordini solo con il modulo acceso;
+- il listener che annulla in silenzio (`return false`) invece di lanciare;
+- il singolare sbagliato, per ordini e per forniture;
+- una FK lasciata a `cascadeOnDelete` (una per tabella);
+- i conteggi della conferma su tutti gli eventi (turni, iscrizioni), i
+  responsabili non distinti, i conteggi tolti;
+- nel componente: la conferma ignorata, le iscrizioni tolte dal messaggio,
+  il singolare sbagliato, l'avviso su ordini e forniture tolto.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `4dbca71` sono verdi tutti e 5 i job.
+- **Un evento vuoto resta cancellabile: fatto**, con il test dello scheletro.
+- **Deploy e `/up`: da fare (maintainer).** Il deploy porta una migrazione:
+  `php artisan migrate`, poi `/up`. La produzione è vuota (S.1), quindi
+  nessun evento con ordini da correggere.
+
+*Deviazioni dal piano*
+1. **Il rifiuto sta nei moduli, non in `EventController`.** Il piano diceva
+   solo «rifiuto con un errore di validazione». Contare ordini e forniture dal
+   controller avrebbe fatto nominare al core due classi di modulo, contro
+   ADR-006 e `CoreModuleBoundaryTest`. Un listener su `Event::deleting` in un
+   provider per modulo tiene la dipendenza nel verso giusto, senza introdurre
+   ancora il contratto `ModuleDefinition`.
+2. **Se l'evento ha sia ordini sia forniture, il messaggio ne nomina uno
+   solo**, quello del primo provider registrato (gli ordini). Basta per dire
+   perché l'evento resta; unire i due messaggi richiederebbe un registro
+   comune.
+3. **La conferma conta solo i dati del core** (aree, turni, iscrizioni,
+   responsabili). Listino e casse sono nominati senza numeri, per la stessa
+   ragione della deviazione 1.
+
+**Il piano originale**
+
+- *Cosa:*
+  - rifiuto con un errore di validazione se l'evento ha ordini, forniture o
+    allegati;
+  - migrazione: `orders.event_id` e `supplies.event_id` diventano
+    `restrictOnDelete` (nessun dato da correggere);
+  - un messaggio di conferma che dice cosa si cancella davvero.
+- *Test:* si inverte il test bug D33; un evento vuoto resta cancellabile.
+
+**1.4 — Un solo percorso di cancellazione delle persone e indici parziali ✔
+fatto (5/12/2026, dry-run in produzione da fare)** · ADR-010, ADR-004 ·
+Dipende da: 0.4, 0.9, 1.2 · Decisione: D23, D34, D35, D41 · Stima: 1 giorno
+
+**Esito.** Cancellare una persona vuol dire anonimizzarla, da qualunque
+parte la si cancelli. Un contatto lasciato da una riga cancellata non blocca
+più nessuno. La suite passa da 1230 a 1254 test e Vitest da 84 a 86. Ci sono
+una migrazione e un comando da eseguire in produzione (vedi *Completato
+quando*).
+
+*Codice*
+- **`App\Actions\ErasePerson`** (D23, D34), la prima Action del progetto.
+  Riceve l'attore e la persona, e fa nell'ordine:
+  - **controllo d'ingresso:** la persona stessa, o un organizzatore della
+    stessa associazione, altrimenti `AuthorizationException` (403);
+  - **ultimo organizzatore:** `DomainRuleException` «Sei l'unico
+    organizzatore: nomina prima un altro organizzatore.»;
+  - **anonimizzazione in una transazione:** prima raccoglie i turni futuri su
+    cui la persona era *assegnata*, poi chiama `anonymize()`;
+  - **posti liberati:** dopo il commit, per ognuno di quei turni,
+    `SeatFreedNotifier` con l'attore come mittente. Un turno ancora coperto,
+    uno passato o uno per cui la persona si era solo offerta non vengono
+    annunciati.
+- **I tre ingressi passano dall'Action.**
+  - `PersonController::destroy` anonimizza al posto del soft delete, e
+    risponde «Hai eliminato Mario Rossi: nome e contatti sono cancellati, i
+    suoi turni passati restano anonimi.». L'organizzatore che cancella sé
+    stesso viene disconnesso, come da `/me/erase`.
+  - `/me/erase`: il rifiuto dell'ultimo organizzatore è un errore `domain`,
+    che il layout mostra.
+  - Impostazioni: il rifiuto resta sul campo `password` del dialogo, perché è
+    lì che lo si legge.
+  - Chi cancella sé stesso passa all'Action l'istanza autenticata. Così il
+    logout trova il `remember_token` già vuoto e non ne scrive uno nuovo
+    sulla riga anonima.
+- **`Person::anonymize()`** prende i campi da una costante `ERASED`. Su una
+  riga già cancellata non tocca `deleted_at`. Lo scope `withPersonalData`
+  trova le righe in cui almeno uno di quei campi non è ancora svuotato.
+- **Indici parziali.** La migrazione
+  `2026_12_05_000002_make_people_contacts_unique_among_active_people`
+  ricrea `people_tenant_id_phone_unique` e `people_tenant_id_email_unique`
+  con `WHERE deleted_at IS NULL`, con SQL grezzo valido su PostgreSQL e su
+  SQLite. Il `down` torna agli indici pieni, e fallisce se una riga
+  cancellata e una attiva condividono un contatto. Provata avanti, indietro e
+  di nuovo avanti su entrambi i motori.
+- **Impostazioni:** la regola di unicità dell'email ha `withoutTrashed()`,
+  come gli altri ingressi.
+- **`people:anonymize-trashed {--dry-run}`.** Conta le righe cancellate che
+  hanno ancora dati personali. Senza `--dry-run` le anonimizza una per una,
+  ciascuna nella sua transazione, e conserva la data di cancellazione. Toglie
+  anche i turni futuri, i ruoli, i link e le sottoscrizioni push rimasti, e
+  non manda notifiche. È idempotente.
+- **Conferma di `/people`:** dice che nome, contatti e accessi vengono
+  cancellati, che la persona lascia i turni futuri (e che l'area viene
+  avvisata), che i turni passati restano senza nome, e che non si può
+  annullare.
+
+*Prima del cambio.* `ErasureSideEffectsTest` non esisteva, e lo scrive
+questo step. Prima della modifica i quattro test giravano verdi sul codice di
+allora, compreso il test bug sul vecchio `/me/erase`. Con il nuovo percorso il
+test bug fallisce, e si inverte.
+
+*Test invertiti*
+- `ErasureSideEffectsTest::test_bug_adr010_self_erasure_frees_the_seat_silently`
+  → `test_self_erasure_tells_the_area_a_seat_is_free`.
+- `OrganizerDeletePersonTest`:
+  - `test_bug_adr010_organizer_delete_keeps_pii_and_commitments` →
+    `test_organizer_delete_anonymizes_and_frees_the_seat`. Campi svuotati;
+    iscrizione futura, ruolo, push, link e token spariti; l'area avvisata,
+    l'organizzatore che ha agito no; il messaggio di esito;
+  - `test_bug_adr010_the_last_organizer_can_delete_themselves_via_people` →
+    `test_the_last_organizer_cannot_delete_themselves_via_people`.
+- `ContactUniquenessTest`:
+  - `test_bug_adr004_readding_a_deleted_phone_is_a_500` →
+    `test_a_deleted_persons_phone_can_be_added_again`;
+  - `test_bug_adr004_settings_profile_counts_deleted_people` →
+    `test_settings_profile_ignores_deleted_people`.
+
+*Test nuovi*
+- `ErasureSideEffectsTest`: la storia passata resta e conta, sulla riga
+  anonima; il contatto si riusa; né un link di prima né la vecchia password
+  aprono l'account; solo un turno futuro rimasto scoperto viene annunciato.
+- `OrganizerDeletePersonTest`: l'organizzatore che cancella sé stesso da
+  `/people` è anonimizzato e disconnesso, con `remember_token` vuoto e il
+  link di prima inutile; il controllo d'ingresso dell'Action rifiuta un
+  volontario e un organizzatore di un'altra associazione.
+- `ContactUniquenessTest::test_a_contact_kept_by_a_deleted_row_is_accepted`:
+  una riga cancellata alla vecchia maniera, con il contatto ancora sopra, non
+  blocca nessuno dei 12 ingressi.
+- `ErasureTest`: `/people` è il terzo percorso di cancellazione di sé, con la
+  stessa verifica di tutti i campi.
+- `AnonymizeTrashedCommandTest`: il dry-run conta e non cambia nulla;
+  l'esecuzione anonimizza solo la riga cancellata con dati personali,
+  conserva la data di cancellazione, toglie turno futuro, ruolo e push,
+  lascia la storia passata e non tocca né le attive né le già anonime; un
+  secondo giro trova 0; ognuno dei 9 campi, da solo, fa contare la riga.
+- Vitest, `People/Index.test.ts`: il testo della conferma e nessuna
+  richiesta se la si annulla.
+
+*Verifiche.* 23 mutazioni, tutte uccise:
+- `/people`: soft delete nudo, istanza sbagliata per chi cancella sé stesso,
+  niente logout, niente messaggio di esito;
+- Action: senza il controllo dell'ultimo organizzatore, senza annuncio,
+  annuncio a nome della persona cancellata, anche i turni solo offerti,
+  chiunque può cancellare, un organizzatore di qualunque associazione;
+- `anonymize()` che cancella di nuovo una riga già cancellata;
+- lo scope in AND, o senza i campi non nulli;
+- un indice non parziale (telefono, email);
+- impostazioni senza `withoutTrashed`, o con l'errore su `domain`;
+- `/me/erase` sul vecchio percorso;
+- comando: il dry-run che scrive, anche le righe attive, tutte le righe
+  cancellate;
+- nel componente: la conferma ignorata, il vecchio testo.
+
+Per arrivarci, due test sono stati rinforzati:
+- **il collega senza email non riceveva nulla anche con la notifica
+  inviata:** senza canali il fake non la registra. Ora ha un'email;
+- **l'organizzatore non era nel pubblico dell'area:** l'annuncio a nome della
+  persona cancellata sopravviveva. Ora ha lavorato nell'area.
+
+La transazione dell'Action non ha un test: farla fallire a metà richiede di
+iniettare un errore.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `1bf23cb` sono verdi tutti e 5 i job.
+- **Dry-run in produzione: da fare (maintainer).** Dopo il deploy:
+  `php artisan migrate`, poi `php artisan people:anonymize-trashed --dry-run`,
+  da annotare qui. La produzione è vuota (S.1), quindi il conteggio atteso è
+  0. Se non lo fosse, l'esecuzione reale (`people:anonymize-trashed`) aspetta
+  la tua conferma, e poi un secondo dry-run deve dare 0.
+- **Deploy e `/up`: da fare (maintainer).**
+
+*Deviazioni dal piano*
+1. **`ErasureSideEffectsTest` è nato in questo step**, non prima: il piano lo
+   dava per esistente. Il test bug è stato verificato sul vecchio percorso
+   prima di invertirlo.
+2. **`/me/erase` risponde su `domain`, non più su `erase`.** Nessuna pagina
+   mostrava `erase`, quindi l'organizzatore unico non vedeva il rifiuto; ora
+   lo mostra il layout. `ErasureTest` è aggiornato di conseguenza. Le
+   impostazioni invece restano su `password`.
+3. **L'organizzatore che si cancella da `/people` viene disconnesso.** Prima
+   restava in una sessione di una riga ormai anonima.
+4. **Il comando chiama `anonymize()`, non l'Action**, e non manda notifiche:
+   le righe sono già cancellate e non c'è un attore. Sceglie le righe in base
+   ai campi personali, non alle relazioni: una riga cancellata alla vecchia
+   maniera ha sempre almeno nome e contatti.
+5. **Fuori dal piano, la conferma e il messaggio di esito di `/people`**, che
+   descrivevano ancora il vecchio comportamento.
+6. **Il controllo dell'ultimo organizzatore sta fuori dalla transazione.**
+   Due organizzatori che si cancellano a vicenda nello stesso istante
+   potrebbero passarlo entrambi. È un caso remoto e non ha un lock.
+7. **`test_a_deleted_persons_phone_can_be_added_again` non prova gli indici
+   parziali:** la cancellazione ora svuota il telefono. Li prova il test con
+   la riga cancellata alla vecchia maniera, su tutti gli ingressi.
+
+**Il piano originale**
+
+- *Prima del cambio:*
+  - `ErasureSideEffectsTest::test_bug_adr010_self_erasure_frees_the_seat_silently`;
+  - `test_past_history_still_counts_as_anonymous`;
+  - `test_a_contact_can_be_reused_after_self_erasure`;
+  - `test_an_erased_person_can_no_longer_get_in`.
+- *Cosa:*
+  - Action `ErasePerson`, usata da `PersonController::destroy`, da `/me/erase`
+    e dalle impostazioni. Anonimizza, blocca la cancellazione dell'ultimo
+    organizzatore e annuncia il posto liberato se la persona era assegnata a
+    turni futuri;
+  - migrazione: gli indici unici su `(tenant_id, phone)` e `(tenant_id, email)`
+    diventano parziali `WHERE deleted_at IS NULL`;
+  - la regola di unicità di settings/profile esclude le righe cancellate
+    (`withoutTrashed()`), come gli altri ingressi (0.4);
+  - comando `people:anonymize-trashed --dry-run` per le righe già cancellate
+    che conservano dati personali. Si esegue in produzione dopo la tua
+    conferma.
+- *Test:*
+  - si invertono i bug di 0.9, `…_readding_a_deleted_phone_is_a_500`,
+    `…_settings_profile_counts_deleted_people` e
+    `…_self_erasure_frees_the_seat_silently`;
+  - `AnonymizeTrashedCommandTest`: `--dry-run` non modifica nulla e stampa il
+    conteggio; l'esecuzione reale anonimizza solo le righe cancellate con
+    dati personali, non tocca le attive ed è idempotente.
+- *Completato quando:* il dry-run è annotato in produzione, l'esecuzione
+  reale avviene dopo la tua conferma e il conteggio residuo è 0.
+
+**1.5 — Recupero accesso e password dimenticata ✔ fatto (5/12/2026)** ·
+ADR-004 · Dipende da: 0.4 · Stima: 3 ore
+
+**Esito.** Il recupero da `/recover` non disconnette più nessuno, e trova
+l'email anche scritta con la maiuscola. La suite passa da 1254 a 1255 test.
+Nessuna migrazione.
+
+*Codice*
+- **`Person::createMagicLink()`** ha un secondo argomento, `endSessions`,
+  che vale `true` di default. Senza di esso il link sostituisce quello in
+  sospeso ma lascia `remember_token` com'è. La rigenerazione
+  dell'organizzatore, cioè il kill switch, e la creazione di una persona da
+  parte di un responsabile restano come prima.
+- **`RecoveryController`:**
+  - crea il link con `endSessions: false`: chi chiede il recupero può non
+    essere la persona, e il link va comunque nella sua casella;
+  - cerca l'email in minuscolo. Gli spazi li toglie già il middleware
+    `TrimStrings`.
+
+*Test invertiti* (in `RecoveryTest`)
+- `test_bug_adr004_recovery_rotates_remember_token` →
+  `test_recovery_keeps_the_remembered_devices`: il link parte e
+  `remember_token` resta quello.
+- `test_bug_adr004_recovery_is_case_sensitive` →
+  `test_recovery_ignores_case_and_spaces`, con « Maria@Example.com »: il link
+  parte.
+
+*Test nuovi*
+- `test_recovery_replaces_the_pending_link`: dopo il recupero c'è un solo
+  link, e quello di prima non apre più.
+- Restano verdi `test_organizer_regeneration_still_kills_sessions` e
+  `test_forgot_password_ignores_case_and_spaces`.
+
+*Verifiche.* 6 mutazioni:
+- uccise: il recupero con il kill switch; il flag ignorato, che ruota
+  sempre; il flag che non ruota mai; la ricerca senza minuscolo; il vecchio
+  link non revocato;
+- sopravvissuta: il `trim()` tolto. `TrimStrings` lo rendeva superfluo,
+  quindi il `trim()` è stato tolto dal codice.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `51c6fd2` sono verdi tutti e 5 i job.
+- **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione.
+
+*Deviazioni dal piano*
+1. **Niente `trim()` nel controller:** l'input arriva già senza spazi
+   (`TrimStrings`), come ha mostrato la mutazione sopravvissuta. Il test con
+   gli spazi resta, e copre il middleware.
+2. **Un argomento di `createMagicLink`, non un metodo nuovo:** i chiamanti
+   sono tre, e il default tiene il comportamento più sicuro, quello del kill
+   switch, per chi non dice nulla.
+
+**Il piano originale**
+
+- *Cosa:*
+  - il recupero crea il link senza ruotare `remember_token`;
+  - `RecoveryController` normalizza l'email (trim e minuscole) prima della
+    ricerca. `PasswordResetLinkController` lo fa già da S.2b, e
+    `NewPasswordController` non cerca più per email (token legato alla
+    persona): lo ha verificato lo 0.4.
+- *Test:* si invertono i due bug di `RecoveryTest`;
+  `test_organizer_regeneration_still_kills_sessions` e
+  `test_forgot_password_ignores_case_and_spaces` restano verdi.
+
+**1.6 — Notifiche coerenti con il modulo e con le pagine ✔ fatto
+(5/12/2026)** · D24, ADR-009 · Dipende da: 0.6, 0.7 · Decisione: D24 ·
+Stima: 0,5 giorni
+
+**Esito.** Un'edizione con i turni spenti non manda più promemoria né «nuovi
+turni». Le notifiche per chi gestisce l'area portano a Gestione turni. Un
+tocco sulla notifica apre la sua pagina, o la mette in primo piano se è già
+aperta. La suite passa da 1255 a 1256 test e Vitest da 86 a 88. Nessuna
+migrazione.
+
+*Codice*
+- **`shifts:send-reminders`** filtra le iscrizioni con
+  `Event::hasModule(Module::Shifts)`, che conosce i default. Un'iscrizione
+  saltata resta senza `reminded_at`: se il modulo torna acceso in tempo, il
+  promemoria parte.
+- **`NewShiftsNotifier`** non fa nulla se l'evento dell'area ha i turni
+  spenti. Il turno viene creato lo stesso.
+- **`AvailabilityReceived` e `SubstitutionRequested`** linkano
+  `route('manage.shifts')`, nel push e nel pulsante dell'email.
+- **`public/sw.js`:** al tocco cerca una finestra il cui percorso coincide
+  con quello del link, risolto rispetto alla finestra (il server manda URL
+  assoluti), e la mette a fuoco; altrimenti apre il link. Prima metteva a
+  fuoco qualunque finestra con «/me» nell'URL.
+
+*Test invertiti*
+- `ShiftReminderTest::test_bug_adr006_reminders_ignore_the_shifts_module` →
+  `test_reminders_skip_an_edition_with_the_shifts_module_off`: nessun invio,
+  `reminded_at` vuoto; riacceso il modulo, il promemoria parte.
+- `NewShiftsNotificationTest::test_bug_adr006_new_shifts_ignore_the_shifts_module`
+  → `test_new_shifts_skip_an_edition_with_the_shifts_module_off`, sui tre
+  ingressi: il turno c'è, l'avviso no.
+- `RenderingTest::test_bug_adr009_management_notifications_link_to_me` →
+  `test_management_notifications_link_to_gestione_turni`. Nel provider le due
+  notifiche hanno `/manage/shifts` sia nel push sia nell'email, dove prima
+  c'era `null`.
+- `sw.test.ts`, `test_bug_adr009_notification_click_focuses_me_regardless_of_url`
+  → «opens the notification's page even when /me is open».
+
+*Test nuovi*
+- `test_reminders_go_for_an_edition_with_the_default_modules`:
+  `enabled_modules` nullo vuol dire turni accesi.
+- `sw.test.ts`: con un link assoluto mette a fuoco la finestra sulla stessa
+  pagina; `/members` non vale come `/me`.
+
+*Verifiche.* 10 mutazioni, tutte uccise:
+- promemoria senza il filtro, o con `enabled_modules` nullo letto come
+  spento;
+- «nuovi turni» senza il controllo del modulo;
+- ciascuno dei quattro link (push ed email delle due notifiche) rimesso su
+  `/me`;
+- nel service worker: la vecchia regola su «/me», il link non risolto, il
+  confronto per prefisso.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `7bdbb71` sono verdi tutti e 5 i job.
+- **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione. Il nuovo
+  `sw.js` arriva ai dispositivi al prossimo aggiornamento del service worker.
+
+*Deviazioni dal piano*
+1. **Si confronta il percorso, non l'URL intero.** Il server manda URL
+   assoluti, quindi un confronto diretto con il percorso della finestra non
+   troverebbe mai la pagina. La query string non conta.
+2. **«Si è liberato un posto» non guarda il flag.** Non è automatica: parte
+   quando una persona lascia un turno. Il piano nominava solo promemoria e
+   «nuovi turni».
+
+**Il piano originale**
+
+- *Cosa:*
+  - promemoria e "nuovi turni" saltano gli eventi con `shifts` spento;
+  - `AvailabilityReceived` e `SubstitutionRequested` linkano
+    `/manage/shifts`;
+  - il service worker mette a fuoco, o apre, la finestra con l'URL della
+    notifica.
+- *Test:* si invertono i bug di 0.6 e 0.7, compreso quello di
+  `resources/js/sw.test.ts`; nel provider di `RenderingTest` si scrive
+  `/manage/shifts` per le due notifiche di gestione.
+
+**1.7 — Annullare turni avvisa gli assegnati ✔ fatto (5/12/2026)** ·
+ADR-002 · Dipende da: 0.5, 0.7 · Decisione: D23 · Stima: 0,5 giorni
+
+**Esito.** Chi era assegnato a un turno futuro viene avvisato quando il turno
+viene annullato, da qualunque delle tre strade. Prima nessuno lo sapeva. La
+suite passa da 1256 a 1270 test; Vitest resta a 88. Nessuna migrazione.
+
+*Codice*
+- **`App\Notifications\ShiftCancelled`**, nuova, in coda. Canali come le
+  altre notifiche personali: push se c'è un'iscrizione, email se c'è
+  l'indirizzo. Il push dice «Turno annullato» e porta a `/me`; l'email ha il
+  pulsante «I tuoi turni» e la firma dell'edizione.
+  - Porta solo testo (area, edizione, giorno e orario), non il turno: quando
+    la coda la manda, il turno non esiste più. `ShiftCancelled::of($shift)`
+    compone il testo prima della cancellazione.
+- **`App\Actions\CancelShifts`**, `__invoke(Person $actor, iterable $shifts)`:
+  - controllo d'ingresso (D23): l'attore gestisce l'area di ogni turno
+    (`managesArea`, che tiene l'organizzatore nella sua associazione),
+    altrimenti `AuthorizationException`;
+  - in una transazione raccoglie gli assegnati dei turni futuri, tranne
+    l'attore, e cancella i turni (le iscrizioni vanno con il turno, in
+    cascata);
+  - dopo il commit manda gli avvisi. Un turno passato è storia e se ne va
+    senza avvisi.
+- **I tre ingressi** chiamano l'Action e non cancellano più da soli:
+  `ManagerShiftController::destroy` (`DELETE /me/shifts/{shift}`),
+  `ShiftController::destroyDay` e `ShiftController::destroy`. I Gate delle
+  rotte restano dove erano.
+
+*Test invertiti* (in `ShiftDeletionTest`, per organizzatore e responsabile)
+- `test_bug_adr002_deleting_a_day_notifies_nobody` →
+  `test_deleting_a_day_tells_who_was_assigned`.
+- `test_bug_adr002_deleting_a_shift_notifies_nobody` →
+  `test_deleting_a_shift_tells_who_was_assigned`.
+
+*Test nuovi*
+- `ShiftDeletionTest`:
+  - `test_the_organizers_route_tells_who_was_assigned_too`: anche da
+    `/manage/shifts`;
+  - `test_only_the_others_assigned_hear_it`: non chi annulla, non chi si era
+    solo offerto;
+  - `test_a_day_tells_each_shifts_people`: ciascuno riceve l'avviso del suo
+    turno;
+  - `test_the_notice_survives_the_shift`: l'avviso serializzato come in coda
+    si riapre e si compone anche senza il turno;
+  - `test_only_who_runs_the_area_may_cancel`: l'Action rifiuta chi non
+    gestisce l'area, e il turno resta.
+- `ChannelsTest` (8 casi) e `RenderingTest` (1 riga) includono
+  `ShiftCancelled` tra le notifiche personali.
+- Resta verde `test_deleting_a_past_day_never_notifies`.
+
+*Verifiche.* 11 mutazioni:
+- uccise:
+  - ciascuno dei tre ingressi che cancella da solo, senza l'Action;
+  - avvisi anche per i turni passati, o per chi si era solo offerto, o per
+    chi annulla;
+  - l'Action senza controllo d'ingresso;
+  - l'edizione sbagliata nel testo;
+  - la notifica che si porta dietro il turno (`public ?Shift $shift`
+    dichiarata e valorizzata): la coda non la riapre più
+    (`ModelNotFoundException`).
+- sopravvissute, equivalenti: la stessa proprietà dichiarata ma lasciata
+  vuota, e il turno attaccato come proprietà dinamica. Nel primo caso non
+  c'è nessun turno da riaprire; nel secondo PHP serializza il modello intero
+  e la notifica si compone con il testo, come prima. Nessuna delle due
+  cambia ciò che arriva al volontario.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `87f6761` sono verdi tutti e 5 i job.
+- **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione. Gli avvisi
+  partono dalla coda, che in produzione deve girare (lo fa già per le altre
+  notifiche).
+
+*Deviazioni dal piano*
+1. **La notifica porta testo, non il turno.** Il piano non lo diceva; con il
+   turno dentro, la coda falliva su un modello cancellato e l'avviso non
+   arrivava mai. L'ha mostrato la mutazione uccisa.
+2. **Non si avvisa chi annulla**, anche se è assegnato a quel turno: sa già
+   che il turno non c'è più.
+3. **Il controllo d'ingresso è `managesArea`**, che copre anche il tenant:
+   un controllo separato sul tenant sarebbe stato ridondante.
+
+**Il piano originale**
+
+- *Cosa:* nuova notifica `ShiftCancelled` per gli assegnati a turni futuri,
+  emessa da un'unica Action usata da:
+  - `ManagerShiftController::destroy` (`DELETE /me/shifts/{shift}`);
+  - `ShiftController::destroyDay`;
+  - `ShiftController::destroy`, finché esiste.
+- *Test:* si invertono i bug di `ShiftDeletionTest`;
+  `test_deleting_a_past_day_never_notifies` resta verde; `ChannelsTest` e
+  `RenderingTest` includono la nuova notifica.
+
+**1.8 — Ora locale nei timestampTz ✔ fatto (5/12/2026)** · D36 · Dipende
+da: 0.1 · Decisione: D36 · Stima: 0,5 giorni
+
+**Esito.** Su PostgreSQL gli orari letti dal database hanno il fuso dell'app,
+come su SQLite. Le 19:00 di un turno restano le 19:00 di Roma, non più le
+19:00 UTC, quindi i confronti in PHP con `now()` tornano giusti. La suite
+passa da 1270 a 1281 test; Vitest resta a 88. Nessuna migrazione.
+
+*Codice*
+- **`App\Casts\LocalDateTime`**, nuovo:
+  - in lettura tiene l'ora e ci mette il fuso dell'app
+    (`shiftTimezone(config('app.timezone'))`). Su SQLite il valore non ha
+    offset e non cambia nulla;
+  - in scrittura converte l'istante nell'ora locale e lo scrive nel formato
+    di prima (`getDateFormat()`, senza offset);
+  - come il cast `datetime`, ogni lettura è un oggetto nuovo
+    (`withoutObjectCaching`).
+- **Il cast è su tutte e 9 le colonne timestampTz:** `shifts.starts_at` e
+  `ends_at`; `shift_signups.assigned_at`, `substitution_requested_at` e
+  `reminded_at`; `magic_links.expires_at` e `last_used_at`;
+  `people.link_requested_at`; `order_items.ready_at`.
+- **`ShiftSchedule`** (step 1.2) non reinterpreta più l'ora da sé: lo fa il
+  cast.
+- **Cosa cambiava su PostgreSQL**, e ora è corretto: un link magico durava
+  una o due ore oltre la scadenza; «si è liberato un posto» partiva per un
+  turno già iniziato; annullare un turno già iniziato avvisava gli assegnati
+  (step 1.7).
+- **Il frontend non cambia:** legge data e ora dalla stringa ISO. Nelle
+  props l'offset passa da `+00:00` a `+02:00`, ma l'ora scritta resta la
+  stessa.
+
+*Test invertiti*
+- `TimezoneConventionTest::test_bug_d36_is_past_is_shifted_on_pgsql` →
+  `test_is_past_follows_the_wall_clock`: alle 18:59 il turno delle 19:00
+  non è passato, alle 20:00 sì, su entrambi i motori.
+
+*Test nuovi*
+- `TimezoneConventionTest`:
+  - `test_a_shift_reads_back_in_the_apps_timezone`: `Europe/Rome`,
+    `2027-06-12T19:00:00+02:00`;
+  - `test_an_instant_elsewhere_is_stored_as_local_time`: le 17:00 UTC sono
+    scritte come 19:00;
+  - `test_changing_a_time_read_leaves_the_shift_alone`;
+  - `test_an_empty_time_stays_empty`;
+  - `test_every_timestamptz_column_is_read_as_local_time`: le colonne
+    elencate hanno il cast. Su PostgreSQL l'elenco è confrontato con
+    `information_schema`, quindi una colonna nuova senza cast fa fallire il
+    test.
+- `SeatFreedRecipientsTest::test_a_shift_of_19_frees_a_seat_until_19`, con
+  il turno riletto dal db: alle 18:59 parte l'annuncio, alle 19:30 no.
+- `MagicLinkTest::test_a_link_expires_at_its_hour`: il link che scade alle
+  19:00 apre alle 18:59 ed è rifiutato alle 19:30.
+- `ShiftDeletionTest::test_a_shift_under_way_goes_quietly`: un turno delle
+  18:00 annullato alle 17:59 avvisa, alle 19:00 no.
+- Senza il cast, su PostgreSQL falliscono 7 casi: i quattro «dopo l'ora»,
+  compreso il test invertito, e tre test nuovi di `TimezoneConventionTest`.
+  I casi «prima dell'ora» passano già, e servono da controllo.
+
+*Verifiche.* 10 mutazioni, tutte uccise (su PostgreSQL, dove serve):
+- la lettura senza reinterpretazione, o che converte invece di
+  reinterpretare;
+- la scrittura senza conversione, o che reinterpreta invece di convertire;
+- l'istanza in cache;
+- `null` letto o scritto come «adesso»;
+- `expires_at` riportato al cast `datetime`, anche su SQLite;
+- una colonna nuova senza cast e fuori dall'elenco;
+- `starts_at` riportato al cast `datetime`.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `9b35867` sono verdi tutti e 5 i job.
+- **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione dei dati: la
+  produzione è vuota (S.1) e i valori sono già scritti come ora locale.
+
+*Deviazioni dal piano*
+1. **In scrittura il cast converte nell'ora locale.** Il piano diceva di
+   conservare il formato attuale, e il formato è conservato. Ma un istante
+   in un altro fuso, scritto così com'è e riletto come ora locale, si
+   sarebbe spostato di una o due ore. Il codice di oggi passa solo orari
+   locali, quindi per loro non cambia nulla.
+2. **Una guardia sulle colonne:** il test confronta l'elenco con il catalogo
+   di PostgreSQL. Il piano non la prevedeva.
+3. **Un test in più su `ShiftDeletionTest`**, per la regola «turno passato,
+   nessun avviso» dello step 1.7, che su PostgreSQL sbagliava di un'ora o
+   due.
+
+**Il piano originale**
+
+- *Cosa:*
+  - un cast comune per i timestampTz (`shifts.starts_at`/`ends_at`,
+    `magic_links.expires_at`, `assigned_at`, `ready_at`…), che in lettura fa
+    `Carbon::parse($v)->shiftTimezone(config('app.timezone'))` e in scrittura
+    conserva il formato attuale;
+  - nessuna migrazione dei dati.
+- *Test:*
+  - si inverte `test_bug_d36_is_past_is_shifted_on_pgsql`;
+  - `SeatFreedNotifier` alle 19:30 su un turno delle 19:00 non annuncia nulla;
+  - scadenza di un magic link a cavallo dell'ora.
+
+**1.9 — Responsabili con password ✔ fatto (5/12/2026)** · D26 · Dipende
+da: 0.4, S.2b · Decisione: D26 · Stima: 0,5 giorni
+
+**Esito.** Un responsabile si nomina solo con l'email, e alla nomina
+l'organizzatore riceve il link per attivare il suo account. Chi ha un account
+non riceve più link magici: né dall'organizzatore, né da `/recover`, né da un
+link rimasto in sospeso. La suite passa da 1281 a 1313 test e Vitest da 88 a
+101. Nessuna migrazione.
+
+*Codice*
+- **`Person::getsMagicLinks()`.** Vero solo per il volontario semplice;
+  falso con una password, con la spunta da organizzatore o con un ruolo da
+  responsabile. Usa i ruoli già caricati quando ci sono, come nel roster.
+- **`App\Actions\InviteToAccount`**, nuova. È l'unico modo di invitare a un
+  account (D23, due ingressi):
+  - controllo d'ingresso: un organizzatore della stessa associazione;
+  - salva l'email se arriva, e la richiede;
+  - rifiuta l'email che è già di un altro account;
+  - crea il token per la password (7 giorni) e restituisce l'URL.
+
+  La usano `PersonController::accountInvite`, che ora delega a lei, e la
+  nomina.
+- **`AreaManagerController::store`:**
+  - l'email è obbligatoria per una persona nuova o per chi non ne ha una.
+    L'email di chi ne ha già una resta, e quella mandata con la richiesta
+    viene ignorata;
+  - persona, ruolo e invito nascono in una sola transazione: un'email già di
+    un altro account non lascia indietro né la persona né il ruolo;
+  - chi non ha ancora una password riceve l'invito (`flash.accountInvite`);
+    chi ce l'ha non riceve niente.
+- **`PersonController::magicLink`** rifiuta chi ha un account con un errore
+  di dominio, che indica «Invita account».
+- **`/v/{token}` e lo switch** rifiutano il link di chi ha un account. La
+  pagina «Link non valido» ha il motivo `account`, che porta al login.
+- **`/recover`.** A chi ha un account non manda link:
+  - chi ha una password riceve `SignInWithPassword`, un'email che porta al
+    login e ricorda il link per scegliere una password nuova;
+  - il responsabile invitato che non ha ancora scelto la password viene
+    segnalato all'organizzatore (`link_requested_at`), che gli rimanda
+    l'invito;
+  - la risposta resta neutra.
+- **`people:managers-without-email`**, comando nuovo: elenca associazione,
+  persona, telefono e aree dei responsabili senza email.
+- **Il roster** ha `getsLinks`. Le props della pagina Aree dicono chi ha
+  un'email (`hasEmail`), ma non l'indirizzo.
+- **Frontend:**
+  - `PersonPicker` ha `withEmail`: il modulo «nuova persona» chiede l'email,
+    e la scelta di una persona senza email la chiede prima di associarla;
+  - nella pagina Aree l'errore compare sotto l'area, e il dialog
+    dell'invito si apre dopo la nomina;
+  - `AccountInviteDialog` è estratto da Volontari e usato da tutte e due le
+    pagine. Il testo diceva «scade tra un'ora», ma il link vale sette
+    giorni;
+  - in Volontari chi ha un account non ha il pulsante del link. Il suo stato
+    è «Attivo», oppure «Account da attivare» se manca la password.
+
+*Test invertiti.* Nessun test `bug_` era legato a questo step.
+
+*Test nuovi*
+- `ManageAreaManagersTest`:
+  - `test_naming_a_manager_hands_over_the_account_invite`;
+  - `test_a_new_manager_without_an_email_is_refused`: nessuna persona,
+    nessun ruolo;
+  - `test_a_known_person_without_an_email_needs_one`: rifiutata, poi
+    nominata con l'email;
+  - `test_a_known_email_is_kept`;
+  - `test_someone_with_a_password_gets_no_invite`;
+  - `test_an_email_of_another_account_leaves_nothing_behind`;
+  - `test_the_invite_leads_to_a_password_and_the_login`: dalla nomina al
+    login con la password scelta;
+  - `test_the_areas_page_tells_who_has_an_email`.
+
+  I test di nomina che c'erano mandano ora l'email.
+- `AccountAccessTest` (nuovo), per un responsabile, un organizzatore e un
+  volontario con password:
+  - `test_the_organizer_cannot_make_a_link_for_an_account`;
+  - `test_a_link_from_before_no_longer_opens`, anche dallo switch;
+  - `test_a_plain_volunteer_still_gets_a_link`;
+  - `test_recovery_tells_an_account_to_use_its_password`;
+  - `test_recovery_flags_a_manager_who_has_not_set_a_password`;
+  - `test_the_roster_offers_no_link_to_an_account`;
+  - `test_only_an_organizer_of_the_association_may_invite` e
+    `test_an_account_needs_an_email`, sull'Action.
+- `ManagersWithoutEmailCommandTest` (2 test): esclude chi ha l'email, le
+  persone cancellate e i volontari.
+- `ContactUniquenessTest`: la nomina con l'email entra nella tabella degli
+  ingressi, come ingresso che dà un account.
+- `ChannelsTest` e `RenderingTest` includono `SignInWithPassword`.
+- Resta verde `ManagerPowersTest::test_a_manager_can_add_a_volunteer_and_gets_their_link`.
+- Vitest: `PersonPicker.test.ts` (4), `Areas.test.ts` (4) e
+  `LinkInvalid.test.ts` (2), nuovi; un caso in `PeopleRoster.test.ts` e due
+  in `People/Index.test.ts`.
+- Sul codice di prima falliscono 15 dei 23 casi che allora avevano
+  `AccountAccessTest` e `ManageAreaManagersTest`. Gli altri sono i test di
+  prima e i controlli che devono restare veri.
+
+*Verifiche.* 31 mutazioni, tutte uccise; una solo dopo un test aggiunto:
+- `getsMagicLinks` che ignora la password, la spunta da organizzatore, i
+  ruoli o i ruoli già caricati;
+- la generazione, il consumo e lo switch senza il controllo;
+- il recupero: con i link agli account, che segnala chi ha una password,
+  che manda l'email a chi non l'ha ancora scelta;
+- la nomina: senza l'email, fuori dalla transazione, con l'invito anche a
+  chi ha una password, senza mai l'invito, con l'email della richiesta al
+  posto di quella nota;
+- l'Action: senza il controllo sull'account, senza il controllo d'ingresso,
+  senza l'email;
+- il comando che elenca tutti o anche i volontari;
+- il roster che offre sempre il link;
+- `hasEmail` sempre vero nelle props di Aree: sopravvissuta, uccisa da
+  `test_the_areas_page_tells_who_has_an_email`;
+- frontend: il pulsante del link per tutti; lo stato senza il ramo degli
+  account; il picker senza la richiesta dell'email, che crea senza email o
+  la perde; la pagina Aree senza `with-email`, che perde l'email o mostra
+  l'errore su ogni area; la pagina del link che manda gli account al
+  recupero.
+
+*Completato quando*
+- **Test verdi in CI:** vedi il run del commit.
+- **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione.
+- **`people:managers-without-email` in produzione: da fare (maintainer).**
+  La produzione è vuota (S.1), quindi non dovrebbe elencare nessuno.
+
+*Deviazioni dal piano*
+1. **Il consumo rifiuta i link degli account.** Il piano chiudeva la
+   generazione e il recupero. Un volontario nominato responsabile aveva però
+   ancora il suo link in sospeso, valido sette giorni.
+2. **Il responsabile invitato, senza password, non viene mandato a
+   «password dimenticata»**, che raggiunge solo chi ha già una password
+   (S.2b). La sua richiesta va all'organizzatore, come per chi ha solo il
+   telefono.
+3. **`ManagerPeopleController` resta com'è.** Crea solo persone nuove, senza
+   password né ruolo: il link lo ricevono sempre.
+4. **L'invito è un'Action**, `InviteToAccount`, perché gli ingressi sono
+   due (D23).
+5. **L'email di `SignInWithPassword` porta al login, non direttamente a
+   «password dimenticata».** Il link per sceglierne una nuova è nella pagina
+   di accesso, che però è ancora in inglese.
+6. **Corretto il testo del dialog dell'invito:** «un'ora» → «sette giorni».
+7. **Le sessioni di chi viene nominato restano aperte.** Si chiudono i link
+   magici, non i dispositivi già entrati.
+
+**Il piano originale**
+
+- *Cosa:*
+  - nominare un responsabile (`AreaManagerController::store`, anche con
+    persona nuova) richiede l'email e genera l'invito account;
+  - `PersonController::magicLink` e `ManagerPeopleController` non generano
+    link magici per chi ha una password o un ruolo da responsabile o
+    organizzatore;
+  - un comando elenca i responsabili attuali senza email, da sistemare a mano
+    con l'organizzatore;
+  - **anche il recupero** (`RecoveryController`, `/recover`) non manda link
+    magici a chi ha una password o un ruolo, ma lo rimanda al login e a
+    "password dimenticata". Lacuna trovata dallo step D: oggi il recupero
+    manda un link magico a chiunque abbia quell'email o quel telefono.
+  - **Deciso con S.2b (3/12/2026):** "password dimenticata" raggiunge solo
+    chi ha già una password. Un volontario non può darsi una password da
+    solo: un account nasce solo da un invito.
+- *Test:* nominare un responsabile senza email → errore di validazione; il
+  link magico per un responsabile → rifiutato, anche da `/recover`; un
+  volontario semplice lo riceve ancora; l'invito porta a scegliere la
+  password e poi al login.
+
+### 2 — Rilascio affidabile
+
+**2.1 — Runtime PHP 8.4** · ADR-011 · Dipende da: 0.13 · Decisione: D37 ·
+Stima: 0,5 giorni
+- *Cosa:* immagine `frankenphp:1-php8.4`; togliere
+  `composer config platform-check false`.
+- *Test:* nello smoke, `docker run --rm <img> test -f
+  vendor/composer/platform_check.php` e `docker run --rm <img> php artisan
+  --version` esce con 0. L'immagine runtime non contiene composer: il
+  controllo si fa con l'autoload stesso.
+
+**2.2a — Immagine pubblicata in CI** · ADR-011 · Dipende da: 2.1 · Decisione:
+D37 · Stima: 0,5 giorni
+- *Cosa:*
+  - un workflow pubblica `ghcr.io/…:<sha>` solo dopo test, lint e smoke
+    verdi;
+  - Compose usa `image:` al posto di `build:`;
+  - `DEPLOY.md`, compreso il self-hosting senza build locale.
+- *Completato quando* esiste un'immagine `:<sha>` solo per i commit con test,
+  lint e smoke verdi.
+
+**2.2b — Deploy per tag con rollback** · ADR-011 · Dipende da: 2.2a ·
+Decisione: D37 · Stima: 1 giorno
+- *Cosa:*
+  - `deploy.sh <tag>`: `pull`, poi `run --rm app php artisan migrate --force`
+    come passo separato, poi `up -d`, poi verifica di `/up`. Se fallisce,
+    rollback automatico al tag precedente;
+  - `worker` e `scheduler` dipendono da `app` healthy;
+  - migrazioni all'avvio spente di default.
+- *Test:* `scripts/smoke/deploy-rollback.sh` nel job `image-smoke`. Con un tag
+  A sano e un tag B con `/up` rotto, `deploy.sh B` torna da solo ad A e `/up`
+  risponde 200. Un tag con una migrazione additiva lascia l'app N-1 a 200 sullo
+  schema N.
+- *Completato quando:* `docker compose up` senza variabili non esegue
+  migrazioni, e il rollback è stato provato.
+
+**2.3 — Freeze calcolato** · ADR-011 · Dipende da: 2.2b · Decisione: D37 ·
+Stima: 0,5 giorni
+- *Cosa:*
+  - comando `deploy:allowed`, che fallisce se un tenant ha una fase di
+    servizio tra ieri e domani;
+  - `deploy.sh` lo chiama, con un `--force` documentato per gli hotfix,
+    seguito da uno smoke.
+- *Test:* unit test del comando, con fase di servizio sì e no.
+
+### 3 — Osservabilità minima (prima di T2)
+
+**3.1 — Errori e salute dei processi** · Dipende da: 2.2b · Stima: 1,5 giorni
+- *Cosa:*
+  - segnalazione delle eccezioni: una mail con throttle a un indirizzo
+    tecnico, oppure GlitchTip/Sentry se lo preferisci;
+  - battito dello scheduler e dei worker;
+  - `/health`, protetto da token, con l'età del job più vecchio in coda,
+    `failed_jobs` e l'ultimo battito;
+  - comando `fieste:test-alert` per provocare un avviso senza rotte di
+    debug;
+  - un monitor esterno gratuito su `/health`;
+  - rotazione dei log Docker.
+- *Test:*
+  - `HealthEndpointTest`: senza token 404; con token un JSON con
+    `oldest_job_age`, `failed_jobs` e `last_heartbeat`; battito più vecchio di
+    10 minuti → 503;
+  - `HeartbeatTest`: il comando schedulato aggiorna il timestamp;
+  - `ExceptionReportingTest`: con `Mail::fake`, due eccezioni uguali nella
+    finestra di throttle producono una sola mail.
+- *Completato quando* `fieste:test-alert` in produzione genera un avviso, e un
+  worker fermo genera un avviso entro 10 minuti.
+
+**3.2 — Strumentazione di cassa e cucina** · ADR-008 · Dipende da: 0.12, 4.1,
+4.3 · Decisione: D31 · Stima: 1 giorno
+- *Cosa:*
+  - contatore lato client di errori di rete, timeout e 419 in `Cassa.vue` e
+    `Comande.vue`, conservato in `localStorage`;
+  - il contatore va a `POST /telemetry/pos` quando torna la rete **e** al
+    primo caricamento di pagina successivo, con un token nuovo: un 419 non fa
+    scattare l'evento `online`;
+  - log lato server;
+  - indicatore "ultimo aggiornamento" sullo schermo cucina;
+  - export per evento.
+- *Test:*
+  - Vitest: dopo un 419 simulato e un nuovo mount il contatore viene inviato
+    e azzerato;
+  - feature test: l'endpoint richiede la sessione, ha un throttle e rifiuta
+    un evento di un altro tenant; l'export per evento ha le colonne attese.
+
+**3.3 — Portata delle notifiche** · ADR-009 · Dipende da: 0.7 · Stima: 0,5
+giorni
+- *Cosa:* metrica per evento: percentuale dei volontari attivi (persone con
+  almeno un'iscrizione `available` o `assigned` nell'evento) con push o
+  email. È visibile all'organizzatore in Panoramica.
+- *Test:* calcolo su dati di factory, con un caso per canale.
+
+### 4 — Cassa robusta (ADR-008, parte 8a)
+
+Decisione: D29.
+
+**Quando.** Alla sagra 2027 resta la cassa a noleggio (D29). Il blocco si fa
+prima del **primo evento piccolo** in cui si prova la cassa di Fieste, in
+quest'ordine:
+
+1. **prima del primo evento piccolo:** 1.1, 4.1 (idempotenza), 4.3 (sessione
+   scaduta), 4.4 (traccia e metodo di pagamento), 4.6 (rendiconto), 3.2
+   (strumentazione, per le misure di D31);
+2. **prima di un evento con due o più casse:** 4.2 (numerazione sotto
+   concorrenza);
+3. **prima di un evento con tagliandi stampati o display:** 4.7 e 4.8, sulle
+   stampanti e sul display scelti;
+4. **prima di sostituire la cassa a noleggio (2028):** 4.5, la prova generale
+   completa.
+
+*Prima del cambio, per tutto il blocco (P1 dell'audit)*
+- in `CassaTest`:
+  - `test_an_inactive_product_cannot_be_sold`;
+  - `test_an_order_can_be_left_unpaid`;
+  - `test_quantity_must_be_between_1_and_999`;
+  - `test_notes_and_cash_method_are_stored`;
+  - `test_the_pos_props_shape`;
+  - `test_the_pos_lists_the_last_30_orders_of_the_current_till`;
+- in `TillTest`:
+  - `test_selecting_a_till_is_kept_in_session_and_drives_the_pos`;
+  - `test_a_stale_session_till_of_another_event_is_ignored_when_selling`.
+
+**4.1 — Idempotenza** · Dipende da: 0.10, 0.11, 0.12, 1.1 · Decisione: D23,
+D41 · Stima: 1,5 giorni
+- *Cosa:*
+  - colonna `orders.client_uuid`, nullable e unica;
+  - Action `RegisterOrder` (D23);
+  - la ricerca per `client_uuid` avviene **prima** della validazione;
+  - creazione con `createOrFirst` (D41);
+  - il frontend genera un UUID per carrello e lo conserva tra un tentativo e
+    l'altro.
+- *Test:*
+  - stesso UUID due volte → un solo ordine, su entrambi i motori;
+  - prodotto disattivato dopo il primo invio → il nuovo tentativo restituisce
+    l'ordine esistente senza errore;
+  - ordine senza UUID ancora accettato (0.10);
+  - gruppo `pgsql`: 4 processi inviano gli stessi 25 `client_uuid` nello
+    stesso ordine → `Order::count() === 25`, nessun 500, ogni ordine con le
+    righe di un solo invio.
+
+**4.2 — Numerazione sotto concorrenza** · Dipende da: 4.1, 0.11 · Decisione:
+D29 (⚠ conferma prima di iniziare) · Stima: 1 giorno
+- *Cosa:*
+  - tabella `event_order_counters` (`event_id` come PK, `last_number`);
+  - nella transazione: `insertOrIgnore` della riga (ON CONFLICT DO NOTHING),
+    poi `lockForUpdate`, poi **un nuovo controllo del `client_uuid`** (in read
+    committed la riga del primo invio, già confermata, è visibile). Solo se
+    l'ordine non esiste, numero = `max(last_number, max(orders.number)
+    dell'evento) + 1`, calcolato dentro il lock, e aggiornamento del
+    contatore;
+  - nessun backfill: il calcolo si autoripara se una versione precedente ha
+    venduto dopo la migrazione (§4), quindi non c'è una migrazione di dati.
+- *Caso reale:* nella sagra del maintainer vendono 2 casse in contemporanea.
+- *Test* (gruppo `pgsql`):
+  - 4 processi × 25 vendite con UUID distinti → **zero** fallimenti, numeri
+    unici e contigui. Oggi la stessa prova perde dal 6 al 9% delle vendite
+    (13% con 8 processi) ✅;
+  - due processi con lo **stesso** UUID, il secondo mentre il primo è ancora
+    in corso → un solo ordine e nessun buco nella numerazione;
+  - prima vendita concorrente su un evento senza riga di contatore → zero
+    fallimenti;
+  - un ordine inserito con max+1 scavalcando il contatore non blocca le
+    vendite successive;
+  - un evento con ordini 1..N creati prima della migrazione → la vendita
+    successiva ha numero N+1; un evento senza ordini parte da 1.
+
+**4.3 — Risposta leggera e sessione scaduta** · Dipende da: 4.1, 0.12 ·
+Stima: 1 giorno
+- *Cosa:*
+  - dopo una vendita si ricaricano solo `orders` (`only: ['orders']`), e le
+    props di `index` diventano closure, così un ricaricamento parziale non le
+    calcola tutte;
+  - menu delle casse caricati senza una query per cassa;
+  - su un 419 si ricarica la pagina conservando carrello e UUID in
+    `localStorage`, e si riprova.
+- *Test:*
+  - Vitest: `checkout` chiama `router.post` con `only: ['orders']`;
+  - `GET /cassa` come responsabile con gli header di ricaricamento parziale
+    (`X-Inertia`, `X-Inertia-Version`, `X-Inertia-Partial-Component:
+    Manage/Cassa`, `X-Inertia-Partial-Data: orders`) → le props sono
+    esattamente `[errors, orders]`, e il numero di query è uguale con 1 e con
+    10 casse e minore di quello della GET completa (oggi 21 contro 31 con 3
+    casse);
+  - Vitest: dopo un 419 simulato carrello e UUID restano in `localStorage` e
+    il nuovo tentativo usa lo stesso UUID.
+- *Completato quando:* in staging con `SESSION_LIFETIME=1`, "Incassa" dopo due
+  minuti di inattività produce un solo ordine e nessun modale.
+
+**4.4 — Traccia dei pagamenti e riepilogo per cassa** · Dipende da: 4.1, 1.1,
+0.10 · Decisione: D29, D32 · Stima: 1 giorno
+- *Cosa:*
+  - `paid_at` e `paid_by`, valorizzati anche in `RegisterOrder` quando
+    l'ordine nasce pagato;
+  - tabella `order_payment_changes` (`order_id`, `paid`, `person_id`
+    nullable, `created_at`); la colonna `device_id` arriva con 11.2;
+  - metodo di pagamento su ogni ordine: contanti, carta o misto (per chi
+    certifica è un dato che l'Agenzia incrocia con il POS);
+  - per chi certifica con uno strumento esterno, un campo facoltativo con il
+    numero dello scontrino emesso fuori da Fieste (modalità affiancata, D32);
+  - riepilogo per cassa e per serata (ordini, totale pagato e non pagato,
+    per metodo di pagamento, cambi di pagamento), visibile all'organizzatore;
+  - schermate e stampe della cassa marcate "documento non fiscale".
+
+  È indipendente dal regime fiscale. La "chiusura serata" fiscale (A2)
+  aspetta la risposta del commercialista (§9).
+- *Test:* un ordine creato pagato ha `paid_by` uguale al cassiere; ogni cambio
+  di `paid` lascia una riga con l'autore; il metodo di pagamento è salvato e
+  sommato nel riepilogo; riepilogo su dati di factory.
+
+**4.5 — Prova generale della cassa** · ADR-008 · Dipende da: 4.1-4.4, 4.7, 3.2;
+più 1.1 e 7 per la modalità di ripiego, oppure 11 per la modalità dispositivo ·
+Decisione: D30, D31 · Stima: mezza giornata
+- *Cosa:* simulazione in staging con 2-3 casse, le stampanti reali e lo
+  schermo cucina, rete rallentata e interruzioni, con l'account dedicato di
+  D30 (o con i token di dispositivo, se il blocco 11 è stato fatto). Serve
+  prima di sostituire la cassa a noleggio, non per gli eventi piccoli.
+- *Completato quando* esiste una checklist firmata, nessun ordine risulta
+  perso o duplicato e la telemetria di 3.2 ha registrato le interruzioni
+  simulate.
+
+**4.6 — Rendiconto per evento** · ADR-008 · Dipende da: 4.4 · Decisione: D32 ·
+Stima: 1 giorno
+- *Cosa:* rendiconto esportabile (CSV e PDF) per evento: entrate della cassa
+  per giorno e metodo di pagamento, uscite del modulo Forniture, saldo. È il
+  documento che serve per il rendiconto delle raccolte fondi di comitati,
+  parrocchie ed enti del Terzo settore (`04-fiscalita-cassa.md`).
+- *Test:* totali su dati di factory; un evento senza Forniture attivo esporta
+  solo le entrate; nessun dato di un altro tenant.
+
+**4.7 — Stampa di tagliandi e numero** · ADR-008 · Dipende da: 4.1, 4.2 ·
+Decisione: D29, D32 · Stima: 2-3 giorni, più la prova con le stampanti reali
+- *Prima del cambio:* sapere quali dispositivi usano le casse (PC, tablet
+  Android, iPad) e quali stampanti (termiche da 80 o 58 mm; USB, rete o
+  Bluetooth). Da lì dipende come si stampa senza finestre di dialogo.
+- *Cosa:*
+  - per ogni prodotto, una modalità: **in coda** (ha un'area di preparazione,
+    finisce sullo schermo cucina) oppure **a tagliandino** (nessuna coda; oggi
+    sono già così i prodotti senza area);
+  - `orders.number` diventa nullable: il contatore di 4.2 assegna un numero
+    solo agli ordini con almeno un prodotto in coda;
+  - dopo l'incasso la cassa stampa: un tagliando per ogni piatto con il punto
+    di ritiro (area e sotto-reparto del prodotto); un tagliando con il numero
+    d'ordine, se c'è; un tagliandino per ogni prodotto a tagliandino;
+  - tutti i tagliandi riportano "documento non fiscale";
+  - ristampa di un ordine con la dicitura "copia";
+  - stampa dal browser con un layout per rotolo termico e stampa silenziosa
+    configurata sul dispositivo (su PC, Chrome con `--kiosk-printing`; su
+    Android, un servizio di stampa per stampanti termiche). Niente driver
+    dentro Fieste.
+- *Test:*
+  - feature test: un ordine di sole bevande non consuma numeri; un ordine
+    misto ha un numero; i numeri della cucina restano contigui con due casse
+    che vendono insieme (gruppo `pgsql`);
+  - Vitest: un ordine con 2 piatti in due punti di ritiro e 3 bevande produce
+    2 tagliandi piatto, 1 tagliando numero e 3 tagliandini, con i testi
+    attesi.
+- *Completato quando* la stampa funziona sui dispositivi e sulle stampanti
+  reali della sagra pilota (verificato nella prova generale 4.5).
+
+**4.8 — Schermo dei numeri pronti** · ADR-008 · Dipende da: 4.7 · Decisione:
+D29 · Stima: 0,5-1 giorno
+- *Serve solo se Fieste sostituisce la cassa a noleggio (D29).*
+- *Cosa:* una pagina a schermo pieno per il pubblico con i numeri degli
+  ordini pronti in cucina, aggiornata da sola come lo schermo cucina, aperta
+  con l'account dedicato delle casse (D30).
+- *Test:* mostra solo i numeri con tutti i piatti pronti; nessun dato
+  personale; si aggiorna con lo stesso meccanismo dello schermo cucina.
+
+### 5 — Reparti stabili e replica completa (ADR-007)
+
+Dipende da: 0.8 · Decisione: D28.
+
+**5.1 — Schema e fixture, senza cambi di comportamento** · Stima: 0,5 giorni
+- *Cosa:*
+  - tabella `departments` (`tenant_id`, `name`, `family` nullable);
+  - colonna `areas.department_id` nullable, con unicità
+    `(event_id, department_id)` quando non è null;
+  - `AreaFactory` con nomi univoci; i test che vogliono due "Cucina" lo
+    dichiarano in modo esplicito.
+- *Completato quando* la suite è verde e nessun comportamento è cambiato.
+
+**5.2 — Backfill con report e reparto alla creazione** · Dipende da: 5.1 ·
+Decisione: D41 · Stima: 1 giorno
+- *Cosa:*
+  - comando `departments:backfill --dry-run`: nome normalizzato (trim,
+    minuscole, spazi compressi) per tenant; due aree della stessa edizione
+    non finiscono mai nello stesso reparto; elenca i gruppi ambigui;
+  - alla creazione (`AreaController::store`) l'area prende il reparto del
+    tenant con lo stesso nome normalizzato. Se nella stessa edizione quel
+    reparto è già usato, o il nome è nuovo, si crea un reparto nuovo (la
+    stessa regola del backfill). La rinomina non cambia `department_id`.
+- *Test:*
+  - `DepartmentBackfillTest`: stesso nome in edizioni diverse → un reparto;
+    stesso nome nella stessa edizione → due reparti e un avviso; maiuscole e
+    spazi diversi → un reparto;
+  - `AreaDepartmentOnCreateTest`: nome normalizzato di un reparto esistente →
+    stesso reparto; nome nuovo → reparto nuovo; secondo omonimo nella stessa
+    edizione → reparto diverso; `PUT /areas/{id}` con un nome nuovo →
+    `department_id` invariato.
+- *Completato quando* il dry-run è stato eseguito in produzione, i gruppi
+  ambigui sono stati risolti, e il backfill reale ha lasciato zero aree con
+  `department_id` null (query annotata).
+
+**5.3 — Appartenenza e notifiche per reparto** · Dipende da: 5.2, 1.4, 1.6 ·
+Stima: 1 giorno
+- *Cosa:* `isMyArea`, `NewShiftsNotifier` e `SeatFreedNotifier` confrontano
+  per `department_id`, e per `area_id` solo se il reparto manca.
+- *Test:* si invertono tre dei quattro bug di `CrossEditionMembershipTest`;
+  il test sul posto liberato di 1.4 si aggiorna per reparto.
+
+**5.4 — Replica completa** · Dipende da: 5.2, 1.2, 1.3 · Decisione: D23, D42 ·
+Stima: 2 giorni
+- *Prima del cambio (P1 dell'audit):*
+  - in `EventReplicationTest`, `test_bug_adr007_replication_drops_sub_areas_listino_and_tills`
+    (stato attuale: 0 sotto-reparti, `sub_area_id` null, 0 prodotti, 0
+    casse);
+  - `test_supplies_and_orders_never_travel`;
+  - tipi di fase conservati;
+  - sorgente senza fasi → errore su `starts_on`, nessun evento creato;
+  - evento legacy → `['shifts']`;
+  - replica nel passato.
+- *Cosa:* Action `ReplicateEdition`, che copia:
+  - il reparto delle aree;
+  - i sotto-reparti;
+  - i turni con `sub_area_id` rimappato, spostati con l'helper di 1.2;
+  - il listino, con area e sotto-reparto rimappati;
+  - le casse con i loro menu.
+
+  Le copie dei moduli stanno in metodi privati per modulo (il contratto
+  ADR-006 resta rinviato, D42).
+- *Test:* si inverte `test_bug_adr007_replication_drops_…`; il caso dell'ora
+  legale passa da errore di dominio (1.2) a replica riuscita.
+
+**5.5 — Roster con i veterani del reparto** · Dipende da: 5.3, 7 · Stima: 0,5
+giorni
+- *Cosa:* il roster del responsabile include i volontari del reparto delle
+  ultime 3 edizioni, con i contatti mascherati (step 7).
+- *Test:* si inverte `…_roster_forgets_last_years_volunteers`; i contatti
+  sono mascherati.
+
+### 6 — Credenziali globali complete (ADR-004 D, corretta)
+
+Dipende da: S.2b, 0.1, 0.4, 1.4 · Decisione: D25, D41 · Stima: 1,5 giorni
+
+*Prima del cambio (P1 dell'audit)*
+- `AuthenticationTest::test_login_is_throttled_after_five_failures`;
+- `test_a_soft_deleted_account_cannot_log_in`;
+- `test_a_manager_lands_on_the_overview`;
+- `PasswordResetTest::test_an_invalid_token_is_rejected`.
+
+*Cosa*
+- comando di controllo `people:credential-conflicts --dry-run`: elenca le
+  righe con password e la stessa `lower(email)`, e le collisioni di maiuscole
+  tra righe attive dello stesso tenant;
+- indice unico parziale su `lower(email)` `WHERE password IS NOT NULL AND
+  deleted_at IS NULL`, al posto di `people_account_email_unique` su `email`
+  di S.2b. La validazione in `NewPasswordController` e l'indice
+  sull'email esatta sono già fatti (S.2b, 3/12/2026);
+- migrazione correttiva delle email non normalizzate, se la query 2 di S.1,
+  ripetuta prima di questo step, trova casi (a dicembre 2026 la produzione
+  era vuota). Gira dopo gli indici parziali di 1.4, quindi può collidere
+  solo con righe attive, e le collisioni vanno risolte **prima**.
+
+*Test*
+- `CredentialConflictsCommandTest`: due righe con password e la stessa
+  `lower(email)` vengono elencate ed escono con codice diverso da 0; nessun
+  conflitto → 0;
+- dare una password a una seconda riga con la stessa email scritta con
+  maiuscole diverse → errore di validazione, non 500. Con l'email identica
+  questo è già coperto da S.2b.
+
+*Completato quando* il comando restituisce 0 in produzione prima del deploy
+della migrazione dell'indice.
+
+### 7 — Minimizzazione dei dati esposti (ADR-010, punto 4)
+
+Dipende da: 0.3, 0.6 · Decisione: D26 · Stima: 1 giorno
+
+*Cosa*
+- `auth.user` con campi espliciti (`id`, `name`, `email`, e solo ciò che il
+  frontend legge) e un tipo TypeScript che li descrive. Fino al 13 il tipo è
+  solo documentazione: la verifica è `SharedPropsTest` sulle chiavi esatte;
+- nessun `tenant.invite_token` nelle props di chi non è organizzatore;
+- telefono ed email mascherati nel roster del responsabile, con "mostra" che
+  chiama un endpoint dedicato e scrive una riga di log (attore e persona).
+
+*Test*
+- si inverte `test_bug_adr010_auth_user_leaks_tenant_invite_token`;
+- `SharedPropsTest` sulle chiavi esatte;
+- nel roster dell'organizzatore (`/people`) i contatti restano in chiaro;
+- `PeopleRoster.test.ts` aggiornato.
+
+### 8 — Requisiti per un'associazione esterna
+
+**8.0 — Ingresso su invito** · Dipende da: S.2b · Decisione: D22 · Stima: 0,5
+giorni
+- *Cosa:*
+  - comando `tenants:invite <email>`, che salva un invito (hash del token,
+    `expires_at`, `used_at`) e stampa l'URL `/register?invite=…`;
+  - `/register` (GET e POST, con il token in un campo nascosto) è accessibile
+    con `REGISTRATION_ENABLED` spento solo con un invito valido;
+  - l'invito si consuma alla creazione del tenant;
+  - throttle sul POST.
+- *Test:* senza invito → 404; invito valido → tenant creato; invito usato o
+  scaduto → 404.
+
+**8 — Informativa, accettazione, font** · ADR-010 · Dipende da: 8.0 ·
+Decisione: D22 · Stima: 1,5 giorni di codice, più la parte non tecnica
+- *Prima del cambio:* `RegistrationTest::test_slug_collision_gets_a_suffix` e
+  `test_uppercase_email_is_rejected_not_normalized`.
+- *Fuori dal codice:*
+  - modello di accordo art. 28 (DPA);
+  - modello di informativa che l'associazione fa propria;
+  - registro dei trattamenti;
+  - elenco dei sub-responsabili.
+- *Codice:*
+  - link all'informativa in `/join`, nella pagina del magic link e nella
+    registrazione;
+  - accettazione di termini e DPA alla registrazione su invito, con versione,
+    data e autore salvati sul tenant. Un organizzatore di un tenant senza
+    accettazione viene reindirizzato alla pagina di accettazione;
+  - font serviti in locale, al posto di `fonts.bunny.net`.
+- *Test:*
+  - `/join` mostra il link all'informativa;
+  - un organizzatore senza accettazione non apre `/dashboard`;
+  - l'accettazione salva versione, data e autore;
+  - un test architetturale: nessun host esterno in `app.blade.php`.
+- *Completato quando* i test sono verdi, il deploy è fatto e i documenti sono
+  pronti.
+- *Condizione per il primo tenant esterno* (non per lo step): i documenti
+  firmati e la produzione su una VPS in UE (8.1).
+
+**8.1 — Trasloco della produzione sulla VPS UE** · Dipende da: S.3, 2.2b, 2.3 ·
+Decisione: D38 · Stima: 0,5 giorni più le operazioni
+
+Serve solo se oggi la produzione gira sul PC di casa.
+
+- *Cosa:*
+  - stesso dominio: cambia solo il DNS;
+  - si copiano `APP_KEY` e `VAPID_*` dal vecchio `.env`, **senza**
+    rigenerarli come dice `DEPLOY.md`. Se `APP_KEY` va cambiata, la vecchia
+    finisce in `APP_PREVIOUS_KEYS`;
+  - `pg_dump` e restore, più copia del volume allegati, con gli script di
+    S.3;
+  - deploy fuori dalle fasi di servizio (`deploy:allowed`);
+  - una sezione "Trasloco" in `DEPLOY.md`.
+- *Completato quando:*
+  - una sessione remember aperta prima del trasloco resta valida (i volontari
+    non hanno password: perderla significa mandare un nuovo link a tutti);
+  - una push raggiunge una iscrizione esistente;
+  - gli script di S.3 sono verdi sulla VPS;
+  - il tunnel domestico è spento.
+
+---
+
+## 8. Traccia B — inverno, solo se c'è tempo prima di T2
+
+Ogni blocco si fa **tutto** entro il 15 aprile, oppure si rimanda a ottobre
+2027. Mai a metà in stagione.
+
+**Eccezione:** 9.1 non cambia comportamenti (la matrice resta identica) e può
+andare in produzione da solo, come prerequisito di 10 e 11. Lo stesso vale per
+9.2, purché le sue Policy mantengano il controllo del tenant finché non arriva
+lo step 10. Il vincolo "tutto o niente" vale per 9.3 e 9.4.
+
+### 9 — Access e Policy (ADR-005)
+
+Decisione: D26, D27 · Stima complessiva: 5-6 giorni
+
+**Prima del cambio:**
+- i test P1 dell'audit: `ManagedAreasTest` e `DayOperationsTest`;
+- i casi della matrice per "record di un evento non corrente", "dopo la
+  mezzanotte dell'ultimo giorno più 30 giorni" e "due edizioni aperte
+  insieme".
+
+**9.1 — Access per richiesta, senza cambi di comportamento** · Dipende da:
+0.3, 0.6 · Stima: 1 giorno
+- *Cosa:*
+  - `Access` come attore generico (persona, dispositivo, sistema), calcolato
+    una volta per richiesta;
+  - sostituisce le chiamate ripetute di `CurrentEvent::resolve` e
+    `managedAreaIds`;
+  - `scope()` per gli elenchi.
+- *Test:*
+  - una sola query su `events` per richiesta;
+  - `GET /cassa` come responsabile, con 1 e con 10 casse: al massimo N query,
+    dove N è il valore misurato dopo il 4.3 meno le query ridondanti su
+    `events`. Si asserisce con `DB::listen`;
+  - la matrice resta identica.
+
+**9.2 — Policy dei moduli** · Dipende da: 9.1, 1.1, 0.2 · Stima: 1,5 giorni
+- *Cosa:*
+  - Policy per Order, OrderItem, Till, Product, Supply, Supplier e
+    SupplyAttachment. Controllano l'evento e l'area **del record**;
+  - finché lo step 10 non è in produzione, ogni Policy verifica il
+    `tenant_id` del record e risponde 404, anche nel ramo dei record senza
+    area. Il controllo si toglie in 10.2;
+  - gli helper `authorize*` copiati vengono tolti.
+- *Test:* la matrice dei moduli e la matrice cross-tenant di 0.2 restano
+  invariate.
+
+**9.3 — Policy del core e fine del doppio percorso** · Dipende da: 9.1, 0.5,
+0.2, 1.2, 1.7 · Stima: 1,5 giorni
+- *Cosa:*
+  - Policy per Area, Shift e ShiftSignup, con lo stesso controllo del tenant
+    di 9.2 finché non arriva lo step 10;
+  - `replicateDay` e `destroyDay` si spostano nel controller che resta,
+    **mantenendo URL e nome** delle rotte;
+  - poi, in un commit di pura sottrazione, si tolgono le rotte organizzatore
+    `shifts.store`, `shifts.update`, `shifts.destroy`, `signups.update` e
+    `signups.destroy`, con i metodi relativi.
+- *Test:*
+  - i test duplicati in 0.5 restano verdi; si tolgono gli originali sulle
+    rotte rimosse (in `NewShiftsNotificationTest`, la riga `organizer route`
+    del provider);
+  - la matrice cross-tenant resta invariata, tranne le 6 righe sulle rotte
+    rimosse, che hanno già la gemella `/me` (vedi 0.5, "Per il 9.3");
+  - i test di `ShiftCancelled` e della replica sull'ora legale restano verdi
+    dopo lo spostamento.
+- *Completato quando:*
+  - nessun riferimento alle rotte rimosse resta in `app/`, `resources/js/` e
+    `tests/`;
+  - ogni metodo rimosso ha un duplicato verde nella checklist dello 0.5;
+  - replica e cancellazione del giorno funzionano per organizzatore e
+    responsabile.
+
+**9.4 — Ruolo per edizione** · Dipende da: 9.2, 9.3, 5.5 · Decisione: D26,
+D27 · Stima: 1 giorno
+- *Cosa:* "staff" significa "ruolo in un'edizione non conclusa da più di 30
+  giorni". Dopo, sola lettura secondo questa tabella.
+
+  | Ex responsabile, sulla propria edizione passata | Atteso |
+  |---|---|
+  | `GET /manage/overview`, `/manage/calendar`, `/manage/people` | 200 (contatti mascherati) |
+  | `GET /manage/shifts` | 200, senza le props `people` e `inviteUrl` e senza azioni |
+  | `GET /forniture` | 200 in sola lettura |
+  | `GET /cassa`, `/comande` | 403 |
+  | `POST`/`PUT` su ordini, casse, forniture, fornitori | 403 |
+  | `POST /me/people`, `PUT`/`DELETE /me/signups`, `/me/shifts` di gestione | 403 |
+  | `PUT /orders/{id}` dell'edizione corrente | 403 (già dall'1.1) |
+  | `auth.role` | `manager` (invariato) |
+  | Redirect dopo il login | `/manage/overview` (invariato) |
+
+- *Test:* si invertono i test `test_bug_adr005_past_role_…` riga per riga e
+  le righe `target` della matrice; casi di mezzanotte più 30 giorni e di due
+  edizioni aperte.
+
+### 10 — Scope di tenancy (ADR-003 B, corretta)
+
+Dipende da: 9.1, 0.2, 6, 5.1 · Stima complessiva: 4 giorni
+
+**Prima del cambio:**
+- `TenantIdOnCreateTest` (P1);
+- `test_recovery_by_phone_flags_people_in_every_tenant` (P1);
+- un test che serializza e deserializza ogni notifica con il contesto
+  azzerato.
+
+**10.1 — TenantContext** · Stima: 1,5 giorni
+- *Cosa:*
+  - il contesto si imposta dagli eventi `Authenticated` **e** `Login` (il
+    rientro con il cookie remember emette solo `Login`), oppure si risolve in
+    modo pigro da `Auth::user()` al primo accesso. Person non ha lo scope,
+    quindi non c'è ricorsione;
+  - se 11.1 è già in produzione, il contesto si imposta anche dal token del
+    dispositivo;
+  - il middleware resta escluso, perché girerebbe dopo il binding delle
+    rotte;
+  - `TenantContext` registrato come istanza scoped, così il worker lo azzera
+    tra un job e l'altro;
+  - hook della coda (`createPayloadUsing` più `JobProcessing`);
+  - `TenantContext::bypass(fn)` per i percorsi cross-tenant per scelta.
+- *Test:*
+  - una richiesta con il solo cookie remember e la sessione vuota
+    (`withCookie`, non `actingAs`) vede i propri dati e nessuno di un altro
+    tenant;
+  - dopo l'azzeramento dello stato e prima di `queue:work --once`,
+    `TenantContext` è vuoto; dopo il job, la notifica è consegnata al
+    destinatario giusto;
+  - variante fuori processo nel gruppo `pgsql` (0.11): dati confermati e
+    `Process::run('php artisan queue:work --once --stop-when-empty')`.
+
+**10.2 — Scope sui modelli di modulo** · Dipende da: 10.1 · Stima: 1 giorno
+- *Cosa:*
+  - scope sui modelli Supply, Supplier, SupplyAttachment, Till, Product,
+    Order e OrderItem;
+  - `tenant_id` riempito alla creazione;
+  - helper `TenantRule::exists` nelle loro regole di validazione;
+  - si toglie il controllo del tenant ridondante dalle Policy di 9.2.
+- *Test:* matrice cross-tenant e isolamento degli elenchi verdi; senza
+  contesto una query di prova fallisce in modo chiuso.
+
+**10.3 — Scope sui modelli del core** · Dipende da: 10.2 · Stima: 1,5 giorni
+- *Cosa:*
+  - scope su Event, Phase, Area, SubArea, Shift, ShiftSignup, PersonRole e
+    Department;
+  - **non** su Person, MagicLink e, se 11.1 è fatto, DeviceToken: sono
+    identità o credenziali, si risolvono prima che esista un contesto e
+    restano filtrati in modo esplicito;
+  - strategia per factory e `TestCase`.
+- *Test:* come il 10.2, più tutti i percorsi da ospite (login, remember,
+  reset, join, magic link, recupero) e, se 11.1 è fatto, l'abbinamento e una
+  richiesta `/pos` senza contesto iniziale.
+
+**Condizione per riaprire la registrazione:** quella dello step 24 (§9).
+
+### 11 — Accesso per dispositivo e modalità postazione (ADR-008 8b, ADR-013 B)
+
+> D30 si è chiusa con "account dedicato nel 2027": questo blocco passa in
+> traccia C.
+
+Dipende da: 9.1, 4.1, 4.4, 3.2 (e 10.1 se è stato fatto) · Decisione:
+D23, D29, D30 · Stima complessiva: 4-5 giorni
+
+**11.1 — Abbinamento e token** · Stima: 1,5 giorni
+- *Cosa:*
+  - tabella `device_tokens` (hash, tenant, evento, cassa oppure area e
+    sotto-reparto, `revoked_at`, `last_seen_at`);
+  - link o QR di abbinamento generato da organizzatore o responsabile;
+  - l'abbinamento chiude la sessione personale presente sul tablet;
+  - middleware proprio sulle rotte `/pos/*`, che non autentica mai una
+    persona; se 10.1 è in produzione, imposta il `TenantContext` dal token;
+  - `EnsureModuleEnabled` e la risoluzione dell'evento leggono l'attore da
+    `Access`: sulle rotte `/pos` l'evento è quello del token;
+    `HandleInertiaRequests` condivide evento e cassa del dispositivo;
+  - throttle sull'abbinamento.
+- *Test:*
+  - un token revocato viene rifiutato;
+  - un token non apre `/me`, `/manage` né `/people`;
+  - un token di un altro tenant risponde 404;
+  - un token su un evento con `orders` spento risponde 404.
+
+**11.2 — Postazione cassa** · Stima: 1,5 giorni
+- *Cosa:*
+  - layout a schermo pieno sotto `/pos`;
+  - `RegisterOrder` con l'attore dispositivo;
+  - `orders.device_id`;
+  - `order_payment_changes.device_id` nullable, con FK verso `device_tokens`;
+  - `POST /telemetry/pos` accetta anche l'attore dispositivo, e i dati finiscono
+    nello stesso export di 3.2;
+  - sessione non legata ai 120 minuti di inattività.
+- *Test:*
+  - vendita da dispositivo: `created_by` null e `device_id` valorizzato;
+  - l'idempotenza vale anche qui;
+  - un cambio di pagamento fatto dal dispositivo registra `device_id`;
+  - un errore registrato da una postazione `/pos` arriva all'endpoint;
+  - una richiesta del dispositivo dopo `travel(3)->hours()` senza attività è
+    ancora accettata.
+
+**11.3 — Postazione cucina** · Stima: 1 giorno
+- *Cosa:* schermo cucina sotto `/pos` per area o sotto-reparto, che riusa
+  l'indicatore "ultimo aggiornamento" di 3.2.
+- *Test:* l'ambito del token limita le righe visibili.
+
+*Completato quando* (per il blocco): la prova generale 4.5 è superata in
+modalità dispositivo. Altrimenti vale il ripiego D30, e 4.5 si fa con
+l'account dedicato.
+
+### 12 — Classe base delle notifiche e ripiego manuale (ADR-009 B)
+
+Dipende da: 0.7, 3.3, 1.6, 1.7 · Stima: 2 giorni
+
+*Cosa*
+- `FiesteNotification` con `via()`, formato delle date e URL comuni;
+- lista "da avvisare" per chi non ha canali, con un link `wa.me`
+  precompilato (prefisso `+39` aggiunto in modo euristico finché non arriva
+  la normalizzazione dei telefoni).
+
+*Test:* `ChannelsTest` e `RenderingTest` invariati; un test sulla lista.
+
+### 13 — Igiene del frontend (ADR-013)
+
+Dipende da: 0.12 · Stima: 2 giorni
+
+*Prima del cambio:* `ModeratedSignupList.test.ts` (azioni e nomi di rotta).
+
+*Cosa*
+- togliere i residui dello starter kit;
+- `APP_LOCALE=it` con i file di traduzione;
+- Inertia `^2.0`;
+- correggere il `tsconfig` e i circa 80 errori di tipo, poi
+  `vue-tsc --noEmit` bloccante in CI.
+
+*Completato quando* `vue-tsc` passa in CI.
+
+---
+
+## 9. Traccia C — dopo la stagione, o con una condizione esplicita
+
+| # | Step | Condizione per iniziarlo |
+|---|---|---|
+| 14 | **Chiusura di cassa fiscale / profilo fiscale dell'evento** (ADR-008 A2) | Risposta del commercialista (D32). Se l'organizzatore della sagra deve certificare, la modalità affiancata di 4.4 copre il 2027; un'integrazione con i registratori o con le "soluzioni software" previste dal 2027 si valuta dopo. |
+| 15 | **Cassa offline** (ADR-008 B) | Le misure del 3.2 mostrano perdite o ritardi significativi |
+| 16 | **Normalizzazione dei telefoni** (ADR-004), in tre step: colonna `phone_e164` e report dei duplicati; strumento per unire le persone; normalizzatore unico più indice. Inverte `test_bug_adr004_same_number_in_two_formats_is_accepted_twice` (0.4). | D40; dopo la stagione |
+| 17 | **Anonimizzazione per inattività** (ADR-010): chi non ha attività da 5 anni, con job in dry-run e report mensile | D39 (confermata); S.3 con restore verificato; 5 fatto |
+| 18 | **Export dei dati di una persona** | Prima richiesta reale, o prima del lancio SaaS |
+| 19 | **Row Level Security** (ADR-003 C): ruolo applicativo non superuser, `NULLIF` nelle policy, reset per job | Dopo 10.1, perché il `TenantContext` e gli hook della coda alimentano il parametro di sessione delle policy; prima di riaprire la registrazione a molti tenant |
+| 20 | **Registro dei moduli e `ModuleDefinition`** (ADR-006 B completo) | Un secondo chiamante reale, oppure la risposta sull'open core |
+| 21 | **Account globale con membership** (ADR-004 C); toglie anche il limite noto di D25 | Un responsabile reale in due associazioni |
+| 22 | **Tailwind 4 e reka-ui** | Un periodo senza eventi e senza refactoring di dominio |
+| 23 | **Canali a pagamento** (ADR-009 C) | La metrica del 3.3 mostra una portata insufficiente |
+| 24 | **Riapertura della registrazione** | 10, 19, 8 e una decisione sulla fatturazione |
+
+---
+
+## 10. Grafo delle dipendenze
+
+```mermaid
+flowchart LR
+    S1[S.1 produzione al sicuro] --> S2a[S.2a registrazione chiusa] --> S2[S.2b credenziali]
+    S1 --> S3[S.3 volume e backup]
+    O1[0.1 CI vera] --> O2[0.2 isolamento]
+    O1 --> O3[0.3 matrice accesso]
+    O1 --> O4[0.4 identità]
+    S2 --> O4
+    O1 --> O5[0.5 turni]
+    O1 --> O6[0.6 contratto FE]
+    O1 --> O7[0.7 notifiche]
+    O1 --> O8[0.8 edizioni]
+    O1 --> O9[0.9 persone]
+    O1 --> O10[0.10 cassa]
+    O1 --> O11[0.11 concorrenza]
+    O1 --> O12[0.12 frontend]
+    S3 --> O13[0.13 smoke immagine]
+    O1 --> O13
+    O3 --> A11[1.1 ordini e casse]
+    O10 --> A11
+    O5 --> A12[1.2 errori dominio]
+    A12 --> A13[1.3 evento protetto]
+    O10 --> A13
+    O4 --> A14[1.4 cancellazione unica]
+    O9 --> A14
+    A12 --> A14
+    O4 --> A15[1.5 recupero]
+    S2 --> A15
+    O6 --> A16[1.6 notifiche e moduli]
+    O7 --> A16
+    O5 --> A17[1.7 annullo turni]
+    O7 --> A17
+    O1 --> A18[1.8 ora locale]
+    O13 --> B21[2.1 PHP 8.4] --> B22a[2.2a immagine CI] --> B22b[2.2b deploy per tag] --> B23[2.3 freeze]
+    B22b --> C31[3.1 errori e salute]
+    O7 --> C33[3.3 portata notifiche]
+    A11 --> D41[4.1 idempotenza]
+    O10 --> D41
+    O11 --> D41
+    O12 --> D41
+    D41 --> D42[4.2 numerazione]
+    O11 --> D42
+    D41 --> D43[4.3 risposta e 419]
+    D41 --> D44[4.4 traccia pagamenti]
+    A11 --> D44
+    D43 --> C32[3.2 strumentazione cassa]
+    O12 --> C32
+    D41 --> D47[4.7 stampa tagliandi]
+    D47 --> D48[4.8 schermo numeri]
+    O4 --> A19[1.9 responsabili con password]
+    S2 --> A19
+    D42 --> D47
+    D47 --> D45
+    D42 --> D45[4.5 prova generale]
+    D43 --> D45
+    D44 --> D45
+    C32 --> D45
+    J11 -.-> D45
+    G7 --> D45
+    O8 --> E51[5.1 schema reparti] --> E52[5.2 backfill] --> E53[5.3 appartenenza]
+    A14 --> E53
+    A16 --> E53
+    E52 --> E54[5.4 replica completa]
+    A12 --> E54
+    A13 --> E54
+    S2 --> F6[6 credenziali globali]
+    O1 --> F6
+    O4 --> F6
+    A14 --> F6
+    O3 --> G7[7 minimizzazione]
+    O6 --> G7
+    E53 --> E55[5.5 roster veterani]
+    G7 --> E55
+    S2 --> H80[8.0 invito associazioni] --> H8[8 informativa e font]
+    S3 --> H81[8.1 trasloco VPS]
+    B22b --> H81
+    B23 --> H81
+    O3 --> H91[9.1 Access]
+    O6 --> H91
+    H91 --> H92[9.2 Policy moduli]
+    A11 --> H92
+    O2 --> H92
+    H91 --> H93[9.3 Policy core]
+    O5 --> H93
+    O2 --> H93
+    A12 --> H93
+    A17 --> H93
+    H92 --> H94[9.4 ruolo per edizione]
+    H93 --> H94
+    E55 --> H94
+    H91 --> I10[10 scope tenancy]
+    O2 --> I10
+    F6 --> I10
+    E51 --> I10
+    H91 --> J11[11 dispositivo]
+    D41 --> J11
+    D44 --> J11
+    C32 --> J11
+    I10 -.-> J11
+    O7 --> N12[12 classe base notifiche]
+    C33 --> N12
+    A16 --> N12
+    A17 --> N12
+    O12 --> N13[13 igiene frontend]
+```
+
+**Ordine di merge per i file condivisi.** Alcuni step paralleli toccano gli
+stessi file:
+
+- 1.6 prima di 5.3 (`NewShiftsNotifier`);
+- 1.4 prima di 5.3 (`SeatFreedNotifier`; 5.3 aggiorna il test sul posto
+  liberato per reparto);
+- 1.2, poi 1.3, poi 5.4 (`EventController`);
+- 4.3 prima di 3.2 (`Cassa.vue` e il suo `localStorage`);
+- 7, poi 9.1, poi 11.1 (`HandleInertiaRequests`);
+- S.2b, poi 1.4, poi 6 (`PersonController` e controller del profilo).
+
+---
+
+## 11. Cosa serve da te
+
+Stato al 16 ottobre 2026.
+
+**Deciso:**
+- stagione pilota (D22);
+- accesso per ruolo: password per responsabili e organizzatori, link magico
+  per i volontari, account dedicato sulle casse (D26, D30);
+- conservazione fino alla richiesta di cancellazione, più anonimizzazione dopo
+  5 anni di inattività (D39);
+- numerazione e tagliandi secondo il flusso reale della sagra (D29);
+- alla sagra 2027 resta la cassa a noleggio; la cassa di Fieste si prova su
+  eventi piccoli (D29);
+- produzione su un server prima di maggio (D38);
+- tutti gli altri default.
+
+**Fatto:**
+- decisioni D22–D42 trascritte in `docs/dominio-e-decisioni.md` (D);
+- registrazione chiusa (S.2a);
+- produzione vuota (S.1, 3/12/2026): le query diagnostiche non servono e D36
+  non richiede migrazioni;
+- CI su SQLite e PostgreSQL, Vitest e lint bloccante a ogni push, connessione
+  PostgreSQL fissata su UTC (0.1);
+- credenziali tra associazioni (S.2b): versione finale da `main` del
+  3/12/2026, con token legati alla persona e un account per email;
+- volume per gli allegati e backup notturni (S.3): prima del deploy,
+  scegliere `BACKUP_DIR` su un altro disco e crearci `.fieste-backups`.
+
+Con la produzione vuota, S.2a, S.2b e S.3 vanno in produzione con un deploy
+normale, senza copiare a mano gli allegati. Subito dopo il deploy crea la
+prima associazione: finché non ne esiste una, la registrazione è aperta a
+chiunque (S.2a).
+
+**Ancora aperto:**
+
+1. **D32: il consulto con il commercialista**, con le domande di
+   `04-fiscalita-cassa.md`. Non blocca più la sagra 2027, ma va fatto prima
+   del primo evento piccolo con vendite al pubblico gestite da Fieste. Utile
+   chiedere anche al noleggiatore se gli scontrini che stampa oggi sono
+   fiscali.

@@ -52,6 +52,8 @@ export interface SharedData {
         magicLink: MagicLinkFlash | null;
         accountInvite: AccountInviteFlash | null;
         recoveryRequested: boolean | null;
+        /** The outcome of an action, shown by FlashMessages. */
+        success: string | null;
     };
     eventContext: EventContext | null;
     /** Module keys enabled on the current event (D21). */

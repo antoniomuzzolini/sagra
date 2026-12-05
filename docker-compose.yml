@@ -1,6 +1,8 @@
 # Cheapest production shape: one small VPS runs the web app, a queue worker and
 # the scheduler from a single image, plus PostgreSQL. Sessions, cache and the
-# queue all live in Postgres, so there's no Redis to run.
+# queue all live in Postgres, so there's no Redis to run. Uploaded files live
+# in the app_storage volume, and the backup service saves the database and
+# those files every night (see DEPLOY.md).
 #
 #   cp .env.docker.example .env   # then fill it in (see DEPLOY.md)
 #   docker compose up -d --build
@@ -28,6 +30,9 @@ services:
         volumes:
             - caddy_data:/data
             - caddy_config:/config
+            # Uploads (supply invoices) must outlive the container: without
+            # this every rebuild deleted them.
+            - app_storage:/app/storage/app
 
     worker:
         build: .
@@ -39,6 +44,10 @@ services:
         # doesn't run — without this it always reads "unhealthy".
         healthcheck:
             disable: true
+        # The same files as the web app, so a job or a command run here (e.g.
+        # attachments:orphans) never sees an empty disk.
+        volumes:
+            - app_storage:/app/storage/app
         depends_on:
             db:
                 condition: service_healthy
@@ -51,6 +60,8 @@ services:
         command: php artisan schedule:work
         healthcheck:
             disable: true
+        volumes:
+            - app_storage:/app/storage/app
         depends_on:
             db:
                 condition: service_healthy
@@ -84,6 +95,49 @@ services:
             - app
         profiles: ['quick']
 
+    # Nightly backup of the database and of the uploaded files into BACKUP_DIR,
+    # which should be a disk other than the server's (external drive, NAS,
+    # synced folder): see DEPLOY.md, "Backups". Run one now with
+    #   docker compose exec backup sh /opt/backup/backup.sh
+    backup:
+        image: postgres:16-alpine # pg_dump of the same major version as db
+        restart: unless-stopped
+        init: true
+        command: ['sh', '/opt/backup/cron.sh']
+        environment:
+            PGHOST: ${DB_HOST:-db}
+            PGPORT: ${DB_PORT:-5432}
+            PGDATABASE: ${DB_DATABASE:-sagra}
+            PGUSER: ${DB_USERNAME:-sagra}
+            PGPASSWORD: ${DB_PASSWORD:-please-change-me}
+            TZ: Europe/Rome
+            BACKUP_CRON: ${BACKUP_CRON:-30 3 * * *}
+            BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-30}
+            BACKUP_MAX_AGE_HOURS: ${BACKUP_MAX_AGE_HOURS:-26}
+            BACKUP_UID: ${BACKUP_UID:-}
+            BACKUP_GID: ${BACKUP_GID:-}
+        volumes:
+            - ./docker/backup:/opt/backup:ro
+            # Read-only, and never the one to seed a new volume: that is left
+            # to the app image, which ships the right folders and owner.
+            - type: volume
+              source: app_storage
+              target: /data/storage
+              read_only: true
+              volume:
+                  nocopy: true
+            - ${BACKUP_DIR:-./backups}:/backups
+        # Unhealthy after a failed run, and when no backup is younger than
+        # BACKUP_MAX_AGE_HOURS: a run that never happened shows up too.
+        healthcheck:
+            test: ['CMD', 'sh', '/opt/backup/health.sh']
+            interval: 1m
+            timeout: 10s
+            start_period: 5m
+        depends_on:
+            db:
+                condition: service_healthy
+
     # Drop this service to use managed Postgres (e.g. Neon): point DB_* / DB_URL
     # in .env at the managed instance instead.
     db:
@@ -103,5 +157,6 @@ services:
 
 volumes:
     pgdata:
+    app_storage:
     caddy_data:
     caddy_config:

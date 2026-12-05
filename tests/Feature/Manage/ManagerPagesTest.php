@@ -20,6 +20,15 @@ class ManagerPagesTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // The dates below are fixed in July 2026: pin "now" before them, so
+        // they stay shifts still to come whatever day the suite runs.
+        $this->travelTo('2026-06-15 10:00');
+    }
+
     /**
      * @return array{0: Person, 1: Area, 2: Event}
      */

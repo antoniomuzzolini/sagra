@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\LocalDateTime;
 use App\Enums\SignupStatus;
 use Database\Factories\ShiftSignupFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -28,9 +29,9 @@ class ShiftSignup extends Model
     {
         return [
             'status' => SignupStatus::class,
-            'assigned_at' => 'datetime',
-            'substitution_requested_at' => 'datetime',
-            'reminded_at' => 'datetime',
+            'assigned_at' => LocalDateTime::class,
+            'substitution_requested_at' => LocalDateTime::class,
+            'reminded_at' => LocalDateTime::class,
         ];
     }
 

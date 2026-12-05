@@ -11,25 +11,35 @@ import { computed, nextTick, ref, watch } from 'vue';
 // is highlighted and taken on Enter; or add a brand-new volunteer through a
 // small form (optionally imported from the phone's address book). The parent
 // then associates the person (assign to a shift, put in charge of an area).
+// With `withEmail` the person needs an email (an area manager signs in with
+// email and password, D26): the new-person form asks for it, and so does
+// picking someone who has none.
 const props = withDefaults(
     defineProps<{
-        people: { id: number; name: string }[];
+        people: { id: number; name: string; hasEmail?: boolean }[];
         exclude?: number[];
         label?: string;
         title?: string;
+        withEmail?: boolean;
     }>(),
-    { exclude: () => [], label: 'Aggiungi', title: 'Scegli una persona' },
+    { exclude: () => [], label: 'Aggiungi', title: 'Scegli una persona', withEmail: false },
 );
 
-const emit = defineEmits<{ pick: [id: number]; create: [payload: { name: string; phone: string | null }] }>();
+const emit = defineEmits<{
+    pick: [id: number, email?: string];
+    create: [payload: { name: string; phone: string | null; email?: string }];
+}>();
 
 const open = ref(false);
-const mode = ref<'search' | 'create'>('search');
+const mode = ref<'search' | 'create' | 'email'>('search');
 const query = ref('');
 const activeIndex = ref(0);
 const searchInput = ref<InstanceType<typeof Input> | null>(null);
 const nameInput = ref<InstanceType<typeof Input> | null>(null);
-const newForm = ref({ name: '', phone: '' });
+const newForm = ref({ name: '', phone: '', email: '' });
+const emailInput = ref<InstanceType<typeof Input> | null>(null);
+const chosen = ref<{ id: number; name: string } | null>(null);
+const chosenEmail = ref('');
 
 const available = computed(() => props.people.filter((person) => !props.exclude.includes(person.id)));
 
@@ -52,7 +62,22 @@ function openPicker() {
 }
 
 function pick(id: number) {
+    const person = props.people.find((p) => p.id === id);
+    if (props.withEmail && person && !person.hasEmail) {
+        chosen.value = person;
+        chosenEmail.value = '';
+        mode.value = 'email';
+        nextTick(() => emailInput.value?.$el?.focus());
+        return;
+    }
     emit('pick', id);
+    open.value = false;
+}
+
+function submitEmail() {
+    const email = chosenEmail.value.trim();
+    if (!chosen.value || !email) return;
+    emit('pick', chosen.value.id, email);
     open.value = false;
 }
 
@@ -72,21 +97,26 @@ function onSearchEnter() {
 }
 
 function startCreate() {
-    newForm.value = { name: query.value.trim(), phone: '' };
+    newForm.value = { name: query.value.trim(), phone: '', email: '' };
     mode.value = 'create';
     nextTick(() => nameInput.value?.$el?.focus());
 }
 
+const canCreate = computed(() => !!newForm.value.name.trim() && (!props.withEmail || !!newForm.value.email.trim()));
+
 function submitCreate() {
-    const name = newForm.value.name.trim();
-    if (!name) return;
-    emit('create', { name, phone: newForm.value.phone.trim() || null });
+    if (!canCreate.value) return;
+    const payload: { name: string; phone: string | null; email?: string } = {
+        name: newForm.value.name.trim(),
+        phone: newForm.value.phone.trim() || null,
+    };
+    if (props.withEmail) payload.email = newForm.value.email.trim();
+    emit('create', payload);
     open.value = false;
 }
 
 async function importFromContacts() {
     try {
-         
         const selected = await (navigator as any).contacts.select(['name', 'tel'], { multiple: false });
         if (selected.length) {
             newForm.value.name = selected[0].name?.[0] ?? newForm.value.name;
@@ -146,15 +176,37 @@ async function importFromContacts() {
                     @click="startCreate"
                 >
                     <UserPlus class="h-4 w-4 shrink-0" />
-                    <span class="truncate">Aggiungi nuovo volontario<template v-if="query.trim()">: «{{ query.trim() }}»</template></span>
+                    <span class="truncate"
+                        >Aggiungi nuovo volontario<template v-if="query.trim()">: «{{ query.trim() }}»</template></span
+                    >
                 </button>
+            </template>
+
+            <!-- Email mode: the person picked has none, and it is needed -->
+            <template v-else-if="mode === 'email'">
+                <DialogHeader>
+                    <DialogTitle>Serve l'email di {{ chosen?.name }}</DialogTitle>
+                    <DialogDescription>Un responsabile entra con email e password: all'email arriva il link per sceglierla.</DialogDescription>
+                </DialogHeader>
+
+                <form class="grid gap-3" @submit.prevent="submitEmail">
+                    <div class="grid gap-1">
+                        <Label for="pp-chosen-email">Email</Label>
+                        <Input id="pp-chosen-email" ref="emailInput" v-model="chosenEmail" type="email" required placeholder="nome@esempio.it" />
+                    </div>
+                    <div class="flex justify-between gap-2">
+                        <Button type="button" variant="ghost" @click="mode = 'search'"><ArrowLeft class="h-4 w-4" /> Indietro</Button>
+                        <Button type="submit" :disabled="!chosenEmail.trim()">Associa</Button>
+                    </div>
+                </form>
             </template>
 
             <!-- Create mode -->
             <template v-else>
                 <DialogHeader>
                     <DialogTitle>Nuovo volontario</DialogTitle>
-                    <DialogDescription>Il nome basta; il telefono è utile per i promemoria (facoltativo).</DialogDescription>
+                    <DialogDescription v-if="withEmail">Servono il nome e l'email: un responsabile entra con email e password.</DialogDescription>
+                    <DialogDescription v-else>Il nome basta; il telefono è utile per i promemoria (facoltativo).</DialogDescription>
                 </DialogHeader>
 
                 <form class="grid gap-3" @submit.prevent="submitCreate">
@@ -165,13 +217,17 @@ async function importFromContacts() {
                         <Label for="pp-name">Nome</Label>
                         <Input id="pp-name" ref="nameInput" v-model="newForm.name" required placeholder="Nome e cognome" />
                     </div>
+                    <div v-if="withEmail" class="grid gap-1">
+                        <Label for="pp-email">Email</Label>
+                        <Input id="pp-email" v-model="newForm.email" type="email" required placeholder="nome@esempio.it" />
+                    </div>
                     <div class="grid gap-1">
                         <Label for="pp-phone">Telefono</Label>
                         <Input id="pp-phone" v-model="newForm.phone" type="tel" placeholder="+39 333 1234567" />
                     </div>
                     <div class="flex justify-between gap-2">
                         <Button type="button" variant="ghost" @click="mode = 'search'"><ArrowLeft class="h-4 w-4" /> Indietro</Button>
-                        <Button type="submit" :disabled="!newForm.name.trim()">Aggiungi e associa</Button>
+                        <Button type="submit" :disabled="!canCreate">Aggiungi e associa</Button>
                     </div>
                 </form>
             </template>

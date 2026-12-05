@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Enums\Module;
 use App\Models\Area;
 use App\Models\Person;
 use App\Notifications\NewShiftsAvailable;
@@ -20,6 +21,11 @@ class NewShiftsNotifier
     public static function maybeNotify(Area $area, Person $actor): void
     {
         if (! $actor->tenant->setting('notify_new_shifts', true)) {
+            return;
+        }
+
+        // An edition with the shifts module off says nothing (D24).
+        if (! $area->event->hasModule(Module::Shifts)) {
             return;
         }
 

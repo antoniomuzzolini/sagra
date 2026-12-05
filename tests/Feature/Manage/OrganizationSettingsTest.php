@@ -10,13 +10,16 @@ use App\Models\Shift;
 use App\Models\ShiftSignup;
 use App\Models\Tenant;
 use App\Notifications\SeatFreed;
+use App\Notifications\TestNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class OrganizationSettingsTest extends TestCase
 {
     use RefreshDatabase;
+    use RunsTheArea;
 
     public function test_an_organizer_edits_the_organization_settings()
     {
@@ -37,6 +40,27 @@ class OrganizationSettingsTest extends TestCase
         $this->assertSame('Pro Loco Rinominata', $tenant->name);
         $this->assertFalse($tenant->setting('notify_seat_freed', true));
         $this->assertFalse($tenant->setting('notify_new_shifts', true));
+    }
+
+    /**
+     * The flash reaches the page: until step 1.2 the controller flashed
+     * `testNotificationSent`, which no page received.
+     *
+     * @see docs/review/03-roadmap.md step 1.2
+     */
+    public function test_the_test_notification_says_it_went()
+    {
+        Notification::fake();
+        $organizer = Person::factory()->organizer()->for(Tenant::factory())->create();
+
+        $this->actingAs($organizer)->from('/organization')->post('/organization/test-notification')
+            ->assertRedirect('/organization');
+        Notification::assertSentTo($organizer, TestNotification::class);
+
+        $this->actingAs($organizer)->get('/organization')->assertInertia(
+            fn ($page) => $page->where('flash.success', 'Notifica di prova inviata: arriva a momenti.')
+        );
+        $this->actingAs($organizer)->get('/organization')->assertInertia(fn ($page) => $page->where('flash.success', null));
     }
 
     public function test_non_organizers_cannot_touch_the_settings()
@@ -86,6 +110,21 @@ class OrganizationSettingsTest extends TestCase
         Notification::assertSentTo($areaVolunteer, SeatFreed::class);
     }
 
+    /**
+     * @see OrganizationSettingsTest::test_freeing_a_seat_notifies_the_areas_volunteers
+     */
+    #[DataProvider('runners')]
+    public function test_freeing_a_seat_on_me_notifies_the_areas_volunteers(string $who)
+    {
+        Notification::fake();
+        [, $shift, $areaVolunteer] = $this->coveredShiftWithAreaVolunteer();
+        $signup = $shift->signups()->first();
+
+        $this->actingAs($this->runner($who, $shift->area))->delete("/me/signups/{$signup->id}")->assertRedirect();
+
+        Notification::assertSentTo($areaVolunteer, SeatFreed::class);
+    }
+
     public function test_the_seat_freed_broadcast_can_be_turned_off()
     {
         Notification::fake();
@@ -95,6 +134,23 @@ class OrganizationSettingsTest extends TestCase
 
         $this->actingAs($organizer)->delete("/signups/{$signup->id}");
 
+        Notification::assertNothingSent();
+    }
+
+    /**
+     * @see OrganizationSettingsTest::test_the_seat_freed_broadcast_can_be_turned_off
+     */
+    #[DataProvider('runners')]
+    public function test_the_seat_freed_broadcast_can_be_turned_off_on_me(string $who)
+    {
+        Notification::fake();
+        [$organizer, $shift] = $this->coveredShiftWithAreaVolunteer();
+        $organizer->tenant->update(['settings' => ['notify_seat_freed' => false]]);
+        $signup = $shift->signups()->first();
+
+        $this->actingAs($this->runner($who, $shift->area))->delete("/me/signups/{$signup->id}")->assertRedirect();
+
+        $this->assertModelMissing($signup);
         Notification::assertNothingSent();
     }
 }

@@ -26,6 +26,7 @@ const props = defineProps<{
         phases: PhaseRow[];
         areas: { id: number; name: string }[];
         enabledModules: string[];
+        deletes: { shifts: number; signups: number; managers: number };
     };
     availableModules: { key: string; label: string; description: string }[];
 }>();
@@ -58,8 +59,23 @@ function submitEvent() {
     });
 }
 
+// The confirmation says what goes with the event (D33). An event with
+// orders or supplies is refused by the server, with its own message.
+function plural(count: number, one: string, many: string) {
+    return `${count} ${count === 1 ? one : many}`;
+}
+
 function destroyEvent() {
-    if (confirm(`Eliminare l'evento ${props.event.name} con tutte le sue aree e turni?`)) {
+    const { shifts, signups, managers } = props.event.deletes;
+    const message = [
+        `Eliminare «${props.event.name}»?`,
+        `Con l'evento si cancellano le sue fasi, ${plural(props.event.areas.length, 'area', 'aree')}, ${plural(shifts, 'turno', 'turni')}, ` +
+            `${plural(signups, 'iscrizione', 'iscrizioni')} (disponibilità e assegnazioni) e ${plural(managers, 'responsabile', 'responsabili')}, ` +
+            'insieme al listino e alle casse. Non si può annullare.',
+        'Un evento con ordini o forniture invece non si elimina: sono i suoi conti.',
+    ].join('\n\n');
+
+    if (confirm(message)) {
         router.delete(route('events.destroy', props.event.id));
     }
 }
@@ -67,10 +83,14 @@ function destroyEvent() {
 // Areas and shifts are managed in their own pages, scoped to the current
 // event (D20): make this edition current, then jump there.
 function manage(path: string) {
-    router.post('/current-event', { event_id: props.event.id }, {
-        preserveScroll: true,
-        onSuccess: () => router.visit(path),
-    });
+    router.post(
+        '/current-event',
+        { event_id: props.event.id },
+        {
+            preserveScroll: true,
+            onSuccess: () => router.visit(path),
+        },
+    );
 }
 </script>
 
@@ -172,7 +192,12 @@ function manage(path: string) {
                             </Button>
                         </div>
                         <InputError :message="eventForm.errors.phases" />
-                        <Button type="button" variant="outline" size="sm" @click="eventForm.phases.push({ type: 'service', starts_on: '', ends_on: '' })">
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            @click="eventForm.phases.push({ type: 'service', starts_on: '', ends_on: '' })"
+                        >
                             <Plus class="h-4 w-4" /> Aggiungi fase
                         </Button>
                     </div>

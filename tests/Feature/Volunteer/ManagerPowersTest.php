@@ -28,6 +28,10 @@ class ManagerPowersTest extends TestCase
     {
         parent::setUp();
 
+        // The dates below are fixed in July 2026: pin "now" before them, so
+        // they stay shifts still to come whatever day the suite runs.
+        $this->travelTo('2026-06-15 10:00');
+
         $tenant = Tenant::factory()->create();
         $event = Event::factory()->create(['tenant_id' => $tenant->id]);
         $this->area = Area::factory()->for($event)->create(['tenant_id' => $tenant->id]);
@@ -146,7 +150,7 @@ class ManagerPowersTest extends TestCase
         $this->assertSame(0, $this->area->shifts()->whereDate('starts_at', '2026-07-11')->count());
 
         // Another area is out of reach.
-        Shift::factory()->for($this->otherArea)->create(['tenant_id' => $this->area->tenant_id, 'starts_at' => '2026-07-04 18:00']);
+        Shift::factory()->for($this->otherArea)->create(['tenant_id' => $this->area->tenant_id, 'starts_at' => '2026-07-04 18:00', 'ends_at' => '2026-07-04 22:00']);
         $this->actingAs($this->manager)
             ->post("/areas/{$this->otherArea->id}/shifts/replicate-day", ['source_date' => '2026-07-04', 'target_date' => '2026-07-11'])
             ->assertNotFound();
@@ -158,7 +162,7 @@ class ManagerPowersTest extends TestCase
     public function test_a_plain_volunteer_cannot_touch_whole_days()
     {
         $volunteer = Person::factory()->create(['tenant_id' => $this->area->tenant_id]);
-        Shift::factory()->for($this->area)->create(['tenant_id' => $this->area->tenant_id, 'starts_at' => '2026-07-04 18:00']);
+        Shift::factory()->for($this->area)->create(['tenant_id' => $this->area->tenant_id, 'starts_at' => '2026-07-04 18:00', 'ends_at' => '2026-07-04 22:00']);
 
         $this->actingAs($volunteer)
             ->post("/areas/{$this->area->id}/shifts/replicate-day", ['source_date' => '2026-07-04', 'target_date' => '2026-07-11'])

@@ -3,6 +3,7 @@
 namespace Tests\Feature\Core;
 
 use App\Enums\PhaseType;
+use App\Exceptions\DomainRuleException;
 use App\Models\Area;
 use App\Models\Event;
 use App\Models\Phase;
@@ -65,7 +66,8 @@ class ShiftPhaseDerivationTest extends TestCase
 
     public function test_a_shift_cannot_end_before_it_starts()
     {
-        $this->expectException(\DomainException::class);
+        $this->expectException(DomainRuleException::class);
+        $this->expectExceptionMessage('Un turno non può finire prima di iniziare.');
 
         Shift::factory()->for($this->area)->create([
             'starts_at' => '2026-07-06 22:00:00',

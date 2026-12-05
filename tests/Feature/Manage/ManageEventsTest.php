@@ -9,11 +9,22 @@ use App\Models\Shift;
 use App\Models\ShiftSignup;
 use App\Models\Tenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class ManageEventsTest extends TestCase
 {
     use RefreshDatabase;
+    use RunsTheArea;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // The dates below are fixed in July 2026: pin "now" before them, so
+        // they stay shifts still to come whatever day the suite runs.
+        $this->travelTo('2026-06-15 10:00');
+    }
 
     private function organizer(): Person
     {
@@ -206,6 +217,29 @@ class ManageEventsTest extends TestCase
         $this->assertSame(1, $area->shifts()->count());
     }
 
+    /**
+     * The area itself stays the organizer's (POST events/{event}/areas):
+     * only the shift moves to /me.
+     *
+     * @see ManageEventsTest::test_an_organizer_can_add_areas_and_shifts
+     */
+    #[DataProvider('runners')]
+    public function test_whoever_runs_the_area_can_add_shifts_on_me(string $who)
+    {
+        $user = $this->organizer();
+        $event = Event::factory()->create(['tenant_id' => $user->tenant_id]);
+        $area = Area::factory()->for($event)->create(['tenant_id' => $user->tenant_id, 'name' => 'Bar']);
+
+        $this->actingAs($this->runner($who, $area))->post("/me/areas/{$area->id}/shifts", [
+            'date' => '2026-07-04',
+            'start_time' => '18:00',
+            'end_time' => '22:00',
+            'needed_people' => 4,
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame(1, $area->shifts()->count());
+    }
+
     public function test_an_organizer_can_update_a_shift()
     {
         $user = $this->organizer();
@@ -227,6 +261,31 @@ class ManageEventsTest extends TestCase
         $this->assertSame('Portare i guanti', $shift->notes);
     }
 
+    /**
+     * @see ManageEventsTest::test_an_organizer_can_update_a_shift
+     */
+    #[DataProvider('runners')]
+    public function test_whoever_runs_the_area_can_update_a_shift_on_me(string $who)
+    {
+        $user = $this->organizer();
+        $event = Event::factory()->create(['tenant_id' => $user->tenant_id]);
+        $area = Area::factory()->for($event)->create(['tenant_id' => $user->tenant_id]);
+        $shift = Shift::factory()->for($area)->create(['tenant_id' => $user->tenant_id]);
+
+        $this->actingAs($this->runner($who, $area))->put("/me/shifts/{$shift->id}", [
+            'date' => '2026-07-05',
+            'start_time' => '19:00',
+            'end_time' => '23:00',
+            'needed_people' => 6,
+            'notes' => 'Portare i guanti',
+        ])->assertSessionHasNoErrors();
+
+        $shift->refresh();
+        $this->assertSame('2026-07-05 19:00', $shift->starts_at->format('Y-m-d H:i'));
+        $this->assertSame(6, $shift->needed_people);
+        $this->assertSame('Portare i guanti', $shift->notes);
+    }
+
     public function test_a_shift_past_midnight_rolls_to_the_next_day()
     {
         $user = $this->organizer();
@@ -234,6 +293,27 @@ class ManageEventsTest extends TestCase
         $area = Area::factory()->for($event)->create(['tenant_id' => $user->tenant_id]);
 
         $this->actingAs($user)->post("/areas/{$area->id}/shifts", [
+            'date' => '2026-07-04',
+            'start_time' => '20:00',
+            'end_time' => '01:00',
+            'needed_people' => 2,
+        ])->assertSessionHasNoErrors();
+
+        $shift = $area->shifts()->first();
+        $this->assertSame('2026-07-05', $shift->ends_at->toDateString());
+    }
+
+    /**
+     * @see ManageEventsTest::test_a_shift_past_midnight_rolls_to_the_next_day
+     */
+    #[DataProvider('runners')]
+    public function test_a_shift_created_on_me_past_midnight_rolls_to_the_next_day(string $who)
+    {
+        $user = $this->organizer();
+        $event = Event::factory()->create(['tenant_id' => $user->tenant_id]);
+        $area = Area::factory()->for($event)->create(['tenant_id' => $user->tenant_id]);
+
+        $this->actingAs($this->runner($who, $area))->post("/me/areas/{$area->id}/shifts", [
             'date' => '2026-07-04',
             'start_time' => '20:00',
             'end_time' => '01:00',
@@ -294,8 +374,8 @@ class ManageEventsTest extends TestCase
         $event = Event::factory()->create(['tenant_id' => $user->tenant_id]);
         $area = Area::factory()->for($event)->create(['tenant_id' => $user->tenant_id]);
 
-        $doomed = Shift::factory()->for($area)->create(['tenant_id' => $user->tenant_id, 'starts_at' => '2026-07-04 18:00']);
-        $kept = Shift::factory()->for($area)->create(['tenant_id' => $user->tenant_id, 'starts_at' => '2026-07-05 18:00']);
+        $doomed = Shift::factory()->for($area)->create(['tenant_id' => $user->tenant_id, 'starts_at' => '2026-07-04 18:00', 'ends_at' => '2026-07-04 22:00']);
+        $kept = Shift::factory()->for($area)->create(['tenant_id' => $user->tenant_id, 'starts_at' => '2026-07-05 18:00', 'ends_at' => '2026-07-05 22:00']);
 
         $this->actingAs($user)->delete("/areas/{$area->id}/shifts/day/2026-07-04")->assertSessionHasNoErrors();
 
@@ -329,5 +409,24 @@ class ManageEventsTest extends TestCase
                 'date' => '2026-07-04', 'start_time' => '18:00', 'end_time' => '22:00', 'needed_people' => 2,
             ])
             ->assertNotFound();
+    }
+
+    /**
+     * The event routes stay the organizer's: only the shift part moves to /me.
+     *
+     * @see ManageEventsTest::test_cross_tenant_event_access_is_a_404
+     */
+    #[DataProvider('runners')]
+    public function test_cross_tenant_shift_creation_on_me_is_a_404(string $who)
+    {
+        $foreignArea = Area::factory()->create();
+        $runner = $this->runner($who, Area::factory()->for(Event::factory()->for(Tenant::factory()))->create());
+
+        $this->actingAs($runner)
+            ->post("/me/areas/{$foreignArea->id}/shifts", [
+                'date' => '2026-07-04', 'start_time' => '18:00', 'end_time' => '22:00', 'needed_people' => 2,
+            ])
+            ->assertNotFound();
+        $this->assertSame(0, $foreignArea->shifts()->count());
     }
 }

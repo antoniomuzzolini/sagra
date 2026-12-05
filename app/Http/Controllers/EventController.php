@@ -7,6 +7,9 @@ use App\Enums\PhaseType;
 use App\Enums\Role;
 use App\Models\Event;
 use App\Models\PersonRole;
+use App\Models\Shift;
+use App\Models\ShiftSignup;
+use App\Support\ShiftSchedule;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -96,6 +99,7 @@ class EventController extends Controller
                 ]),
                 'areas' => $event->areas->map(fn ($area) => ['id' => $area->id, 'name' => $area->name]),
                 'enabledModules' => $event->enabledModules(),
+                'deletes' => $this->whatDeletionTakes($event),
             ],
             // The catalogue of switchable modules (D21). Deliberately not
             // named "modules": that's the shared prop holding the *enabled*
@@ -141,6 +145,11 @@ class EventController extends Controller
         return back();
     }
 
+    /**
+     * Deleting an event takes its areas, shifts, signups and responsabili
+     * with it. An event with orders or supplies is refused by their modules
+     * (D33), with a domain error.
+     */
     public function destroy(Request $request, Event $event): RedirectResponse
     {
         $this->authorizeTenant($request, $event);
@@ -148,6 +157,22 @@ class EventController extends Controller
         $event->delete();
 
         return redirect()->route('events.index');
+    }
+
+    /**
+     * What deleting the event takes with it, for the confirmation (D33).
+     *
+     * @return array{shifts: int, signups: int, managers: int}
+     */
+    private function whatDeletionTakes(Event $event): array
+    {
+        $shifts = Shift::query()->whereIn('area_id', $event->areas()->select('id'));
+
+        return [
+            'shifts' => (clone $shifts)->count(),
+            'signups' => ShiftSignup::query()->whereIn('shift_id', $shifts->select('id'))->count(),
+            'managers' => PersonRole::query()->where('event_id', $event->id)->distinct()->count('person_id'),
+        ];
     }
 
     /**
@@ -226,8 +251,7 @@ class EventController extends Controller
                 foreach ($area->shifts as $shift) {
                     $newArea->shifts()->create([
                         'tenant_id' => $event->tenant_id,
-                        'starts_at' => $shift->starts_at->copy()->addDays($offset),
-                        'ends_at' => $shift->ends_at->copy()->addDays($offset),
+                        ...ShiftSchedule::moveByDays($shift, $offset),
                         'needed_people' => $shift->needed_people,
                         'notes' => $shift->notes,
                     ]);
@@ -257,9 +281,11 @@ class EventController extends Controller
             'phases.*.ends_on.after_or_equal' => 'Una fase non può finire prima di iniziare.',
         ]);
 
-        $sorted = collect($data['phases'])->sortBy('starts_on')->values();
+        // As dates, not strings: "2027-7-11" is a valid date that sorts after
+        // "2027-07-12" as text.
+        $sorted = collect($data['phases'])->sortBy(fn (array $phase) => Carbon::parse($phase['starts_on']))->values();
         $sorted->sliding(2)->each(function ($pair) {
-            if ($pair[1]['starts_on'] <= $pair[0]['ends_on']) {
+            if (Carbon::parse($pair[1]['starts_on'])->lte(Carbon::parse($pair[0]['ends_on']))) {
                 throw ValidationException::withMessages([
                     'phases' => 'Le fasi non possono sovrapporsi.',
                 ]);

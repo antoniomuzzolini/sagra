@@ -9,11 +9,13 @@ use App\Models\Shift;
 use App\Models\SubArea;
 use App\Models\Tenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class SubAreaTest extends TestCase
 {
     use RefreshDatabase;
+    use RunsTheArea;
 
     private Tenant $tenant;
 
@@ -68,12 +70,51 @@ class SubAreaTest extends TestCase
         $this->assertSame($sub->id, Shift::where('area_id', $this->area->id)->firstOrFail()->sub_area_id);
     }
 
+    /**
+     * @see SubAreaTest::test_a_shift_can_belong_to_a_sub_area_of_its_area
+     */
+    #[DataProvider('runners')]
+    public function test_a_shift_created_on_me_can_belong_to_a_sub_area_of_its_area(string $who)
+    {
+        $sub = SubArea::factory()->for($this->area)->create(['tenant_id' => $this->tenant->id]);
+
+        $this->actingAs($this->runner($who, $this->area))->post("/me/areas/{$this->area->id}/shifts", [
+            'date' => now()->addDays(3)->toDateString(),
+            'start_time' => '18:00',
+            'end_time' => '22:00',
+            'needed_people' => 4,
+            'sub_area_id' => $sub->id,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame($sub->id, Shift::where('area_id', $this->area->id)->firstOrFail()->sub_area_id);
+    }
+
     public function test_a_shift_rejects_a_sub_area_of_another_area()
     {
         $otherArea = Area::factory()->for($this->area->event)->create(['tenant_id' => $this->tenant->id]);
         $foreignSub = SubArea::factory()->for($otherArea)->create(['tenant_id' => $this->tenant->id]);
 
         $this->actingAs($this->organizer)->post("/areas/{$this->area->id}/shifts", [
+            'date' => now()->addDays(3)->toDateString(),
+            'start_time' => '18:00',
+            'end_time' => '22:00',
+            'needed_people' => 4,
+            'sub_area_id' => $foreignSub->id,
+        ])->assertSessionHasErrors('sub_area_id');
+
+        $this->assertSame(0, Shift::where('area_id', $this->area->id)->count());
+    }
+
+    /**
+     * @see SubAreaTest::test_a_shift_rejects_a_sub_area_of_another_area
+     */
+    #[DataProvider('runners')]
+    public function test_a_shift_created_on_me_rejects_a_sub_area_of_another_area(string $who)
+    {
+        $otherArea = Area::factory()->for($this->area->event)->create(['tenant_id' => $this->tenant->id]);
+        $foreignSub = SubArea::factory()->for($otherArea)->create(['tenant_id' => $this->tenant->id]);
+
+        $this->actingAs($this->runner($who, $this->area))->post("/me/areas/{$this->area->id}/shifts", [
             'date' => now()->addDays(3)->toDateString(),
             'start_time' => '18:00',
             'end_time' => '22:00',

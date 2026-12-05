@@ -1,18 +1,47 @@
 name: tests
 
+# Every branch: work is pushed straight to branches, without pull requests
+# (docs/review/03-roadmap.md, §4).
 on:
   push:
     branches:
-      - develop
-      - main
+      - '**'
   pull_request:
     branches:
       - develop
       - main
 
+permissions:
+  contents: read
+
 jobs:
-  ci:
+  backend:
+    name: backend (${{ matrix.database }})
     runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, pgsql]
+
+    # A service cannot depend on the matrix: it starts on both legs, only the
+    # pgsql leg uses it. Its default timezone is Europe/Rome on purpose: the
+    # suite must pass on a server that is not on UTC (D36).
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sagra
+          POSTGRES_PASSWORD: sagra
+          POSTGRES_DB: sagra_test
+          TZ: Europe/Rome
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - name: Checkout
@@ -23,7 +52,7 @@ jobs:
         with:
           php-version: 8.4
           tools: composer:v2
-          coverage: xdebug
+          coverage: ${{ matrix.database == 'sqlite' && 'pcov' || 'none' }}
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -33,9 +62,6 @@ jobs:
 
       - name: Install Node Dependencies
         run: npm ci
-
-      - name: Create SQLite Database
-        run: touch database/database.sqlite
 
       - name: Install Dependencies
         run: composer install --no-interaction --prefer-dist --optimize-autoloader
@@ -52,5 +78,98 @@ jobs:
       - name: Build Assets
         run: npm run build
 
-      - name: Tests
+      - name: Check the PostgreSQL default timezone
+        if: matrix.database == 'pgsql'
+        env:
+          PGPASSWORD: sagra
+        run: test "$(psql -h 127.0.0.1 -U sagra -d sagra_test -Atc 'show timezone')" = 'Europe/Rome'
+
+      - name: Tests (PostgreSQL)
+        if: matrix.database == 'pgsql'
+        env:
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_DATABASE: sagra_test
+          DB_USERNAME: sagra
+          DB_PASSWORD: sagra
         run: ./vendor/bin/phpunit
+
+      # Race tests fork processes on committed rows: they run after the main
+      # suite, in their own invocation, on their own database
+      # (tests/ConcurrencyTestCase.php). An empty group fails the step.
+      - name: Create the race database
+        if: matrix.database == 'pgsql'
+        env:
+          PGPASSWORD: sagra
+        run: createdb -h 127.0.0.1 -U sagra sagra_race
+
+      - name: Concurrency tests (PostgreSQL)
+        if: matrix.database == 'pgsql'
+        env:
+          DB_CONNECTION: pgsql
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_DATABASE: sagra_race
+          DB_USERNAME: sagra
+          DB_PASSWORD: sagra
+        run: ./vendor/bin/phpunit --group pgsql --fail-on-empty-test-suite
+
+      # Coverage is informational: no threshold, it never fails the job.
+      - name: Tests (SQLite, with coverage)
+        if: matrix.database == 'sqlite'
+        run: |
+          ./vendor/bin/phpunit --coverage-text=coverage.txt --only-summary-for-coverage-text
+          cat coverage.txt
+          { echo '### Coverage (informational)'; echo '```'; cat coverage.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+
+  # The production image as it is deployed (ADR-011): build it, boot it from
+  # a generated env file, then the smoke scripts of S.3. The scripts never
+  # build: they run the image named in SMOKE_IMAGE.
+  image-smoke:
+    runs-on: ubuntu-latest
+
+    env:
+      SMOKE_IMAGE: sagra:smoke
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # scripts/smoke/compose.smoke.yml uses !override and !reset.
+      - name: Check the Compose version (2.24.4 or later)
+        run: |
+          version=$(docker compose version --short)
+          echo "Compose $version"
+          test "$(printf '%s\n' 2.24.4 "${version#v}" | sort -V | head -n 1)" = 2.24.4
+
+      - name: Build the image
+        run: docker build --tag "$SMOKE_IMAGE" .
+
+      - name: Boot (up --wait, /up, migrations, worker and scheduler)
+        run: scripts/smoke/boot.sh
+
+      - name: Uploads survive a recreation
+        run: scripts/smoke/storage-persistence.sh
+
+      - name: Backup and restore
+        run: scripts/smoke/backup-restore.sh
+
+  frontend:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Node Dependencies
+        run: npm ci
+
+      - name: Vitest
+        run: npm run test

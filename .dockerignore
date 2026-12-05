@@ -6,6 +6,10 @@ vendor
 public/build
 public/hot
 public/storage
+# Uploads and backups hold personal data: never in an image, which may
+# become public (D37).
+storage/app/*
+backups
 storage/logs/*
 storage/framework/cache/data/*
 storage/framework/sessions/*
@@ -20,4 +24,4 @@ Dockerfile
 .dockerignore
 docker-compose*.yml
 DEPLOY.md
-*.sqlite
+**/*.sqlite

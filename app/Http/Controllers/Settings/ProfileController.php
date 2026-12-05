@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Settings;
 
+use App\Actions\ErasePerson;
+use App\Exceptions\DomainRuleException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Settings\ProfileUpdateRequest;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
@@ -42,11 +44,11 @@ class ProfileController extends Controller
     }
 
     /**
-     * Erase the account (GDPR): scrub the personal data (anonymize) rather
-     * than a bare soft delete that would keep name, phone and email around.
-     * The sole organizer is blocked — the tenant needs an admin.
+     * Erase the account (GDPR), the same erasure as /me/erase (D34): the
+     * personal data is scrubbed, not kept on a soft-deleted row. The sole
+     * organizer is blocked — the tenant needs an admin.
      */
-    public function destroy(Request $request): RedirectResponse
+    public function destroy(Request $request, ErasePerson $erase): RedirectResponse
     {
         $request->validate([
             'password' => ['required', 'current_password'],
@@ -54,15 +56,14 @@ class ProfileController extends Controller
 
         $user = $request->user();
 
-        if ($user->isLastOrganizer()) {
-            throw ValidationException::withMessages([
-                'password' => 'Sei l\'unico organizzatore: nomina prima un altro organizzatore.',
-            ]);
+        try {
+            $erase($user, $user);
+        } catch (DomainRuleException $e) {
+            // The dialog asking for the password shows its field's error.
+            throw ValidationException::withMessages(['password' => $e->getMessage()]);
         }
 
         Auth::logout();
-
-        $user->anonymize();
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();

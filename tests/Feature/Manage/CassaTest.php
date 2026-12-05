@@ -10,6 +10,7 @@ use App\Models\Person;
 use App\Models\PersonRole;
 use App\Models\Product;
 use App\Models\Tenant;
+use App\Models\Till;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -134,5 +135,63 @@ class CassaTest extends TestCase
 
         $this->actingAs($volunteer)->get('/cassa')->assertForbidden();
         $this->actingAs($volunteer)->post('/orders', ['items' => []])->assertForbidden();
+    }
+
+    /**
+     * Step 4.1 adds `client_uuid` to make a retried sale idempotent. Without
+     * one nothing is deduplicated: two identical carts are two sales. Must
+     * stay green after 4.1.
+     *
+     * @see docs/review/03-roadmap.md step 0.10
+     */
+    public function test_an_order_without_client_uuid_is_still_accepted()
+    {
+        $panino = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'price' => 3.50]);
+        $cart = ['items' => [['product_id' => $panino->id, 'quantity' => 2]], 'paid' => true];
+
+        foreach (range(1, 2) as $_) {
+            $this->actingAs($this->organizer)->withSession($this->evSession())
+                ->post('/orders', $cart)
+                ->assertRedirect()->assertSessionHasNoErrors();
+        }
+
+        $orders = Order::query()->orderBy('number')->get();
+        $this->assertSame([1, 2], $orders->pluck('number')->all());
+        $this->assertSame(['7.00', '7.00'], $orders->pluck('total')->all());
+    }
+
+    /**
+     * With one till the page hides the selector and works at that till; the
+     * sale goes there too, though nothing put it in the session. So the
+     * till's list of recent orders shows it, and the till's menu holds.
+     * Was test_bug_adr008_single_till_orders_have_no_till.
+     *
+     * @see docs/review/03-roadmap.md step 1.1
+     */
+    public function test_a_single_till_records_its_orders()
+    {
+        $panino = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
+        $birra = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
+        $till = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => 'Cassa 1']);
+        $till->products()->sync([$panino->id]);
+
+        $this->actingAs($this->organizer)->withSession($this->evSession())->get('/cassa')
+            ->assertInertia(fn ($page) => $page->has('tills', 1)->where('currentTillId', $till->id)->has('products', 1));
+
+        $this->actingAs($this->organizer)->withSession($this->evSession())->post('/orders', [
+            'items' => [['product_id' => $panino->id, 'quantity' => 1]],
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame($till->id, Order::firstOrFail()->till_id);
+
+        $this->actingAs($this->organizer)->withSession($this->evSession())->get('/cassa')
+            ->assertInertia(fn ($page) => $page->where('currentTillId', $till->id)->has('orders', 1));
+
+        // Not on the till's menu: refused.
+        $this->actingAs($this->organizer)->withSession($this->evSession())->post('/orders', [
+            'items' => [['product_id' => $birra->id, 'quantity' => 1]],
+        ])->assertSessionHasErrors('items.0.product_id');
+
+        $this->assertSame(1, Order::count());
     }
 }

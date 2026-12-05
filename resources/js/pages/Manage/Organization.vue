@@ -41,7 +41,6 @@ function submit() {
 // Notification self-test: subscribe this device, then send yourself one.
 const pushBusy = ref(false);
 const pushOn = ref(props.channels.push);
-const testSent = ref(false);
 
 async function activatePush() {
     pushBusy.value = true;
@@ -49,18 +48,9 @@ async function activatePush() {
     pushBusy.value = false;
 }
 
+// The layout's FlashMessages says it went.
 function sendTest() {
-    router.post(
-        route('organization.test-notification'),
-        {},
-        {
-            preserveScroll: true,
-            onSuccess: () => {
-                testSent.value = true;
-                setTimeout(() => (testSent.value = false), 4000);
-            },
-        },
-    );
+    router.post(route('organization.test-notification'), {}, { preserveScroll: true });
 }
 </script>
 
@@ -88,8 +78,8 @@ function sendTest() {
                         <span>
                             Avvisa i volontari quando si libera un posto
                             <span class="block text-sm text-muted-foreground">
-                                Se qualcuno rinuncia a un turno futuro, chi ha già lavorato o si è offerto in quell'area riceve una notifica
-                                (push o email) per potersi prenotare.
+                                Se qualcuno rinuncia a un turno futuro, chi ha già lavorato o si è offerto in quell'area riceve una notifica (push o
+                                email) per potersi prenotare.
                             </span>
                         </span>
                     </Label>
@@ -100,8 +90,8 @@ function sendTest() {
                         <span>
                             Avvisa i volontari quando esce il tabellone
                             <span class="block text-sm text-muted-foreground">
-                                Quando apri nuovi turni in un'area, chi ci ha già lavorato — e i nuovi volontari senza turni — riceve una
-                                notifica per prenotarsi.
+                                Quando apri nuovi turni in un'area, chi ci ha già lavorato — e i nuovi volontari senza turni — riceve una notifica per
+                                prenotarsi.
                             </span>
                         </span>
                     </Label>
@@ -134,9 +124,6 @@ function sendTest() {
                         <Button variant="outline" :disabled="!pushOn && !channels.email" @click="sendTest">
                             <Send class="h-4 w-4" /> Invia notifica di prova
                         </Button>
-                        <span v-if="testSent" class="flex items-center gap-1 self-center text-sm text-green-600">
-                            <Check class="h-4 w-4" /> Inviata: arriva a momenti
-                        </span>
                     </div>
                 </template>
             </div>

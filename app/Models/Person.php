@@ -2,9 +2,11 @@
 
 namespace App\Models;
 
+use App\Casts\LocalDateTime;
 use App\Enums\Role;
 use Database\Factories\PersonFactory;
 use DateTimeInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -55,7 +57,7 @@ class Person extends Authenticatable
             'password' => 'hashed',
             'email_verified_at' => 'datetime',
             'is_organizer' => 'boolean',
-            'link_requested_at' => 'datetime',
+            'link_requested_at' => LocalDateTime::class,
             'notification_preferences' => 'array',
         ];
     }
@@ -87,6 +89,22 @@ class Person extends Authenticatable
     public function isOrganizer(): bool
     {
         return (bool) $this->is_organizer;
+    }
+
+    /**
+     * Whether this person signs in with a magic link (D26). Only plain
+     * volunteers do: a password, the organizer flag or an area-manager role
+     * mean an account, entered with email and password.
+     */
+    public function getsMagicLinks(): bool
+    {
+        if (filled($this->password) || $this->isOrganizer()) {
+            return false;
+        }
+
+        $roles = $this->relationLoaded('roles') ? $this->roles : $this->roles()->get();
+
+        return $roles->doesntContain(fn (PersonRole $role) => $role->role === Role::AreaManager);
     }
 
     public function tenant(): BelongsTo
@@ -124,10 +142,30 @@ class Person extends Authenticatable
     }
 
     /**
+     * The columns erasure scrubs, with the value it leaves. A row of a
+     * deleted person that still differs on one of them keeps personal data.
+     */
+    private const ERASED = [
+        'name' => 'Utente rimosso',
+        'phone' => null,
+        'email' => null,
+        'password' => null,
+        'email_verified_at' => null,
+        'link_requested_at' => null,
+        'remember_token' => null,
+        'notification_preferences' => null,
+        'is_organizer' => false,
+    ];
+
+    /**
      * GDPR right to erasure: scrub the personal data but keep the row and the
      * past signups as anonymized history for the per-year aggregates (§6).
      * Future commitments are cancelled (the person is leaving), access is
      * revoked, and the row is soft-deleted so it drops out of active lists.
+     * A row deleted already keeps its deletion date.
+     *
+     * People are erased through App\Actions\ErasePerson (D34), which also
+     * keeps an organizer and announces the freed seats.
      */
     public function anonymize(): void
     {
@@ -140,19 +178,26 @@ class Person extends Authenticatable
         $this->pushSubscriptions()->delete();
         $this->roles()->delete();
 
-        $this->forceFill([
-            'name' => 'Utente rimosso',
-            'phone' => null,
-            'email' => null,
-            'password' => null,
-            'email_verified_at' => null,
-            'link_requested_at' => null,
-            'remember_token' => null,
-            'notification_preferences' => null,
-            'is_organizer' => false,
-        ])->save();
+        $this->forceFill(self::ERASED)->save();
 
-        $this->delete();
+        if (! $this->trashed()) {
+            $this->delete();
+        }
+    }
+
+    /**
+     * Rows that still hold some personal data: on a deleted person, the
+     * bare soft delete of /people before step 1.4.
+     */
+    public function scopeWithPersonalData(Builder $query): void
+    {
+        $query->where(function (Builder $query) {
+            foreach (self::ERASED as $column => $value) {
+                $value === null
+                    ? $query->orWhereNotNull($column)
+                    : $query->orWhere($column, '!=', $value);
+            }
+        });
     }
 
     /**
@@ -193,12 +238,13 @@ class Person extends Authenticatable
      * Create a personal access link token (D6: passwordless access).
      *
      * Links are single-use and short-lived (D17): once tapped, the long
-     * remember session takes over. A person has one pending link;
-     * regenerating revokes the previous one and the remember sessions
-     * on every device (kill switch). Returns the plain token, shown
-     * only once to the organizer.
+     * remember session takes over. A person has one pending link, so a new
+     * one revokes the previous. By default it also ends the remember
+     * sessions on every device: the organizer's kill switch. Self-service
+     * recovery passes $endSessions false, as anyone who knows an email can
+     * ask for it (ADR-004). Returns the plain token, shown only once.
      */
-    public function createMagicLink(?DateTimeInterface $expiresAt = null): string
+    public function createMagicLink(?DateTimeInterface $expiresAt = null, bool $endSessions = true): string
     {
         $token = Str::random(48);
 
@@ -209,8 +255,10 @@ class Person extends Authenticatable
             'expires_at' => $expiresAt ?? now()->addDays(7),
         ]);
 
-        $this->setRememberToken(Str::random(60));
-        $this->save();
+        if ($endSessions) {
+            $this->setRememberToken(Str::random(60));
+            $this->save();
+        }
 
         return $token;
     }

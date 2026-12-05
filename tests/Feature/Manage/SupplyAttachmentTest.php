@@ -32,7 +32,7 @@ class SupplyAttachmentTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Storage::fake('local');
+        Storage::fake(SupplyAttachment::DISK);
 
         $this->tenant = Tenant::factory()->create();
         $this->organizer = Person::factory()->organizer()->for($this->tenant)->create();
@@ -51,7 +51,7 @@ class SupplyAttachmentTest extends TestCase
 
         $attachment = SupplyAttachment::firstOrFail();
         $this->assertSame('fattura.pdf', $attachment->name);
-        Storage::disk('local')->assertExists($attachment->path);
+        Storage::disk(SupplyAttachment::DISK)->assertExists($attachment->path);
 
         $this->actingAs($this->organizer)->get("/supply-attachments/{$attachment->id}")
             ->assertOk()->assertDownload('fattura.pdf');
@@ -76,7 +76,7 @@ class SupplyAttachmentTest extends TestCase
         $this->actingAs($this->organizer)->delete("/supply-attachments/{$attachment->id}")->assertRedirect();
 
         $this->assertNull($attachment->fresh());
-        Storage::disk('local')->assertMissing($attachment->path);
+        Storage::disk(SupplyAttachment::DISK)->assertMissing($attachment->path);
     }
 
     public function test_deleting_the_supply_removes_its_attachment_files()
@@ -88,7 +88,7 @@ class SupplyAttachmentTest extends TestCase
 
         $this->actingAs($this->organizer)->delete("/supplies/{$this->supply->id}");
 
-        Storage::disk('local')->assertMissing($path);
+        Storage::disk(SupplyAttachment::DISK)->assertMissing($path);
         $this->assertSame(0, SupplyAttachment::count());
     }
 
@@ -98,7 +98,7 @@ class SupplyAttachmentTest extends TestCase
             'tenant_id' => $this->tenant->id, 'supply_id' => $this->supply->id,
             'path' => 'x/y.pdf', 'name' => 'fattura.pdf', 'mime' => 'application/pdf', 'size' => 1,
         ]);
-        Storage::disk('local')->put('x/y.pdf', 'data');
+        Storage::disk(SupplyAttachment::DISK)->put('x/y.pdf', 'data');
 
         $otherArea = Area::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
         $stranger = Person::factory()->for($this->tenant)->create();
@@ -108,5 +108,44 @@ class SupplyAttachmentTest extends TestCase
         ]);
 
         $this->actingAs($stranger)->get("/supply-attachments/{$attachment->id}")->assertNotFound();
+    }
+
+    /**
+     * Grouped by tenant and supply, under a random name: the original name,
+     * which can carry personal data, is only on the row.
+     *
+     * @see docs/review/03-roadmap.md step 0.10
+     */
+    public function test_the_file_is_stored_under_the_tenant_and_the_supply()
+    {
+        $this->actingAs($this->organizer)->post("/supplies/{$this->supply->id}/attachments", [
+            'file' => UploadedFile::fake()->create('Fattura Mario Rossi.pdf', 20, 'application/pdf'),
+        ])->assertSessionHasNoErrors();
+
+        $attachment = SupplyAttachment::firstOrFail();
+        $this->assertMatchesRegularExpression(
+            "#^supply-attachments/{$this->tenant->id}/{$this->supply->id}/[A-Za-z0-9]{40}\\.pdf$#",
+            $attachment->path,
+        );
+        $this->assertSame('Fattura Mario Rossi.pdf', $attachment->name);
+        $this->assertSame('application/pdf', $attachment->mime);
+        $this->assertSame(20 * 1024, $attachment->size);
+        Storage::disk(SupplyAttachment::DISK)->assertExists($attachment->path);
+    }
+
+    /**
+     * A row whose file is gone (`attachments:orphans` lists them).
+     *
+     * @see docs/review/03-roadmap.md step 0.10
+     */
+    public function test_a_missing_file_is_a_404()
+    {
+        $attachment = SupplyAttachment::create([
+            'tenant_id' => $this->tenant->id, 'supply_id' => $this->supply->id,
+            'path' => "supply-attachments/{$this->tenant->id}/{$this->supply->id}/gone.pdf",
+            'name' => 'fattura.pdf', 'mime' => 'application/pdf', 'size' => 1,
+        ]);
+
+        $this->actingAs($this->organizer)->get("/supply-attachments/{$attachment->id}")->assertNotFound();
     }
 }

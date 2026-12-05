@@ -55,6 +55,10 @@ class HandleInertiaRequests extends Middleware
                 'magicLink' => fn () => $request->session()->get('magicLink'),
                 'accountInvite' => fn () => $request->session()->get('accountInvite'),
                 'recoveryRequested' => fn () => $request->session()->get('recoveryRequested'),
+                // The outcome of an action, in Italian, for the layout's
+                // FlashMessages. Not `status`: the auth and settings pages
+                // use that one for their own codes.
+                'success' => fn () => $request->session()->get('success'),
             ],
             // Current-event context + selector options (D20), for account
             // holders only — volunteers use cross-event pages.

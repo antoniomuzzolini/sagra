@@ -95,6 +95,10 @@ return [
             'prefix_indexes' => true,
             'search_path' => 'public',
             'sslmode' => 'prefer',
+            // D36: times are the event's wall-clock time, written without an
+            // offset. A fixed session timezone stores and returns them as
+            // written, whatever the server's default (docs/dominio-e-decisioni.md).
+            'timezone' => 'UTC',
         ],
 
         'sqlsrv' => [

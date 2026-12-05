@@ -47,6 +47,8 @@ class SupplyController extends Controller
                     'name' => $area->name,
                     'subAreas' => $area->subAreas->map(fn ($sa) => ['id' => $sa->id, 'name' => $sa->name])->values(),
                 ]),
+            // Any staff adds a supplier; the organizer edits and removes them.
+            'canManageSuppliers' => $person->isOrganizer(),
             'suppliers' => $person->tenant->suppliers()->orderBy('name')->get()
                 ->map(fn (Supplier $s) => ['id' => $s->id, 'name' => $s->name, 'phone' => $s->phone, 'email' => $s->email, 'notes' => $s->notes]),
             'supplies' => $supplies->map(fn (Supply $supply) => [

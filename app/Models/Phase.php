@@ -3,8 +3,8 @@
 namespace App\Models;
 
 use App\Enums\PhaseType;
+use App\Exceptions\DomainRuleException;
 use Database\Factories\PhaseFactory;
-use DomainException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -35,7 +35,7 @@ class Phase extends Model
     {
         static::saving(function (Phase $phase) {
             if ($phase->ends_on->lt($phase->starts_on)) {
-                throw new DomainException('A phase cannot end before it starts.');
+                throw new DomainRuleException('Una fase non può finire prima di iniziare.');
             }
 
             // Phases of an event must not overlap: shift→phase derivation
@@ -48,7 +48,7 @@ class Phase extends Model
                 ->exists();
 
             if ($overlaps) {
-                throw new DomainException('Phases of the same event cannot overlap.');
+                throw new DomainRuleException('Le fasi non possono sovrapporsi.');
             }
         });
     }

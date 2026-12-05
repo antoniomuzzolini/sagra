@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AccountInviteDialog from '@/components/AccountInviteDialog.vue';
 import InputError from '@/components/InputError.vue';
 import PersonContact from '@/components/PersonContact.vue';
 import PersonPicker from '@/components/PersonPicker.vue';
@@ -34,7 +35,7 @@ interface AreaRow {
 const props = defineProps<{
     event: { id: number; name: string } | null;
     areas: AreaRow[];
-    people: { id: number; name: string }[];
+    people: { id: number; name: string; hasEmail: boolean }[];
 }>();
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Aree', href: '/manage/areas' }];
@@ -55,12 +56,26 @@ function destroyArea(area: AreaRow) {
     }
 }
 
-function addManagerExisting(area: AreaRow, id: number) {
-    router.post(route('areas.managers.store', area.id), { person_id: id }, { preserveScroll: true });
+// Naming a manager needs an email (D26); the server answers with the
+// account invite, or with errors shown under the area.
+const managerErrors = ref<{ areaId: number; message: string } | null>(null);
+
+function addManager(area: AreaRow, payload: Record<string, string | number | null | undefined>) {
+    managerErrors.value = null;
+    router.post(route('areas.managers.store', area.id), payload, {
+        preserveScroll: true,
+        onError: (errors) => {
+            managerErrors.value = { areaId: area.id, message: errors.email ?? errors.name ?? errors.phone ?? errors.person_id ?? '' };
+        },
+    });
 }
 
-function addManagerNew(area: AreaRow, payload: { name: string; phone: string | null }) {
-    router.post(route('areas.managers.store', area.id), payload, { preserveScroll: true });
+function addManagerExisting(area: AreaRow, id: number, email?: string) {
+    addManager(area, email ? { person_id: id, email } : { person_id: id });
+}
+
+function addManagerNew(area: AreaRow, payload: { name: string; phone: string | null; email?: string }) {
+    addManager(area, payload);
 }
 
 function removeManager(manager: ManagerRow) {
@@ -73,11 +88,7 @@ const subAreaDraft = ref<Record<number, string>>({});
 function addSubArea(area: AreaRow) {
     const name = (subAreaDraft.value[area.id] ?? '').trim();
     if (!name) return;
-    router.post(
-        route('sub-areas.store', area.id),
-        { name },
-        { preserveScroll: true, onSuccess: () => (subAreaDraft.value[area.id] = '') },
-    );
+    router.post(route('sub-areas.store', area.id), { name }, { preserveScroll: true, onSuccess: () => (subAreaDraft.value[area.id] = '') });
 }
 
 function removeSubArea(id: number) {
@@ -150,11 +161,15 @@ function removeSubArea(id: number) {
                             :exclude="area.managers.map((m) => m.personId)"
                             label="Aggiungi"
                             title="Responsabile per l'area"
-                            @pick="(id) => addManagerExisting(area, id)"
+                            with-email
+                            @pick="(id, email) => addManagerExisting(area, id, email)"
                             @create="(payload) => addManagerNew(area, payload)"
                         />
                     </div>
-                    <p class="text-xs text-muted-foreground">Per farlo accedere come responsabile, invita l'account dalla pagina Volontari (🔑).</p>
+                    <InputError v-if="managerErrors?.areaId === area.id" :message="managerErrors.message" />
+                    <p class="text-xs text-muted-foreground">
+                        Un responsabile entra con email e password: quando lo nomini ricevi il link per attivare il suo account.
+                    </p>
 
                     <!-- Sub-reparti: optional subdivision used when placing shifts -->
                     <div class="flex flex-wrap items-center gap-2 border-t pt-2 text-sm">
@@ -183,5 +198,6 @@ function removeSubArea(id: number) {
                 </div>
             </template>
         </div>
+        <AccountInviteDialog />
     </AppLayout>
 </template>

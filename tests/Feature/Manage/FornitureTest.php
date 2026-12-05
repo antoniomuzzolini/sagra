@@ -133,6 +133,28 @@ class FornitureTest extends TestCase
         );
     }
 
+    /**
+     * The address book is shared by every area: a manager sees it and adds
+     * to it, the organizer edits and removes.
+     *
+     * @see docs/review/03-roadmap.md step 1.1
+     */
+    public function test_only_the_organizer_manages_the_suppliers_on_the_page()
+    {
+        $manager = Person::factory()->for($this->tenant)->create();
+        PersonRole::factory()->create([
+            'tenant_id' => $this->tenant->id, 'person_id' => $manager->id,
+            'event_id' => $this->event->id, 'area_id' => $this->cucina->id, 'role' => Role::AreaManager,
+        ]);
+        Supplier::factory()->for($this->tenant)->create(['name' => 'Molino Rossi']);
+
+        $this->asOrganizer()->get('/forniture')
+            ->assertInertia(fn ($page) => $page->where('canManageSuppliers', true)->where('suppliers.0.name', 'Molino Rossi'));
+
+        $this->actingAs($manager)->withSession(['current_event_id' => $this->event->id])->get('/forniture')
+            ->assertInertia(fn ($page) => $page->where('canManageSuppliers', false)->where('suppliers.0.name', 'Molino Rossi'));
+    }
+
     public function test_deleting_a_supplier_keeps_supplies_without_it()
     {
         $supplier = Supplier::factory()->for($this->tenant)->create();

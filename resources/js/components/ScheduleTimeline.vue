@@ -87,9 +87,7 @@ const fmtTime = (iso: string): string => iso.slice(11, 16);
 // editing shifts) falls back to showing all.
 const selectedDay = ref<string | null>(null);
 
-const visibleDays = computed(() =>
-    selectedDay.value === null ? days.value : days.value.filter((d) => d.key === selectedDay.value),
-);
+const visibleDays = computed(() => (selectedDay.value === null ? days.value : days.value.filter((d) => d.key === selectedDay.value)));
 
 function pickDay(key: string | null) {
     selectedDay.value = selectedDay.value === key ? null : key;

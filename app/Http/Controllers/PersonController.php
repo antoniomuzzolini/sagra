@@ -2,12 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\ErasePerson;
+use App\Actions\InviteToAccount;
+use App\Exceptions\DomainRuleException;
 use App\Models\Person;
 use App\Support\PersonRoster;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -60,15 +63,30 @@ class PersonController extends Controller
         return back();
     }
 
-    public function destroy(Request $request, Person $person): RedirectResponse
+    /**
+     * Delete a person: the same erasure as /me/erase (D34). An organizer who
+     * deletes themselves is logged out, as there.
+     */
+    public function destroy(Request $request, Person $person, ErasePerson $erase): RedirectResponse
     {
         $this->authorizeTenant($request, $person);
 
-        $person->magicLinks()->delete();
-        $person->passwordTokens()->delete();
-        $person->delete();
+        $actor = $request->user();
+        $name = $person->name;
 
-        return back();
+        if ($actor->is($person)) {
+            $erase($actor, $actor);
+
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return redirect('/');
+        }
+
+        $erase($actor, $person);
+
+        return back()->with('success', "Hai eliminato {$name}: nome e contatti sono cancellati, i suoi turni passati restano anonimi.");
     }
 
     /**
@@ -78,6 +96,11 @@ class PersonController extends Controller
     public function magicLink(Request $request, Person $person): RedirectResponse
     {
         $this->authorizeTenant($request, $person);
+
+        // D26: an account signs in with email and password.
+        if (! $person->getsMagicLinks()) {
+            throw new DomainRuleException("{$person->name} entra con email e password, non con un link: per mandargli l'accesso usa «Invita account», il pulsante con la chiave.");
+        }
 
         $url = route('magic-link.consume', $person->createMagicLink());
 
@@ -99,7 +122,7 @@ class PersonController extends Controller
      * organizer to hand over by any channel — email, WhatsApp or copy.
      * An account is keyed by email, so one is required.
      */
-    public function accountInvite(Request $request, Person $person): RedirectResponse
+    public function accountInvite(Request $request, Person $person, InviteToAccount $invite): RedirectResponse
     {
         $this->authorizeTenant($request, $person);
 
@@ -117,24 +140,7 @@ class PersonController extends Controller
             'email.unique' => 'C\'è già una persona con questa email.',
         ]);
 
-        if (! empty($data['email'])) {
-            $person->email = $data['email'];
-        }
-
-        // Login is by email across tenants: the email must not already hold
-        // an account, here or in another association.
-        if ($person->emailHeldByAnotherAccount()) {
-            throw ValidationException::withMessages([
-                'email' => 'Questa email è già usata da un altro account.',
-            ]);
-        }
-
-        $person->save();
-
-        // The link travels by WhatsApp or copy-paste like a magic link, so it
-        // gets the same lifetime (D17); the token is bound to this person.
-        $token = $person->createPasswordToken(now()->addDays(7));
-        $url = route('password.reset', ['token' => $token]);
+        $url = $invite($request->user(), $person, $data['email'] ?? null);
 
         return back()->with('accountInvite', [
             'personId' => $person->id,
@@ -143,17 +149,6 @@ class PersonController extends Controller
             'email' => $person->email,
             'url' => $url,
         ]);
-    }
-
-    /**
-     * Lower-case the submitted email before validation so the unique check
-     * compares against the normalised value we actually store (see Person).
-     */
-    private function normalizeEmail(Request $request): void
-    {
-        if (is_string($request->input('email'))) {
-            $request->merge(['email' => mb_strtolower(trim($request->input('email')))]);
-        }
     }
 
     private function validatePerson(Request $request, ?Person $person = null): array

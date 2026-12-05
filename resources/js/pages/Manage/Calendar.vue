@@ -31,7 +31,8 @@ defineProps<{ schedule: { areas: Area[]; phases: Phase[] } }>();
 // subtitle for the scope.
 const page = usePage<SharedData>();
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Calendario', href: page.url }];
-const subtitle = page.props.auth.role === 'manager' ? 'I turni delle aree che gestisci, giorno per giorno.' : 'I turni di tutte le aree, giorno per giorno.';
+const subtitle =
+    page.props.auth.role === 'manager' ? 'I turni delle aree che gestisci, giorno per giorno.' : 'I turni di tutte le aree, giorno per giorno.';
 </script>
 
 <template>

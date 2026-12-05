@@ -14,4 +14,15 @@ abstract class Controller
     {
         abort_unless($model->tenant_id === $request->user()->tenant_id, 404);
     }
+
+    /**
+     * Lower-case the submitted email before validation so the unique check
+     * compares against the normalised value we actually store (see Person).
+     */
+    protected function normalizeEmail(Request $request): void
+    {
+        if (is_string($request->input('email'))) {
+            $request->merge(['email' => mb_strtolower(trim($request->input('email')))]);
+        }
+    }
 }

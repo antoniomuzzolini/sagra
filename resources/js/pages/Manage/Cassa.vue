@@ -32,6 +32,8 @@ interface OrderRow {
     number: number;
     total: string;
     paid: boolean;
+    // Only whoever runs the order's till marks it paid or unpaid.
+    canChangePayment: boolean;
     createdAt: string;
     items: { name: string; quantity: number }[];
 }
@@ -110,6 +112,11 @@ function togglePaid(order: OrderRow) {
     router.put(route('orders.update', order.id), { paid: !order.paid }, { preserveScroll: true });
 }
 
+const paidClass = (order: OrderRow) =>
+    order.paid
+        ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-100'
+        : 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-100';
+
 const dayTime = (iso: string) => new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
 
 // --- Tills (points of sale) ---
@@ -126,9 +133,16 @@ function submitTill() {
     tillForm.post(route('tills.store'), { preserveScroll: true, onSuccess: () => tillForm.reset() });
 }
 
+// A till with orders isn't deleted: the server says why.
+const tillError = ref<string | null>(null);
+
 function deleteTill(till: TillRow) {
-    if (confirm(`Eliminare la cassa "${till.name}"? Gli ordini già battuti restano.`)) {
-        router.delete(route('tills.destroy', till.id), { preserveScroll: true });
+    if (confirm(`Eliminare la cassa "${till.name}"?`)) {
+        tillError.value = null;
+        router.delete(route('tills.destroy', till.id), {
+            preserveScroll: true,
+            onError: (errors) => (tillError.value = errors.till ?? null),
+        });
     }
 }
 
@@ -197,7 +211,8 @@ function deleteProduct(p: ProductRow) {
                 <h1 class="text-xl font-semibold">Cassa</h1>
                 <p class="text-sm text-muted-foreground">
                     Batti gli ordini di <span v-if="event" class="font-medium">{{ event.name }}</span
-                    ><span v-else>questo evento</span><span v-if="currentTill"> · sei alla {{ currentTill.name }}</span>.
+                    ><span v-else>questo evento</span><span v-if="currentTill"> · sei alla {{ currentTill.name }}</span
+                    >.
                 </p>
             </div>
 
@@ -250,9 +265,13 @@ function deleteProduct(p: ProductRow) {
                                 <p class="truncate font-medium">{{ line.name }}</p>
                                 <p class="text-muted-foreground">{{ euro(line.price) }}</p>
                             </div>
-                            <Button variant="outline" size="icon" class="h-7 w-7" aria-label="Meno" @click="dec(line)"><Minus class="h-3 w-3" /></Button>
+                            <Button variant="outline" size="icon" class="h-7 w-7" aria-label="Meno" @click="dec(line)"
+                                ><Minus class="h-3 w-3"
+                            /></Button>
                             <span class="w-5 text-center tabular-nums">{{ line.quantity }}</span>
-                            <Button variant="outline" size="icon" class="h-7 w-7" aria-label="Più" @click="line.quantity++"><Plus class="h-3 w-3" /></Button>
+                            <Button variant="outline" size="icon" class="h-7 w-7" aria-label="Più" @click="line.quantity++"
+                                ><Plus class="h-3 w-3"
+                            /></Button>
                         </div>
                         <div class="mt-1 flex items-center justify-between border-t pt-2">
                             <span class="text-sm text-muted-foreground">Totale</span>
@@ -279,13 +298,17 @@ function deleteProduct(p: ProductRow) {
                             </p>
                         </div>
                         <button
+                            v-if="order.canChangePayment"
                             type="button"
                             class="rounded-full px-2 py-0.5 text-xs font-medium"
-                            :class="order.paid ? 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-100' : 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-100'"
+                            :class="paidClass(order)"
                             @click="togglePaid(order)"
                         >
                             {{ order.paid ? 'Pagato' : 'Da pagare' }}
                         </button>
+                        <span v-else class="rounded-full px-2 py-0.5 text-xs font-medium" :class="paidClass(order)">
+                            {{ order.paid ? 'Pagato' : 'Da pagare' }}
+                        </span>
                     </li>
                 </ul>
             </section>
@@ -318,6 +341,7 @@ function deleteProduct(p: ProductRow) {
                             </template>
                         </li>
                     </ul>
+                    <InputError :message="tillError ?? undefined" />
 
                     <form class="flex flex-wrap items-end gap-2" @submit.prevent="submitTill">
                         <div class="grid gap-1">
@@ -347,11 +371,17 @@ function deleteProduct(p: ProductRow) {
                     <ul v-if="products.length" class="divide-y">
                         <li v-for="p in products" :key="p.id" class="flex items-center gap-2 py-2">
                             <div class="min-w-0 flex-1">
-                                <p class="font-medium">{{ p.name }} <span class="text-sm font-normal text-muted-foreground">{{ euro(p.price) }}</span></p>
+                                <p class="font-medium">
+                                    {{ p.name }} <span class="text-sm font-normal text-muted-foreground">{{ euro(p.price) }}</span>
+                                </p>
                                 <p v-if="p.area" class="text-xs text-muted-foreground">{{ p.area }}</p>
                             </div>
-                            <Button variant="ghost" size="icon" aria-label="Modifica prodotto" @click="openEditProduct(p)"><Pencil class="h-4 w-4" /></Button>
-                            <Button variant="ghost" size="icon" aria-label="Elimina prodotto" @click="deleteProduct(p)"><Trash2 class="h-4 w-4" /></Button>
+                            <Button variant="ghost" size="icon" aria-label="Modifica prodotto" @click="openEditProduct(p)"
+                                ><Pencil class="h-4 w-4"
+                            /></Button>
+                            <Button variant="ghost" size="icon" aria-label="Elimina prodotto" @click="deleteProduct(p)"
+                                ><Trash2 class="h-4 w-4"
+                            /></Button>
                         </li>
                     </ul>
                     <form class="grid gap-2 sm:grid-cols-[1fr_6rem_1fr_auto] sm:items-end" @submit.prevent="submitProduct">
@@ -374,7 +404,9 @@ function deleteProduct(p: ProductRow) {
                                 <option v-for="a in areas" :key="a.id" :value="a.id">{{ a.name }}</option>
                             </select>
                         </div>
-                        <Button type="submit" variant="outline" size="sm" :disabled="productForm.processing"><Plus class="h-4 w-4" /> Aggiungi</Button>
+                        <Button type="submit" variant="outline" size="sm" :disabled="productForm.processing"
+                            ><Plus class="h-4 w-4" /> Aggiungi</Button
+                        >
                         <InputError :message="productForm.errors.name || productForm.errors.price" class="sm:col-span-4" />
                     </form>
                 </div>
@@ -386,9 +418,7 @@ function deleteProduct(p: ProductRow) {
             <div class="mt-[8vh] grid max-h-[80vh] w-full max-w-sm gap-3 overflow-y-auto rounded-xl border bg-background p-4 shadow-lg">
                 <div>
                     <p class="font-medium">Menù di {{ editingMenu.name }}</p>
-                    <p class="text-sm text-muted-foreground">
-                        Scegli cosa vende questa cassa. Se non selezioni nulla, vende tutto il listino.
-                    </p>
+                    <p class="text-sm text-muted-foreground">Scegli cosa vende questa cassa. Se non selezioni nulla, vende tutto il listino.</p>
                 </div>
                 <Label v-for="p in listino" :key="p.id" class="flex items-center gap-3 font-normal">
                     <Checkbox :checked="menuSelection.includes(p.id)" @update:checked="(on: boolean) => toggleMenuProduct(p.id, on)" />

@@ -45,8 +45,11 @@ COPY --from=vendor /app/vendor ./vendor
 COPY --from=frontend /app/public/build ./public/build
 
 # Build Laravel's package manifest (no env/DB needed) and let the runtime user
-# write caches and logs.
+# write caches and logs. Uploads are kept out of the image (.dockerignore), so
+# recreate the empty folders they go in: a new app_storage volume is seeded
+# from them, owner included.
 RUN php artisan package:discover --ansi \
+    && mkdir -p storage/app/private storage/app/public \
     && chown -R www-data:www-data storage bootstrap/cache
 
 COPY docker/entrypoint.sh /usr/local/bin/app-entrypoint

@@ -3,9 +3,9 @@
 namespace Tests\Feature\Core;
 
 use App\Enums\PhaseType;
+use App\Exceptions\DomainRuleException;
 use App\Models\Event;
 use App\Models\Phase;
-use DomainException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -23,7 +23,9 @@ class PhaseTest extends TestCase
             'ends_on' => '2026-07-05',
         ]);
 
-        $this->expectException(DomainException::class);
+        // In Italian: it reaches the person as an error on the form (step 1.2).
+        $this->expectException(DomainRuleException::class);
+        $this->expectExceptionMessage('Le fasi non possono sovrapporsi.');
 
         Phase::factory()->for($event)->create([
             'type' => PhaseType::Service,
@@ -69,7 +71,8 @@ class PhaseTest extends TestCase
 
     public function test_a_phase_cannot_end_before_it_starts()
     {
-        $this->expectException(DomainException::class);
+        $this->expectException(DomainRuleException::class);
+        $this->expectExceptionMessage('Una fase non può finire prima di iniziare.');
 
         Phase::factory()->create([
             'starts_on' => '2026-07-05',

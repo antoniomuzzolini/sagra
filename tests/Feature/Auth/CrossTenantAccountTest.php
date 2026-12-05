@@ -24,6 +24,9 @@ class CrossTenantAccountTest extends TestCase
         $victim = Person::factory()->organizer()->create(['email' => 'victim@a.it']);
 
         // The attacker registers their own tenant: they become its organizer.
+        // Registration closes once an association exists (S.2a); it is open
+        // again on purpose here, as when a second association joins.
+        config(['fieste.registration_enabled' => true]);
         $this->post('/register', [
             'association' => 'Sagra B',
             'name' => 'Attacker',
