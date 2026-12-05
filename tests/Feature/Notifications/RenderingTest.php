@@ -175,6 +175,12 @@ class RenderingTest extends TestCase
             $this->assertStringContainsString($message->actionUrl, $html);
         }
 
+        // The salutation keeps its line break: in Markdown a lone newline
+        // is a space, which ran "A presto, Pro Loco" on one line.
+        if ($salutation !== null) {
+            $this->assertStringContainsString(str_replace("\n", "<br>\n", $salutation), $html);
+        }
+
         $this->assertTemplateSpeaksItalian($message);
     }
 

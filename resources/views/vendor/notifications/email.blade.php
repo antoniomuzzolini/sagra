@@ -1,8 +1,9 @@
 {{--
     Laravel's notification template (vendor:publish --tag=laravel-notifications),
     with the words it adds around each notification written in Italian, like
-    the notifications themselves. Volunteers read these emails on a phone, so
-    the line under the button says to tap the link. When upgrading Laravel,
+    the notifications themselves, and the salutation's line breaks kept.
+    Volunteers read these emails on a phone, so the line under the button
+    says to tap the link. When upgrading Laravel,
     compare with Illuminate/Notifications/resources/views/email.blade.php.
 --}}
 <x-mail::message>
@@ -42,9 +43,11 @@
 
 @endforeach
 
-{{-- Salutation --}}
+{{-- Salutation: each line on its own ("A presto,\n{association}"). In
+     Markdown a lone newline is a space, so break it explicitly; the text
+     part strips the tag and keeps the newline. --}}
 @if (! empty($salutation))
-{{ $salutation }}
+{!! nl2br(e($salutation), false) !!}
 @else
 A presto,<br>
 {{ config('app.name') }}
