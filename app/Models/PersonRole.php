@@ -3,8 +3,8 @@
 namespace App\Models;
 
 use App\Enums\Role;
+use App\Exceptions\DomainRuleException;
 use Database\Factories\PersonRoleFactory;
-use DomainException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -33,7 +33,7 @@ class PersonRole extends Model
     {
         static::saving(function (PersonRole $personRole) {
             if ($personRole->role === Role::AreaManager && $personRole->area_id === null) {
-                throw new DomainException('An area manager role must be scoped to an area.');
+                throw new DomainRuleException('Un responsabile deve avere un\'area.');
             }
         });
     }

@@ -7,6 +7,7 @@ use App\Enums\PhaseType;
 use App\Enums\Role;
 use App\Models\Event;
 use App\Models\PersonRole;
+use App\Support\ShiftSchedule;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -226,8 +227,7 @@ class EventController extends Controller
                 foreach ($area->shifts as $shift) {
                     $newArea->shifts()->create([
                         'tenant_id' => $event->tenant_id,
-                        'starts_at' => $shift->starts_at->copy()->addDays($offset),
-                        'ends_at' => $shift->ends_at->copy()->addDays($offset),
+                        ...ShiftSchedule::moveByDays($shift, $offset),
                         'needed_people' => $shift->needed_people,
                         'notes' => $shift->notes,
                     ]);
@@ -257,9 +257,11 @@ class EventController extends Controller
             'phases.*.ends_on.after_or_equal' => 'Una fase non può finire prima di iniziare.',
         ]);
 
-        $sorted = collect($data['phases'])->sortBy('starts_on')->values();
+        // As dates, not strings: "2027-7-11" is a valid date that sorts after
+        // "2027-07-12" as text.
+        $sorted = collect($data['phases'])->sortBy(fn (array $phase) => Carbon::parse($phase['starts_on']))->values();
         $sorted->sliding(2)->each(function ($pair) {
-            if ($pair[1]['starts_on'] <= $pair[0]['ends_on']) {
+            if (Carbon::parse($pair[1]['starts_on'])->lte(Carbon::parse($pair[0]['ends_on']))) {
                 throw ValidationException::withMessages([
                     'phases' => 'Le fasi non possono sovrapporsi.',
                 ]);

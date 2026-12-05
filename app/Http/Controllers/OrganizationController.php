@@ -42,7 +42,7 @@ class OrganizationController extends Controller
     {
         $request->user()->notify(new TestNotification);
 
-        return back()->with('testNotificationSent', true);
+        return back()->with('success', 'Notifica di prova inviata: arriva a momenti.');
     }
 
     public function update(Request $request): RedirectResponse

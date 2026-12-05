@@ -10,6 +10,7 @@ use App\Models\Shift;
 use App\Models\ShiftSignup;
 use App\Models\Tenant;
 use App\Notifications\SeatFreed;
+use App\Notifications\TestNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -39,6 +40,27 @@ class OrganizationSettingsTest extends TestCase
         $this->assertSame('Pro Loco Rinominata', $tenant->name);
         $this->assertFalse($tenant->setting('notify_seat_freed', true));
         $this->assertFalse($tenant->setting('notify_new_shifts', true));
+    }
+
+    /**
+     * The flash reaches the page: until step 1.2 the controller flashed
+     * `testNotificationSent`, which no page received.
+     *
+     * @see docs/review/03-roadmap.md step 1.2
+     */
+    public function test_the_test_notification_says_it_went()
+    {
+        Notification::fake();
+        $organizer = Person::factory()->organizer()->for(Tenant::factory())->create();
+
+        $this->actingAs($organizer)->from('/organization')->post('/organization/test-notification')
+            ->assertRedirect('/organization');
+        Notification::assertSentTo($organizer, TestNotification::class);
+
+        $this->actingAs($organizer)->get('/organization')->assertInertia(
+            fn ($page) => $page->where('flash.success', 'Notifica di prova inviata: arriva a momenti.')
+        );
+        $this->actingAs($organizer)->get('/organization')->assertInertia(fn ($page) => $page->where('flash.success', null));
     }
 
     public function test_non_organizers_cannot_touch_the_settings()

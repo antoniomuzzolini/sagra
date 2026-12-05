@@ -2364,8 +2364,123 @@ fare (vedi *Completato quando*).
   - nuove righe: "cassa senza area", "cassa con ordini non cancellabile";
   - il 404 si mantiene per gli altri tenant.
 
-**1.2 — Errori di dominio come errori di validazione** · ADR-002 · Dipende da:
-0.5 · Decisione: D35 · Stima: 1 giorno
+**1.2 — Errori di dominio come errori di validazione ✔ fatto (5/12/2026)** ·
+ADR-002 · Dipende da: 0.5 · Decisione: D35 · Stima: 1 giorno
+
+**Esito.** Una regola di dominio violata arriva come errore sul modulo, in
+italiano. La suite passa da 1215 a 1222 test e Vitest da 75 a 81. Il deploy
+non porta migrazioni.
+
+*Codice*
+- **`App\Exceptions\DomainRuleException`**, sottoclasse di
+  `DomainException`. La lanciano le quattro regole dei modelli, con messaggi
+  in italiano:
+  - `Shift`: «Un turno non può finire prima di iniziare.»;
+  - `Phase`: «Una fase non può finire prima di iniziare.» e «Le fasi non
+    possono sovrapporsi.»;
+  - `PersonRole`: «Un responsabile deve avere un'area.».
+- **`withExceptions`** la trasforma con `map()` in una `ValidationException`
+  sulla chiave `domain`: redirect indietro con l'errore, come ogni errore di
+  validazione. Non la segnala nei log (`dontReport`).
+- **`FlashMessages`** nel layout (`AppLayout`), sopra ogni pagina:
+  - `errors.domain` come avviso rosso (`role="alert"`) e `flash.success` come
+    esito verde (`role="status"`), ognuno con un pulsante per chiuderlo;
+  - un messaggio chiuso resta chiuso finché una visita nuova non porta props
+    nuove. Così la ricarica parziale delle comande non lo riapre;
+  - gli errori dei campi restano vicino ai campi.
+- **`flash.success`** condiviso da `HandleInertiaRequests`. La notifica di
+  prova manda «Notifica di prova inviata: arriva a momenti.», al posto di
+  `testNotificationSent`, che nessuna pagina riceveva. La pagina
+  Organizzazione perde il suo messaggio locale, che sarebbe un doppione.
+- **`validateEvent`** ordina e confronta le date delle fasi con Carbon.
+- **`App\Support\ShiftSchedule::moveByDays`** sposta un turno di N giorni
+  conservando gli orari. Se un orario non esiste nel giorno di arrivo, dà un
+  errore di dominio: «Il turno 02:30–03:00 non si può copiare al
+  28/03/2027: quel giorno le 02:30 non esistono, perché scatta l'ora
+  legale.». L'helper legge gli orari come ora locale (D36), perché
+  PostgreSQL li restituisce etichettati UTC: è quello che farà il cast
+  dell'1.8.
+- **`replicateDay`** usa l'helper dentro una transazione: o tutti i turni del
+  giorno, o nessuno. Anche la replica dell'edizione usa l'helper.
+- `dominio-e-decisioni.md`: la riga D35 dice com'è implementata.
+
+*Test invertiti* (rinominati; il nome di prima è nel docblock)
+- `test_overlapping_phases_without_leading_zeros_are_refused_by_the_form`:
+  errore su `phases`, nessuna fase scritta.
+- `test_replicating_a_day_onto_the_dst_day_is_refused`: errore su `domain`
+  con il messaggio dell'ora legale, nessun turno copiato.
+- `test_replicating_an_edition_onto_the_dst_day_is_refused`: errore su
+  `domain`. Nessun evento, fase o turno in più.
+
+*Test nuovi*
+- **In `DomainErrorsTest`:**
+  - fasi senza zeri iniziali che non si sovrappongono: accettate;
+  - un turno che solo con la fine cade nell'ora che salta: rifiutato
+    anche lui;
+  - un giorno che non si può copiare tutto non viene copiato per niente;
+  - un giorno normale si copia con gli stessi orari;
+  - una `DomainRuleException` lanciata da una rotta del test diventa un
+    errore su `domain` e non viene segnalata;
+  - una `DomainException` generica resta 500 e viene segnalata.
+- **I test dei modelli** in `tests/Feature/Core` controllano classe e
+  messaggio italiano delle quattro regole.
+- **`OrganizationSettingsTest`:** `test_the_test_notification_says_it_went`.
+  Il flash arriva alla pagina una volta sola.
+- **Vitest:**
+  - `FlashMessages.test.ts` (5 test): niente senza messaggi, avviso,
+    errori dei campi esclusi, esito, chiusura che resiste alla ricarica
+    parziale;
+  - `AppLayout.test.ts`: i messaggi stanno sopra la pagina.
+
+*Verifiche*
+- Suite completa (1222 test) verde su SQLite e su PostgreSQL 16 locale.
+  Gruppo `pgsql` verde. Pint, ESLint, Prettier e Vitest (81 test) puliti.
+- **Mutazioni**: 16, tutte uccise, ognuna provata e poi annullata. Due erano
+  sopravvissute al primo giro e hanno portato due test:
+  - **ordinamento delle fasi come testo:** il caso che si sovrappone lo
+    prendeva comunque. Ora c'è il caso che non si sovrappone;
+  - **messaggio del modello in inglese:** nessun test lo fissava. Ora lo
+    fissano i test dei modelli.
+
+  Le altre:
+  - senza `map()`: 500;
+  - senza `dontReport`: segnalata;
+  - `map()` su ogni `DomainException`: il 500 generico sparisce;
+  - confronto come stringhe;
+  - helper senza controllo dell'ora legale, o senza la lettura come ora
+    locale (che fallisce solo su PostgreSQL);
+  - replica del giorno senza transazione;
+  - replica dell'edizione senza helper;
+  - `success` non condiviso;
+  - `PersonRole` con una `DomainException` generica;
+  - nel componente: errori dei campi mostrati, chiusura per sempre,
+    `FlashMessages` tolto dal layout.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
+  del commit.
+- **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione.
+
+*Deviazioni dal piano*
+1. **Una sottoclasse invece di `DomainException`.** Symfony ne lancia un paio
+   al suo interno. Convertirle tutte in errori per l'utente nasconderebbe un
+   bug, che invece deve restare un 500 nei log.
+2. **La chiave del flash è `success`, non `status`.** Le pagine di
+   autenticazione e delle impostazioni usano `status` per i loro codici
+   (`verification-link-sent`): il componente globale li mostrerebbe grezzi.
+3. **L'helper serve anche la replica dell'edizione, non solo
+   `replicateDay`.** Il piano lo lasciava al 5.4. Senza, la replica
+   dell'edizione sull'ora legale darebbe il messaggio generico del modello.
+4. **L'helper controlla l'ora legale da sé**, invece di lasciar fare
+   all'invariante del modello. Il messaggio è chiaro, e prende anche il caso
+   in cui solo la fine cade nell'ora che salta: lì il modello non direbbe
+   niente e il turno finirebbe un'ora dopo.
+5. **L'helper legge gli orari come ora locale**, anticipando per i soli turni
+   copiati il cast dell'1.8. Senza, su PostgreSQL il controllo non vede il
+   cambio d'ora.
+
+**Il piano originale**
+
 - *Cosa:*
   - `withExceptions` trasforma un `DomainException` in un redirect `back()`
     con un errore sulla chiave `domain`, con messaggi in italiano;

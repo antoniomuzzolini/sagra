@@ -3,8 +3,8 @@
 namespace App\Models;
 
 use App\Enums\SignupStatus;
+use App\Exceptions\DomainRuleException;
 use Database\Factories\ShiftFactory;
-use DomainException;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -38,7 +38,7 @@ class Shift extends Model
     {
         static::saving(function (Shift $shift) {
             if ($shift->ends_at->lte($shift->starts_at)) {
-                throw new DomainException('A shift cannot end before it starts.');
+                throw new DomainRuleException('Un turno non può finire prima di iniziare.');
             }
         });
     }

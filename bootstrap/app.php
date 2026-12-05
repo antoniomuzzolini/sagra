@@ -1,5 +1,6 @@
 <?php
 
+use App\Exceptions\DomainRuleException;
 use App\Http\Middleware\EnsureManager;
 use App\Http\Middleware\EnsureModuleEnabled;
 use App\Http\Middleware\EnsureOrganizer;
@@ -11,6 +12,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -59,5 +61,11 @@ return Application::configure(basePath: dirname(__DIR__))
         });
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        //
+        // A domain rule the request broke is an error on the form, in
+        // Italian: a redirect back, never a 500 nor a bare 422 (D35).
+        $exceptions->map(
+            DomainRuleException::class,
+            fn (DomainRuleException $e) => ValidationException::withMessages(['domain' => $e->getMessage()]),
+        );
+        $exceptions->dontReport(DomainRuleException::class);
     })->create();

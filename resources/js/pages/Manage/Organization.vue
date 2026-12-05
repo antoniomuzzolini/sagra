@@ -41,7 +41,6 @@ function submit() {
 // Notification self-test: subscribe this device, then send yourself one.
 const pushBusy = ref(false);
 const pushOn = ref(props.channels.push);
-const testSent = ref(false);
 
 async function activatePush() {
     pushBusy.value = true;
@@ -49,18 +48,9 @@ async function activatePush() {
     pushBusy.value = false;
 }
 
+// The layout's FlashMessages says it went.
 function sendTest() {
-    router.post(
-        route('organization.test-notification'),
-        {},
-        {
-            preserveScroll: true,
-            onSuccess: () => {
-                testSent.value = true;
-                setTimeout(() => (testSent.value = false), 4000);
-            },
-        },
-    );
+    router.post(route('organization.test-notification'), {}, { preserveScroll: true });
 }
 </script>
 
@@ -134,9 +124,6 @@ function sendTest() {
                         <Button variant="outline" :disabled="!pushOn && !channels.email" @click="sendTest">
                             <Send class="h-4 w-4" /> Invia notifica di prova
                         </Button>
-                        <span v-if="testSent" class="flex items-center gap-1 self-center text-sm text-green-600">
-                            <Check class="h-4 w-4" /> Inviata: arriva a momenti
-                        </span>
                     </div>
                 </template>
             </div>
