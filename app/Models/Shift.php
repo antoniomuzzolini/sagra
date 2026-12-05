@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\LocalDateTime;
 use App\Enums\SignupStatus;
 use App\Exceptions\DomainRuleException;
 use Database\Factories\ShiftFactory;
@@ -28,8 +29,8 @@ class Shift extends Model
     protected function casts(): array
     {
         return [
-            'starts_at' => 'datetime',
-            'ends_at' => 'datetime',
+            'starts_at' => LocalDateTime::class,
+            'ends_at' => LocalDateTime::class,
             'needed_people' => 'integer',
         ];
     }

@@ -3006,8 +3006,8 @@ suite passa da 1256 a 1270 test; Vitest resta a 88. Nessuna migrazione.
   cambia ciò che arriva al volontario.
 
 *Completato quando*
-- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
-  del commit.
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `87f6761` sono verdi tutti e 5 i job.
 - **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione. Gli avvisi
   partono dalla coda, che in produzione deve girare (lo fa già per le altre
   notifiche).
@@ -3032,8 +3032,94 @@ suite passa da 1256 a 1270 test; Vitest resta a 88. Nessuna migrazione.
   `test_deleting_a_past_day_never_notifies` resta verde; `ChannelsTest` e
   `RenderingTest` includono la nuova notifica.
 
-**1.8 — Ora locale nei timestampTz** · D36 · Dipende da: 0.1 · Decisione: D36
-· Stima: 0,5 giorni
+**1.8 — Ora locale nei timestampTz ✔ fatto (5/12/2026)** · D36 · Dipende
+da: 0.1 · Decisione: D36 · Stima: 0,5 giorni
+
+**Esito.** Su PostgreSQL gli orari letti dal database hanno il fuso dell'app,
+come su SQLite. Le 19:00 di un turno restano le 19:00 di Roma, non più le
+19:00 UTC, quindi i confronti in PHP con `now()` tornano giusti. La suite
+passa da 1270 a 1281 test; Vitest resta a 88. Nessuna migrazione.
+
+*Codice*
+- **`App\Casts\LocalDateTime`**, nuovo:
+  - in lettura tiene l'ora e ci mette il fuso dell'app
+    (`shiftTimezone(config('app.timezone'))`). Su SQLite il valore non ha
+    offset e non cambia nulla;
+  - in scrittura converte l'istante nell'ora locale e lo scrive nel formato
+    di prima (`getDateFormat()`, senza offset);
+  - come il cast `datetime`, ogni lettura è un oggetto nuovo
+    (`withoutObjectCaching`).
+- **Il cast è su tutte e 9 le colonne timestampTz:** `shifts.starts_at` e
+  `ends_at`; `shift_signups.assigned_at`, `substitution_requested_at` e
+  `reminded_at`; `magic_links.expires_at` e `last_used_at`;
+  `people.link_requested_at`; `order_items.ready_at`.
+- **`ShiftSchedule`** (step 1.2) non reinterpreta più l'ora da sé: lo fa il
+  cast.
+- **Cosa cambiava su PostgreSQL**, e ora è corretto: un link magico durava
+  una o due ore oltre la scadenza; «si è liberato un posto» partiva per un
+  turno già iniziato; annullare un turno già iniziato avvisava gli assegnati
+  (step 1.7).
+- **Il frontend non cambia:** legge data e ora dalla stringa ISO. Nelle
+  props l'offset passa da `+00:00` a `+02:00`, ma l'ora scritta resta la
+  stessa.
+
+*Test invertiti*
+- `TimezoneConventionTest::test_bug_d36_is_past_is_shifted_on_pgsql` →
+  `test_is_past_follows_the_wall_clock`: alle 18:59 il turno delle 19:00
+  non è passato, alle 20:00 sì, su entrambi i motori.
+
+*Test nuovi*
+- `TimezoneConventionTest`:
+  - `test_a_shift_reads_back_in_the_apps_timezone`: `Europe/Rome`,
+    `2027-06-12T19:00:00+02:00`;
+  - `test_an_instant_elsewhere_is_stored_as_local_time`: le 17:00 UTC sono
+    scritte come 19:00;
+  - `test_changing_a_time_read_leaves_the_shift_alone`;
+  - `test_an_empty_time_stays_empty`;
+  - `test_every_timestamptz_column_is_read_as_local_time`: le colonne
+    elencate hanno il cast. Su PostgreSQL l'elenco è confrontato con
+    `information_schema`, quindi una colonna nuova senza cast fa fallire il
+    test.
+- `SeatFreedRecipientsTest::test_a_shift_of_19_frees_a_seat_until_19`, con
+  il turno riletto dal db: alle 18:59 parte l'annuncio, alle 19:30 no.
+- `MagicLinkTest::test_a_link_expires_at_its_hour`: il link che scade alle
+  19:00 apre alle 18:59 ed è rifiutato alle 19:30.
+- `ShiftDeletionTest::test_a_shift_under_way_goes_quietly`: un turno delle
+  18:00 annullato alle 17:59 avvisa, alle 19:00 no.
+- Senza il cast, su PostgreSQL falliscono 7 casi: i quattro «dopo l'ora»,
+  compreso il test invertito, e tre test nuovi di `TimezoneConventionTest`.
+  I casi «prima dell'ora» passano già, e servono da controllo.
+
+*Verifiche.* 10 mutazioni, tutte uccise (su PostgreSQL, dove serve):
+- la lettura senza reinterpretazione, o che converte invece di
+  reinterpretare;
+- la scrittura senza conversione, o che reinterpreta invece di convertire;
+- l'istanza in cache;
+- `null` letto o scritto come «adesso»;
+- `expires_at` riportato al cast `datetime`, anche su SQLite;
+- una colonna nuova senza cast e fuori dall'elenco;
+- `starts_at` riportato al cast `datetime`.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
+  del commit.
+- **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione dei dati: la
+  produzione è vuota (S.1) e i valori sono già scritti come ora locale.
+
+*Deviazioni dal piano*
+1. **In scrittura il cast converte nell'ora locale.** Il piano diceva di
+   conservare il formato attuale, e il formato è conservato. Ma un istante
+   in un altro fuso, scritto così com'è e riletto come ora locale, si
+   sarebbe spostato di una o due ore. Il codice di oggi passa solo orari
+   locali, quindi per loro non cambia nulla.
+2. **Una guardia sulle colonne:** il test confronta l'elenco con il catalogo
+   di PostgreSQL. Il piano non la prevedeva.
+3. **Un test in più su `ShiftDeletionTest`**, per la regola «turno passato,
+   nessun avviso» dello step 1.7, che su PostgreSQL sbagliava di un'ora o
+   due.
+
+**Il piano originale**
+
 - *Cosa:*
   - un cast comune per i timestampTz (`shifts.starts_at`/`ends_at`,
     `magic_links.expires_at`, `assigned_at`, `ready_at`…), che in lettura fa

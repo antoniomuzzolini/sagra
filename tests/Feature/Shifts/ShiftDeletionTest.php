@@ -203,6 +203,30 @@ class ShiftDeletionTest extends TestCase
     }
 
     /**
+     * D36: the route reads the shift from the database. On PostgreSQL its
+     * 18:00 came back as 18:00 UTC, 20:00 in Rome, so at 19:00 a shift under
+     * way still looked future and its people were told it was cancelled.
+     *
+     * @see docs/review/03-roadmap.md step 1.8
+     */
+    #[DataProvider('aroundSix')]
+    public function test_a_shift_under_way_goes_quietly(string $now, int $told)
+    {
+        $shift = $this->staffedShift('2027-06-12');
+
+        $this->travelTo("2027-06-12 {$now}");
+        $this->actingAs($this->runner('organizer', $this->area))->delete("/me/shifts/{$shift->id}")->assertRedirect();
+
+        $this->assertModelMissing($shift);
+        Notification::assertSentToTimes($this->assigned, ShiftCancelled::class, $told);
+    }
+
+    public static function aroundSix(): array
+    {
+        return ['at 17:59' => ['17:59', 1], 'at 19:00' => ['19:00', 0]];
+    }
+
+    /**
      * Green today and after step 1.7: a day already gone is history.
      */
     #[DataProvider('runners')]

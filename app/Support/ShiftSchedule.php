@@ -27,10 +27,9 @@ final class ShiftSchedule
         $moved = [];
 
         foreach (['starts_at', 'ends_at'] as $field) {
-            // Shift times are the event's local clock (D36). PostgreSQL hands
-            // them back labelled UTC: read them as local time, as the cast of
-            // step 1.8 will do everywhere.
-            $from = $shift->{$field}->copy()->shiftTimezone(config('app.timezone'));
+            // Shift times are the event's local clock, and the cast reads
+            // them in the app's timezone (D36): adding days keeps the clock.
+            $from = $shift->{$field};
             $to = $from->copy()->addDays($days);
 
             if ($to->format('H:i') !== $from->format('H:i')) {

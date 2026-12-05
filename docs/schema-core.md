@@ -156,6 +156,10 @@ applicativa.
 | needed_people | smallint | >= 1 |
 | notes | text, nullable | |
 
+Le colonne timestamptz, qui e nelle altre tabelle, contengono **l'ora locale
+dell'evento**, scritta senza offset. Il cast `LocalDateTime` le legge nel fuso
+dell'app (D36).
+
 **Nessuna colonna `phase_id`**: la fase è derivata confrontando
 `starts_at` con gli intervalli delle fasi dell'evento (regola
 architetturale 3). Metodo di dominio, es. `$shift->phase()`.

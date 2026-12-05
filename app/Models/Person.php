@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\LocalDateTime;
 use App\Enums\Role;
 use Database\Factories\PersonFactory;
 use DateTimeInterface;
@@ -56,7 +57,7 @@ class Person extends Authenticatable
             'password' => 'hashed',
             'email_verified_at' => 'datetime',
             'is_organizer' => 'boolean',
-            'link_requested_at' => 'datetime',
+            'link_requested_at' => LocalDateTime::class,
             'notification_preferences' => 'array',
         ];
     }

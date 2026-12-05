@@ -12,7 +12,9 @@ use App\Models\Tenant;
 use App\Notifications\SeatFreed;
 use App\Support\SeatFreedNotifier;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Notification;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
@@ -95,6 +97,30 @@ class SeatFreedRecipientsTest extends TestCase
         SeatFreedNotifier::maybeNotify($this->shiftMissingOne(now()->subHour()), $this->actor);
 
         Notification::assertNothingSent();
+    }
+
+    /**
+     * D36: the shift as production reads it, from the database. On
+     * PostgreSQL its 19:00 came back as 19:00 UTC, 21:00 in Rome, so at
+     * 19:30 the shift had not started and the seat was announced.
+     *
+     * @see docs/review/03-roadmap.md step 1.8
+     */
+    #[DataProvider('aroundSeven')]
+    public function test_a_shift_of_19_frees_a_seat_until_19(string $now, int $announced)
+    {
+        $volunteer = $this->withSignupIn($this->area, SignupStatus::Assigned);
+        $shift = $this->shiftMissingOne(Carbon::parse('2027-06-12 19:00'));
+
+        $this->travelTo(Carbon::parse("2027-06-12 {$now}"));
+        SeatFreedNotifier::maybeNotify($shift->fresh(), $this->actor);
+
+        $this->assertCount($announced, Notification::sent($volunteer, SeatFreed::class));
+    }
+
+    public static function aroundSeven(): array
+    {
+        return ['at 18:59' => ['18:59', 1], 'at 19:30' => ['19:30', 0]];
     }
 
     public function test_a_shift_still_covered_frees_no_seat()

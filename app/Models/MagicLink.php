@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\LocalDateTime;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -18,8 +19,8 @@ class MagicLink extends Model
     protected function casts(): array
     {
         return [
-            'expires_at' => 'datetime',
-            'last_used_at' => 'datetime',
+            'expires_at' => LocalDateTime::class,
+            'last_used_at' => LocalDateTime::class,
         ];
     }
 

@@ -5,6 +5,8 @@ namespace Tests\Feature\Volunteer;
 use App\Models\Person;
 use App\Models\Tenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class MagicLinkTest extends TestCase
@@ -46,6 +48,37 @@ class MagicLinkTest extends TestCase
 
         $this->get("/v/{$token}")->assertNotFound();
         $this->assertGuest();
+    }
+
+    /**
+     * D36: a link expires at its hour of the local clock. On PostgreSQL the
+     * expiry came back labelled UTC, and the link lived one or two hours
+     * longer.
+     *
+     * @see docs/review/03-roadmap.md step 1.8
+     */
+    #[DataProvider('aroundTheExpiry')]
+    public function test_a_link_expires_at_its_hour(string $now, bool $opens)
+    {
+        $this->travelTo(Carbon::parse('2027-06-12 12:00'));
+        $person = Person::factory()->create();
+        $token = $person->createMagicLink(Carbon::parse('2027-06-12 19:00'));
+
+        $this->travelTo(Carbon::parse("2027-06-12 {$now}"));
+        $response = $this->get("/v/{$token}");
+
+        if ($opens) {
+            $response->assertRedirect(route('volunteer.home'));
+            $this->assertAuthenticatedAs($person);
+        } else {
+            $response->assertNotFound();
+            $this->assertGuest();
+        }
+    }
+
+    public static function aroundTheExpiry(): array
+    {
+        return ['at 18:59' => ['18:59', true], 'at 19:30' => ['19:30', false]];
     }
 
     public function test_regenerating_the_link_revokes_the_previous_one()
