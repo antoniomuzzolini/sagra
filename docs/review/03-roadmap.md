@@ -3976,9 +3976,16 @@ Dipende da: 0.12 · Stima: 2 giorni
   password dimenticata, scelta e conferma della password, registrazione,
   verifica email) sono già in italiano, testi e messaggi scritti nel codice
   come nel resto dell'app (5/12/2026), e così l'email di «Password
-  dimenticata?» (`AppServiceProvider`). Restano in inglese i messaggi standard
-  del framework nelle altre pagine (per esempio le impostazioni) e il piè di
-  pagina dei template email di Laravel;
+  dimenticata?» (`AppServiceProvider`). Anche le parole che il template email
+  di Laravel aggiunge attorno a ogni notifica (la riga sotto il pulsante, il
+  saluto e l'intestazione di ripiego, il piè di pagina) sono in italiano, nei
+  template pubblicati in `resources/views/vendor/` (5/12/2026): scritte nel
+  template, senza `__()`, così i file di traduzione standard non le
+  sovrascrivono (la riga sotto il pulsante dice «tocca», non «clicca»). Da
+  confrontare con quelli del framework a ogni aggiornamento di Laravel; lo
+  verifica `RenderingTest`. Restano in inglese i messaggi standard del
+  framework nelle altre pagine (per esempio le impostazioni) e l'attributo
+  `lang="en"` delle pagine e delle email, che segue il locale;
 - Inertia `^2.0`;
 - correggere il `tsconfig` e i circa 80 errori di tipo, poi
   `vue-tsc --noEmit` bloccante in CI.

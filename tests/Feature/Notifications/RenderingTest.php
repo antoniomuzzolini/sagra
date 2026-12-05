@@ -19,6 +19,8 @@ use App\Notifications\SubstitutionRequested;
 use App\Notifications\TestNotification;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Mail\Markdown;
+use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -41,6 +43,12 @@ class RenderingTest extends TestCase
     private const RECOVERY_URL = 'https://example.test/m/abc';
 
     private const RESET_TOKEN = 'reset-token';
+
+    /**
+     * What Laravel's own template says around a notification, in English
+     * until the template was published and worded in Italian.
+     */
+    private const TEMPLATE_ENGLISH = ['having trouble clicking', 'Regards,', 'All rights reserved', 'Hello!', 'Whoops!'];
 
     private Tenant $tenant;
 
@@ -166,6 +174,24 @@ class RenderingTest extends TestCase
         if ($message->actionUrl !== null) {
             $this->assertStringContainsString($message->actionUrl, $html);
         }
+
+        $this->assertTemplateSpeaksItalian($message);
+    }
+
+    /**
+     * The template's own words, with none of them set by the notification:
+     * the greeting and salutation it falls back to, the line under the
+     * button and the footer.
+     */
+    public function test_the_template_falls_back_to_italian()
+    {
+        $message = (new MailMessage)->line('Prova.')->action('Apri', 'https://example.test/prova');
+
+        $this->assertStringContainsString('Ciao!', (string) $message->render());
+        $this->assertStringContainsString('Ops!', (string) (clone $message)->error()->render());
+        $this->assertStringContainsString('A presto,<br>', (string) $message->render());
+        $this->assertTemplateSpeaksItalian($message);
+        $this->assertTemplateSpeaksItalian((clone $message)->error());
     }
 
     /**
@@ -193,6 +219,35 @@ class RenderingTest extends TestCase
 
         $this->assertSame(url('/manage/shifts'), $notification->toWebPush($this->recipient->fresh())->toArray()['data']['url']);
         $this->assertSame(url('/manage/shifts'), $notification->toMail($this->recipient->fresh())->actionUrl);
+    }
+
+    /**
+     * Both parts of the email, as the mail channel builds them: the HTML and
+     * the plain text that some clients show instead. Volunteers read them on
+     * a phone, so the line under the button says to tap the link.
+     */
+    private function assertTemplateSpeaksItalian(MailMessage $message): void
+    {
+        $parts = [
+            'html' => (string) $message->render(),
+            'text' => (string) app(Markdown::class)->renderText($message->markdown, $message->data()),
+        ];
+
+        foreach ($parts as $part => $rendered) {
+            if ($message->actionText !== null) {
+                $this->assertStringContainsString(
+                    "Se il pulsante «{$message->actionText}» non funziona, tocca questo link oppure copialo e incollalo nel browser:",
+                    $rendered,
+                    "The {$part} part has no Italian line under the button.",
+                );
+            }
+
+            $this->assertStringContainsString('Tutti i diritti riservati.', $rendered, "The {$part} part has no Italian footer.");
+
+            foreach (self::TEMPLATE_ENGLISH as $english) {
+                $this->assertStringNotContainsString($english, $rendered, "The {$part} part still says «{$english}».");
+            }
+        }
     }
 
     private function make(string $class, bool $withNotes = true): Notification
