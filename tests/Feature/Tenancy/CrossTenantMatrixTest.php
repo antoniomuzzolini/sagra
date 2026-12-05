@@ -55,7 +55,7 @@ class CrossTenantMatrixTest extends TestCase
                 'name' => 'Sagra rinominata',
                 'phases' => [['type' => 'service', 'starts_on' => $t['day'], 'ends_on' => $t['day']]],
             ], 'organizer'],
-            'DELETE events/{event}' => ['delete', 'events/{event}', $none, 'organizer'],
+            'DELETE events/{event}' => ['delete', 'events/{spareEvent}', $none, 'organizer'],
             'POST events/{event}/areas' => ['post', 'events/{event}/areas', fn (array $t) => ['name' => 'Bar', 'family' => 'food_service'], 'organizer'],
             'PUT events/{event}/modules' => ['put', 'events/{event}/modules', fn (array $t) => ['modules' => ['shifts']], 'organizer'],
             'POST events/{event}/replicate' => ['post', 'events/{event}/replicate', fn (array $t) => ['name' => 'Sagra replicata', 'starts_on' => '2030-07-01'], 'organizer'],

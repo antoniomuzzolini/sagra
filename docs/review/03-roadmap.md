@@ -2457,8 +2457,8 @@ non porta migrazioni.
     `FlashMessages` tolto dal layout.
 
 *Completato quando*
-- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
-  del commit.
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `158fe42` sono verdi tutti e 5 i job.
 - **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione.
 
 *Deviazioni dal piano*
@@ -2494,8 +2494,113 @@ non porta migrazioni.
 - *Test:* si invertono i tre test bug di `DomainErrorsTest`; un test Vitest
   mostra l'errore globale.
 
-**1.3 — Cancellazione dell'evento protetta** · D33 · Dipende da: 0.10, 1.2 ·
-Decisione: D33, D35 · Stima: 0,5 giorni
+**1.3 — Cancellazione dell'evento protetta ✔ fatto (5/12/2026)** · D33 ·
+Dipende da: 0.10, 1.2 · Decisione: D33, D35 · Stima: 0,5 giorni
+
+**Esito.** Un evento con ordini o forniture non si cancella più: si riceve un
+errore che dice perché. Un evento senza ordini né forniture si cancella come
+prima, e la conferma dice cosa porta via. La suite passa da 1222 a 1230 test
+e Vitest da 81 a 84. C'è una migrazione correttiva.
+
+*Codice*
+- **Il rifiuto lo danno i moduli, non il core.**
+  - `OrdersServiceProvider` e `SuppliesServiceProvider` ascoltano
+    `Event::deleting`. Se l'evento ha ordini o forniture lanciano una
+    `DomainRuleException`, che l'1.2 trasforma in un errore sulla chiave
+    `domain`: «L'evento «Sagra 2027» ha già 3 ordini, cioè un incasso: per
+    questo non si può eliminare.» e «… ha già 2 forniture, cioè delle spese:
+    …».
+  - Il controllo non guarda il flag del modulo. Spegnere un modulo nasconde i
+    dati ma non li cancella, quindi un evento con il modulo spento resta
+    protetto.
+  - Gli allegati appartengono a una fornitura, quindi basta contare le
+    forniture.
+  - I due provider stanno in `bootstrap/providers.php` e nella mappa dei
+    moduli (`Tests\Feature\Architecture\Modules`): il core non nomina
+    nessuna classe di modulo, e `CoreModuleBoundaryTest` resta com'era.
+- **L'ultima difesa è nel database.** La migrazione
+  `2026_12_05_000001_restrict_deleting_events_with_orders_or_supplies` porta
+  `orders.event_id` e `supplies.event_id` da `cascadeOnDelete` a
+  `restrictOnDelete`. Il `down` le riporta a `cascadeOnDelete`. Provata su
+  PostgreSQL avanti, indietro e di nuovo avanti.
+- **La conferma dice cosa si cancella davvero.**
+  - `EventController::show` passa `event.deletes`, con il numero di turni,
+    iscrizioni e responsabili (persone distinte) dell'evento.
+  - `Events/Show.vue` costruisce il messaggio: le fasi, N aree, N turni, N
+    iscrizioni (disponibilità e assegnazioni) e N responsabili, insieme al
+    listino e alle casse; non si può annullare; un evento con ordini o
+    forniture invece non si elimina.
+  - Se il server rifiuta, l'errore compare nell'area messaggi del layout
+    (1.2).
+
+*Test invertiti*
+- `EventDeletionTest::test_bug_d33_deleting_an_event_wipes_orders_and_orphans_invoices`
+  → `test_an_event_with_orders_and_invoices_is_not_deleted`. Ora l'evento,
+  gli ordini, la fornitura, la riga dell'allegato e il file su disco restano,
+  e la risposta torna alla pagina con l'errore `domain`.
+
+*Test nuovi*
+- In `EventDeletionTest`:
+  - un evento con un ordine e il modulo spento è rifiutato, con il messaggio
+    al singolare;
+  - un evento con sole forniture è rifiutato;
+  - il messaggio conta gli ordini (3) e dice «una fornitura» al singolare;
+  - un evento senza ordini né forniture si cancella con fasi, aree,
+    sotto-aree, turni, iscrizioni, responsabili, listino e casse. Un altro
+    evento conserva i suoi, compresi i suoi ordini e le sue forniture;
+  - la pagina dell'evento conta turni, iscrizioni e responsabili del solo
+    evento, e conta una volta sola un responsabile con due aree;
+  - le chiavi esterne rifiutano da sole: una cancellazione di massa salta gli
+    eventi del modello, e la query che fallisce è l'ultima azione (§4). Un
+    test per gli ordini e uno per le forniture.
+- Vitest, `Events/Show.test.ts`: il messaggio di conferma con i numeri e
+  l'avviso su ordini e forniture, il singolare, e nessuna richiesta se la
+  conferma è annullata.
+- Fixture cross-tenant: `TwoTenants` ha uno `spareEvent` vuoto. Il controllo
+  positivo di `DELETE events/{event}` lo usa, perché l'evento del fixture ha
+  ordini e forniture.
+
+*Verifiche.* 18 mutazioni, tutte uccise. Una era sopravvissuta al primo giro:
+le forniture contate su tutti gli eventi. Nel test dell'evento cancellabile
+l'altro evento non aveva né ordini né forniture; ora li ha, e lo stesso test
+uccide anche la mutazione gemella sugli ordini.
+
+Le altre:
+- un provider non registrato (una per modulo);
+- il controllo degli ordini solo con il modulo acceso;
+- il listener che annulla in silenzio (`return false`) invece di lanciare;
+- il singolare sbagliato, per ordini e per forniture;
+- una FK lasciata a `cascadeOnDelete` (una per tabella);
+- i conteggi della conferma su tutti gli eventi (turni, iscrizioni), i
+  responsabili non distinti, i conteggi tolti;
+- nel componente: la conferma ignorata, le iscrizioni tolte dal messaggio,
+  il singolare sbagliato, l'avviso su ordini e forniture tolto.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
+  del commit.
+- **Un evento vuoto resta cancellabile: fatto**, con il test dello scheletro.
+- **Deploy e `/up`: da fare (maintainer).** Il deploy porta una migrazione:
+  `php artisan migrate`, poi `/up`. La produzione è vuota (S.1), quindi
+  nessun evento con ordini da correggere.
+
+*Deviazioni dal piano*
+1. **Il rifiuto sta nei moduli, non in `EventController`.** Il piano diceva
+   solo «rifiuto con un errore di validazione». Contare ordini e forniture dal
+   controller avrebbe fatto nominare al core due classi di modulo, contro
+   ADR-006 e `CoreModuleBoundaryTest`. Un listener su `Event::deleting` in un
+   provider per modulo tiene la dipendenza nel verso giusto, senza introdurre
+   ancora il contratto `ModuleDefinition`.
+2. **Se l'evento ha sia ordini sia forniture, il messaggio ne nomina uno
+   solo**, quello del primo provider registrato (gli ordini). Basta per dire
+   perché l'evento resta; unire i due messaggi richiederebbe un registro
+   comune.
+3. **La conferma conta solo i dati del core** (aree, turni, iscrizioni,
+   responsabili). Listino e casse sono nominati senza numeri, per la stessa
+   ragione della deviazione 1.
+
+**Il piano originale**
+
 - *Cosa:*
   - rifiuto con un errore di validazione se l'evento ha ordini, forniture o
     allegati;

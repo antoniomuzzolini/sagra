@@ -86,6 +86,9 @@ trait TwoTenants
         $till->products()->attach($product);
         // A till with orders can't be deleted (step 1.1): deleting goes here.
         $spareTill = Till::factory()->create(['event_id' => $event->id, 'area_id' => $area->id, 'name' => "Cassa di riserva {$marker}"]);
+        // An event with orders or supplies can't be deleted (step 1.3):
+        // deleting goes to an edition with nothing in it.
+        $spareEvent = Event::factory()->create(['tenant_id' => $tenant->id, 'name' => "Edizione vuota {$marker}"]);
         $order = Order::factory()->create(['event_id' => $event->id, 'till_id' => $till->id, 'notes' => "Ordine {$marker}", 'created_by' => $organizer->id]);
         $item = OrderItem::create([
             'tenant_id' => $tenant->id,
@@ -114,7 +117,7 @@ trait TwoTenants
 
         return compact(
             'tenant', 'organizer', 'manager', 'volunteer', 'candidate', 'event', 'area', 'subArea', 'managerRole',
-            'shift', 'signup', 'pending', 'product', 'till', 'spareTill', 'order', 'item', 'supplier', 'supply', 'attachment',
+            'shift', 'signup', 'pending', 'product', 'till', 'spareTill', 'spareEvent', 'order', 'item', 'supplier', 'supply', 'attachment',
         ) + ['marker' => $marker, 'day' => $day->toDateString()];
     }
 

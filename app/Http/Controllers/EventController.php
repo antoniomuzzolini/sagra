@@ -7,6 +7,8 @@ use App\Enums\PhaseType;
 use App\Enums\Role;
 use App\Models\Event;
 use App\Models\PersonRole;
+use App\Models\Shift;
+use App\Models\ShiftSignup;
 use App\Support\ShiftSchedule;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -97,6 +99,7 @@ class EventController extends Controller
                 ]),
                 'areas' => $event->areas->map(fn ($area) => ['id' => $area->id, 'name' => $area->name]),
                 'enabledModules' => $event->enabledModules(),
+                'deletes' => $this->whatDeletionTakes($event),
             ],
             // The catalogue of switchable modules (D21). Deliberately not
             // named "modules": that's the shared prop holding the *enabled*
@@ -142,6 +145,11 @@ class EventController extends Controller
         return back();
     }
 
+    /**
+     * Deleting an event takes its areas, shifts, signups and responsabili
+     * with it. An event with orders or supplies is refused by their modules
+     * (D33), with a domain error.
+     */
     public function destroy(Request $request, Event $event): RedirectResponse
     {
         $this->authorizeTenant($request, $event);
@@ -149,6 +157,22 @@ class EventController extends Controller
         $event->delete();
 
         return redirect()->route('events.index');
+    }
+
+    /**
+     * What deleting the event takes with it, for the confirmation (D33).
+     *
+     * @return array{shifts: int, signups: int, managers: int}
+     */
+    private function whatDeletionTakes(Event $event): array
+    {
+        $shifts = Shift::query()->whereIn('area_id', $event->areas()->select('id'));
+
+        return [
+            'shifts' => (clone $shifts)->count(),
+            'signups' => ShiftSignup::query()->whereIn('shift_id', $shifts->select('id'))->count(),
+            'managers' => PersonRole::query()->where('event_id', $event->id)->distinct()->count('person_id'),
+        ];
     }
 
     /**

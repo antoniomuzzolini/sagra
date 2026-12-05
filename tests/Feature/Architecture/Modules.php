@@ -18,6 +18,8 @@ use App\Models\Supplier;
 use App\Models\Supply;
 use App\Models\SupplyAttachment;
 use App\Models\Till;
+use App\Providers\OrdersServiceProvider;
+use App\Providers\SuppliesServiceProvider;
 
 /**
  * Which code belongs to which module (ADR-006, D42). There is no module
@@ -42,6 +44,7 @@ final class Modules
             SupplyController::class,
             SupplyAttachmentController::class,
             ReportOrphanedAttachments::class,
+            SuppliesServiceProvider::class,
         ],
         'orders' => [
             Order::class,
@@ -52,6 +55,7 @@ final class Modules
             OrderController::class,
             ProductController::class,
             TillController::class,
+            OrdersServiceProvider::class,
         ],
     ];
 
