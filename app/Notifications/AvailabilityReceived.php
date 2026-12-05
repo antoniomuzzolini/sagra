@@ -13,7 +13,8 @@ use NotificationChannels\WebPush\WebPushMessage;
 
 /**
  * Tells the area managers someone volunteered for one of their
- * shifts, so they can confirm it while the intention is fresh.
+ * shifts, so they can confirm it while the intention is fresh. The link
+ * opens Gestione turni, where confirming happens (ADR-009).
  */
 class AvailabilityReceived extends Notification implements ShouldQueue
 {
@@ -34,7 +35,7 @@ class AvailabilityReceived extends Notification implements ShouldQueue
         return (new WebPushMessage)
             ->title("{$this->volunteer->name} si è offerto")
             ->body("{$this->shift->area->name}, {$this->when()} — tocca per confermare")
-            ->data(['url' => route('volunteer.home')]);
+            ->data(['url' => route('manage.shifts')]);
     }
 
     public function toMail(object $notifiable): MailMessage
@@ -43,7 +44,7 @@ class AvailabilityReceived extends Notification implements ShouldQueue
             ->subject("Nuova disponibilità per {$this->shift->area->name}")
             ->greeting("Ciao {$notifiable->name}!")
             ->line("{$this->volunteer->name} si è offerto per il turno di {$this->shift->area->name} di {$this->when()}.")
-            ->action('Vai a confermare', route('volunteer.home'))
+            ->action('Vai a confermare', route('manage.shifts'))
             ->salutation("A presto,\n{$this->shift->area->event->name}");
     }
 

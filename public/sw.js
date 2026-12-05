@@ -22,10 +22,12 @@ self.addEventListener('notificationclick', (event) => {
     event.notification.close();
     const url = (event.notification.data && event.notification.data.url) || '/me';
 
+    // A window already on the notification's page comes to the front;
+    // otherwise the page opens. The link may be absolute or a path.
     event.waitUntil(
         clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
             for (const client of windows) {
-                if (client.url.includes('/me') && 'focus' in client) {
+                if (new URL(client.url).pathname === new URL(url, client.url).pathname && 'focus' in client) {
                     return client.focus();
                 }
             }

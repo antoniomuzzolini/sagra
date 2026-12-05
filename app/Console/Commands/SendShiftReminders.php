@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Enums\Module;
 use App\Enums\SignupStatus;
 use App\Models\ShiftSignup;
 use App\Notifications\ShiftReminder;
@@ -26,7 +27,11 @@ class SendShiftReminders extends Command
                 ->whereNotNull('email')
                 ->orWhereHas('pushSubscriptions'))
             ->with(['shift.area.event', 'person'])
-            ->get();
+            ->get()
+            // An edition with the shifts module off says nothing (D24). The
+            // signup keeps reminded_at empty: switched back on in time, it
+            // gets its reminder.
+            ->filter(fn (ShiftSignup $signup) => $signup->shift->area->event->hasModule(Module::Shifts));
 
         foreach ($signups as $signup) {
             $signup->person->notify(new ShiftReminder($signup->shift));

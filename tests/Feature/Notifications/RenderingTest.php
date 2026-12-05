@@ -69,8 +69,8 @@ class RenderingTest extends TestCase
                 ["Confermato: Cucina, {$when}", ["Sei confermato per il turno di Cucina di {$when}."], 'I tuoi turni', '/me', [], self::SALUTATION],
             ],
             'AvailabilityReceived' => ['AvailabilityReceived',
-                ['Giulia si è offerto', "Cucina, {$when} — tocca per confermare", null],
-                ['Nuova disponibilità per Cucina', ["Giulia si è offerto per il turno di Cucina di {$when}."], 'Vai a confermare', null, [], self::SALUTATION],
+                ['Giulia si è offerto', "Cucina, {$when} — tocca per confermare", '/manage/shifts'],
+                ['Nuova disponibilità per Cucina', ["Giulia si è offerto per il turno di Cucina di {$when}."], 'Vai a confermare', '/manage/shifts', [], self::SALUTATION],
             ],
             'MagicLinkRecovery' => ['MagicLinkRecovery',
                 null,
@@ -93,8 +93,8 @@ class RenderingTest extends TestCase
                 ['Promemoria turno: Cucina, sabato 10 luglio', ["Ti ricordiamo il tuo turno di domani in Cucina: {$when}."], null, null, [], self::SALUTATION],
             ],
             'SubstitutionRequested' => ['SubstitutionRequested',
-                ['Giulia cerca un sostituto', "Cucina, {$when}", null],
-                ['Richiesta di sostituzione in Cucina', ["Giulia non può più coprire il turno di Cucina di {$when} e cerca un sostituto."], 'Vai al turno', null, [], self::SALUTATION],
+                ['Giulia cerca un sostituto', "Cucina, {$when}", '/manage/shifts'],
+                ['Richiesta di sostituzione in Cucina', ["Giulia non può più coprire il turno di Cucina di {$when} e cerca un sostituto."], 'Vai al turno', '/manage/shifts', [], self::SALUTATION],
             ],
             'TestNotification' => ['TestNotification',
                 ['Le notifiche funzionano! 🎉', 'Questa è una notifica di prova.', '/dashboard'],
@@ -161,18 +161,19 @@ class RenderingTest extends TestCase
     }
 
     /**
-     * The notifications for whoever runs the area point at the volunteer's
+     * Was test_bug_adr009_management_notifications_link_to_me: the
+     * notifications for whoever runs the area pointed at the volunteer's
      * page, while moderation lives in /manage/shifts.
      *
      * @see docs/review/03-roadmap.md step 1.6
      */
     #[DataProvider('managementNotifications')]
-    public function test_bug_adr009_management_notifications_link_to_me(string $class)
+    public function test_management_notifications_link_to_gestione_turni(string $class)
     {
         $notification = $this->make($class);
 
-        $this->assertSame(url('/me'), $notification->toWebPush($this->recipient->fresh())->toArray()['data']['url']);
-        $this->assertSame(url('/me'), $notification->toMail($this->recipient->fresh())->actionUrl);
+        $this->assertSame(url('/manage/shifts'), $notification->toWebPush($this->recipient->fresh())->toArray()['data']['url']);
+        $this->assertSame(url('/manage/shifts'), $notification->toMail($this->recipient->fresh())->actionUrl);
     }
 
     private function make(string $class, bool $withNotes = true): Notification

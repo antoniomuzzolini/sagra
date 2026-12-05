@@ -8,6 +8,7 @@ import source from '../../public/sw.js?raw';
  * (ADR-009). The worker runs against fake `self` and `clients`.
  *
  * @see docs/review/03-roadmap.md step 0.7
+ * @see docs/review/03-roadmap.md step 1.6
  */
 
 type Listener = (event: any) => void;
@@ -140,15 +141,35 @@ describe('notificationclick', () => {
         expect(worker.opened).toEqual(['/me']);
     });
 
-    // A tap on a moderation notification lands on the volunteer's page if
-    // it's open, not on /manage/shifts. Step 1.6 opens the notification's
-    // link.
-    it('test_bug_adr009_notification_click_focuses_me_regardless_of_url', async () => {
+    // Was test_bug_adr009_notification_click_focuses_me_regardless_of_url:
+    // a tap on a moderation notification landed on the volunteer's page if
+    // it was open, not on /manage/shifts (step 1.6).
+    it("opens the notification's page even when /me is open", async () => {
         const worker = loadWorker(['/me']);
 
         await worker.dispatch('notificationclick', clickEvent('/manage/shifts'));
 
-        expect(worker.focused).toEqual(['/me']);
+        expect(worker.focused).toEqual([]);
+        expect(worker.opened).toEqual(['/manage/shifts']);
+    });
+
+    // The server sends absolute links (url('/manage/shifts')).
+    it('focuses the window on the same page when the link is absolute', async () => {
+        const worker = loadWorker(['/me', '/manage/shifts']);
+
+        await worker.dispatch('notificationclick', clickEvent('https://fieste.test/manage/shifts'));
+
+        expect(worker.focused).toEqual(['/manage/shifts']);
         expect(worker.opened).toEqual([]);
+    });
+
+    // Only the same page counts: /me is not /members.
+    it('does not take a page that merely starts the same for it', async () => {
+        const worker = loadWorker(['/members']);
+
+        await worker.dispatch('notificationclick', clickEvent('/me'));
+
+        expect(worker.focused).toEqual([]);
+        expect(worker.opened).toEqual(['/me']);
     });
 });

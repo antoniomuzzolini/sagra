@@ -34,7 +34,7 @@ class SubstitutionRequested extends Notification implements ShouldQueue
         return (new WebPushMessage)
             ->title("{$this->volunteer->name} cerca un sostituto")
             ->body("{$this->shift->area->name}, {$this->when()}")
-            ->data(['url' => route('volunteer.home')]);
+            ->data(['url' => route('manage.shifts')]);
     }
 
     public function toMail(object $notifiable): MailMessage
@@ -43,7 +43,7 @@ class SubstitutionRequested extends Notification implements ShouldQueue
             ->subject("Richiesta di sostituzione in {$this->shift->area->name}")
             ->greeting("Ciao {$notifiable->name}!")
             ->line("{$this->volunteer->name} non può più coprire il turno di {$this->shift->area->name} di {$this->when()} e cerca un sostituto.")
-            ->action('Vai al turno', route('volunteer.home'))
+            ->action('Vai al turno', route('manage.shifts'))
             ->salutation("A presto,\n{$this->shift->area->event->name}");
     }
 

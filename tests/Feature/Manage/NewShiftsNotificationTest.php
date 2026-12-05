@@ -191,13 +191,14 @@ class NewShiftsNotificationTest extends TestCase
     }
 
     /**
-     * An edition with the shifts module off (a cash-desk-only event) still
-     * nudges the area's volunteers: D24 wants the flag to silence it.
+     * Was test_bug_adr006_new_shifts_ignore_the_shifts_module: an edition
+     * with the shifts module off (a cash-desk-only event) still nudged the
+     * area's volunteers. D24 wants the flag to silence it.
      *
      * @see docs/review/03-roadmap.md step 1.6
      */
     #[DataProvider('entries')]
-    public function test_bug_adr006_new_shifts_ignore_the_shifts_module(string $who, string $route)
+    public function test_new_shifts_skip_an_edition_with_the_shifts_module_off(string $who, string $route)
     {
         $this->enter($who, $route);
         Notification::fake();
@@ -206,6 +207,8 @@ class NewShiftsNotificationTest extends TestCase
 
         $this->createShift();
 
-        Notification::assertSentTo($volunteer, NewShiftsAvailable::class);
+        // The shift is there; only the nudge is silent.
+        $this->assertSame(1, $this->area->shifts()->where('starts_at', '>=', now())->count());
+        Notification::assertNotSentTo($volunteer, NewShiftsAvailable::class);
     }
 }

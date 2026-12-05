@@ -2835,8 +2835,8 @@ Nessuna migrazione.
   quindi il `trim()` è stato tolto dal codice.
 
 *Completato quando*
-- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
-  del commit.
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `51c6fd2` sono verdi tutti e 5 i job.
 - **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione.
 
 *Deviazioni dal piano*
@@ -2859,8 +2859,75 @@ Nessuna migrazione.
   `test_organizer_regeneration_still_kills_sessions` e
   `test_forgot_password_ignores_case_and_spaces` restano verdi.
 
-**1.6 — Notifiche coerenti con il modulo e con le pagine** · D24, ADR-009 ·
-Dipende da: 0.6, 0.7 · Decisione: D24 · Stima: 0,5 giorni
+**1.6 — Notifiche coerenti con il modulo e con le pagine ✔ fatto
+(5/12/2026)** · D24, ADR-009 · Dipende da: 0.6, 0.7 · Decisione: D24 ·
+Stima: 0,5 giorni
+
+**Esito.** Un'edizione con i turni spenti non manda più promemoria né «nuovi
+turni». Le notifiche per chi gestisce l'area portano a Gestione turni. Un
+tocco sulla notifica apre la sua pagina, o la mette in primo piano se è già
+aperta. La suite passa da 1255 a 1256 test e Vitest da 86 a 88. Nessuna
+migrazione.
+
+*Codice*
+- **`shifts:send-reminders`** filtra le iscrizioni con
+  `Event::hasModule(Module::Shifts)`, che conosce i default. Un'iscrizione
+  saltata resta senza `reminded_at`: se il modulo torna acceso in tempo, il
+  promemoria parte.
+- **`NewShiftsNotifier`** non fa nulla se l'evento dell'area ha i turni
+  spenti. Il turno viene creato lo stesso.
+- **`AvailabilityReceived` e `SubstitutionRequested`** linkano
+  `route('manage.shifts')`, nel push e nel pulsante dell'email.
+- **`public/sw.js`:** al tocco cerca una finestra il cui percorso coincide
+  con quello del link, risolto rispetto alla finestra (il server manda URL
+  assoluti), e la mette a fuoco; altrimenti apre il link. Prima metteva a
+  fuoco qualunque finestra con «/me» nell'URL.
+
+*Test invertiti*
+- `ShiftReminderTest::test_bug_adr006_reminders_ignore_the_shifts_module` →
+  `test_reminders_skip_an_edition_with_the_shifts_module_off`: nessun invio,
+  `reminded_at` vuoto; riacceso il modulo, il promemoria parte.
+- `NewShiftsNotificationTest::test_bug_adr006_new_shifts_ignore_the_shifts_module`
+  → `test_new_shifts_skip_an_edition_with_the_shifts_module_off`, sui tre
+  ingressi: il turno c'è, l'avviso no.
+- `RenderingTest::test_bug_adr009_management_notifications_link_to_me` →
+  `test_management_notifications_link_to_gestione_turni`. Nel provider le due
+  notifiche hanno `/manage/shifts` sia nel push sia nell'email, dove prima
+  c'era `null`.
+- `sw.test.ts`, `test_bug_adr009_notification_click_focuses_me_regardless_of_url`
+  → «opens the notification's page even when /me is open».
+
+*Test nuovi*
+- `test_reminders_go_for_an_edition_with_the_default_modules`:
+  `enabled_modules` nullo vuol dire turni accesi.
+- `sw.test.ts`: con un link assoluto mette a fuoco la finestra sulla stessa
+  pagina; `/members` non vale come `/me`.
+
+*Verifiche.* 10 mutazioni, tutte uccise:
+- promemoria senza il filtro, o con `enabled_modules` nullo letto come
+  spento;
+- «nuovi turni» senza il controllo del modulo;
+- ciascuno dei quattro link (push ed email delle due notifiche) rimesso su
+  `/me`;
+- nel service worker: la vecchia regola su «/me», il link non risolto, il
+  confronto per prefisso.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
+  del commit.
+- **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione. Il nuovo
+  `sw.js` arriva ai dispositivi al prossimo aggiornamento del service worker.
+
+*Deviazioni dal piano*
+1. **Si confronta il percorso, non l'URL intero.** Il server manda URL
+   assoluti, quindi un confronto diretto con il percorso della finestra non
+   troverebbe mai la pagina. La query string non conta.
+2. **«Si è liberato un posto» non guarda il flag.** Non è automatica: parte
+   quando una persona lascia un turno. Il piano nominava solo promemoria e
+   «nuovi turni».
+
+**Il piano originale**
+
 - *Cosa:*
   - promemoria e "nuovi turni" saltano gli eventi con `shifts` spento;
   - `AvailabilityReceived` e `SubstitutionRequested` linkano
