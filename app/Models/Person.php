@@ -221,12 +221,13 @@ class Person extends Authenticatable
      * Create a personal access link token (D6: passwordless access).
      *
      * Links are single-use and short-lived (D17): once tapped, the long
-     * remember session takes over. A person has one pending link;
-     * regenerating revokes the previous one and the remember sessions
-     * on every device (kill switch). Returns the plain token, shown
-     * only once to the organizer.
+     * remember session takes over. A person has one pending link, so a new
+     * one revokes the previous. By default it also ends the remember
+     * sessions on every device: the organizer's kill switch. Self-service
+     * recovery passes $endSessions false, as anyone who knows an email can
+     * ask for it (ADR-004). Returns the plain token, shown only once.
      */
-    public function createMagicLink(?DateTimeInterface $expiresAt = null): string
+    public function createMagicLink(?DateTimeInterface $expiresAt = null, bool $endSessions = true): string
     {
         $token = Str::random(48);
 
@@ -237,8 +238,10 @@ class Person extends Authenticatable
             'expires_at' => $expiresAt ?? now()->addDays(7),
         ]);
 
-        $this->setRememberToken(Str::random(60));
-        $this->save();
+        if ($endSessions) {
+            $this->setRememberToken(Str::random(60));
+            $this->save();
+        }
 
         return $token;
     }

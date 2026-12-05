@@ -34,7 +34,9 @@ class RecoveryController extends Controller
         // The response never reveals whether the contact exists.
         foreach ($this->matches($data['contact']) as $person) {
             if ($person->email) {
-                $url = route('magic-link.consume', $person->createMagicLink());
+                // Whoever asks may not be the person: the link goes to their
+                // inbox, and their devices stay signed in (ADR-004).
+                $url = route('magic-link.consume', $person->createMagicLink(endSessions: false));
                 $person->notify(new MagicLinkRecovery($url, $person->tenant->name));
             } else {
                 $person->forceFill(['link_requested_at' => now()])->save();
@@ -53,7 +55,9 @@ class RecoveryController extends Controller
     private function matches(string $contact): Collection
     {
         if (str_contains($contact, '@')) {
-            return Person::query()->where('email', $contact)->get();
+            // Emails are stored lower-case (see Person), and a phone keyboard
+            // capitalizes the first letter. TrimStrings has trimmed it.
+            return Person::query()->where('email', mb_strtolower($contact))->get();
         }
 
         // Phones are stored as typed: compare digits, ignoring formatting

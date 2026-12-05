@@ -2733,8 +2733,8 @@ La transazione dell'Action non ha un test: farla fallire a metà richiede di
 iniettare un errore.
 
 *Completato quando*
-- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
-  del commit.
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `1bf23cb` sono verdi tutti e 5 i job.
 - **Dry-run in produzione: da fare (maintainer).** Dopo il deploy:
   `php artisan migrate`, poi `php artisan people:anonymize-trashed --dry-run`,
   da annotare qui. La produzione è vuota (S.1), quindi il conteggio atteso è
@@ -2794,8 +2794,61 @@ iniettare un errore.
 - *Completato quando:* il dry-run è annotato in produzione, l'esecuzione
   reale avviene dopo la tua conferma e il conteggio residuo è 0.
 
-**1.5 — Recupero accesso e password dimenticata** · ADR-004 · Dipende da: 0.4 ·
-Stima: 3 ore
+**1.5 — Recupero accesso e password dimenticata ✔ fatto (5/12/2026)** ·
+ADR-004 · Dipende da: 0.4 · Stima: 3 ore
+
+**Esito.** Il recupero da `/recover` non disconnette più nessuno, e trova
+l'email anche scritta con la maiuscola. La suite passa da 1254 a 1255 test.
+Nessuna migrazione.
+
+*Codice*
+- **`Person::createMagicLink()`** ha un secondo argomento, `endSessions`,
+  che vale `true` di default. Senza di esso il link sostituisce quello in
+  sospeso ma lascia `remember_token` com'è. La rigenerazione
+  dell'organizzatore, cioè il kill switch, e la creazione di una persona da
+  parte di un responsabile restano come prima.
+- **`RecoveryController`:**
+  - crea il link con `endSessions: false`: chi chiede il recupero può non
+    essere la persona, e il link va comunque nella sua casella;
+  - cerca l'email in minuscolo. Gli spazi li toglie già il middleware
+    `TrimStrings`.
+
+*Test invertiti* (in `RecoveryTest`)
+- `test_bug_adr004_recovery_rotates_remember_token` →
+  `test_recovery_keeps_the_remembered_devices`: il link parte e
+  `remember_token` resta quello.
+- `test_bug_adr004_recovery_is_case_sensitive` →
+  `test_recovery_ignores_case_and_spaces`, con « Maria@Example.com »: il link
+  parte.
+
+*Test nuovi*
+- `test_recovery_replaces_the_pending_link`: dopo il recupero c'è un solo
+  link, e quello di prima non apre più.
+- Restano verdi `test_organizer_regeneration_still_kills_sessions` e
+  `test_forgot_password_ignores_case_and_spaces`.
+
+*Verifiche.* 6 mutazioni:
+- uccise: il recupero con il kill switch; il flag ignorato, che ruota
+  sempre; il flag che non ruota mai; la ricerca senza minuscolo; il vecchio
+  link non revocato;
+- sopravvissuta: il `trim()` tolto. `TrimStrings` lo rendeva superfluo,
+  quindi il `trim()` è stato tolto dal codice.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
+  del commit.
+- **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione.
+
+*Deviazioni dal piano*
+1. **Niente `trim()` nel controller:** l'input arriva già senza spazi
+   (`TrimStrings`), come ha mostrato la mutazione sopravvissuta. Il test con
+   gli spazi resta, e copre il middleware.
+2. **Un argomento di `createMagicLink`, non un metodo nuovo:** i chiamanti
+   sono tre, e il default tiene il comportamento più sicuro, quello del kill
+   switch, per chi non dice nulla.
+
+**Il piano originale**
+
 - *Cosa:*
   - il recupero crea il link senza ruotare `remember_token`;
   - `RecoveryController` normalizza l'email (trim e minuscole) prima della

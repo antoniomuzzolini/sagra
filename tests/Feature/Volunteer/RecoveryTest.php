@@ -76,36 +76,57 @@ class RecoveryTest extends TestCase
     }
 
     /**
-     * Anyone who knows someone's email logs them out of every device: the
-     * recovery link rotates remember_token, like the organizer's kill switch.
+     * Was test_bug_adr004_recovery_rotates_remember_token: anyone who knew
+     * someone's email logged them out of every device, as the recovery link
+     * rotated remember_token like the organizer's kill switch.
      *
      * @see docs/review/03-roadmap.md step 1.5
      */
-    public function test_bug_adr004_recovery_rotates_remember_token()
+    public function test_recovery_keeps_the_remembered_devices()
     {
         Notification::fake();
         $person = Person::factory()->create(['email' => 'maria@example.com', 'remember_token' => 'sessione-ricordata']);
 
         $this->post('/recover', ['contact' => 'maria@example.com']);
 
-        $this->assertNotSame('sessione-ricordata', $person->fresh()->remember_token);
+        Notification::assertSentTo($person, MagicLinkRecovery::class);
+        $this->assertSame('sessione-ricordata', $person->fresh()->remember_token);
     }
 
     /**
-     * Emails are stored lower-case; recovery compares what was typed, so the
-     * capital letter a phone keyboard adds finds nobody.
+     * Was test_bug_adr004_recovery_is_case_sensitive: emails are stored
+     * lower-case, recovery compared what was typed, so the capital letter a
+     * phone keyboard adds found nobody. Spaces around it too.
      *
      * @see docs/review/03-roadmap.md step 1.5
      */
-    public function test_bug_adr004_recovery_is_case_sensitive()
+    public function test_recovery_ignores_case_and_spaces()
     {
         Notification::fake();
         $person = Person::factory()->create(['email' => 'maria@example.com']);
 
-        $this->post('/recover', ['contact' => 'Maria@example.com'])->assertSessionHas('recoveryRequested', true);
+        $this->post('/recover', ['contact' => ' Maria@Example.com '])->assertSessionHas('recoveryRequested', true);
 
-        Notification::assertNothingSent();
-        $this->assertSame(0, $person->magicLinks()->count());
+        Notification::assertSentTo($person, MagicLinkRecovery::class);
+        $this->assertSame(1, $person->magicLinks()->count());
+    }
+
+    /**
+     * A recovery replaces the pending link: one link per person (D17).
+     *
+     * @see docs/review/03-roadmap.md step 1.5
+     */
+    public function test_recovery_replaces_the_pending_link()
+    {
+        Notification::fake();
+        $person = Person::factory()->create(['email' => 'maria@example.com']);
+        $old = $person->createMagicLink();
+
+        $this->post('/recover', ['contact' => 'maria@example.com']);
+
+        $this->assertSame(1, $person->magicLinks()->count());
+        $this->get("/v/{$old}");
+        $this->assertGuest();
     }
 
     /**
