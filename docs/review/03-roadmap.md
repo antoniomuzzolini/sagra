@@ -3972,7 +3972,13 @@ Dipende da: 0.12 · Stima: 2 giorni
 
 *Cosa*
 - togliere i residui dello starter kit;
-- `APP_LOCALE=it` con i file di traduzione;
+- `APP_LOCALE=it` con i file di traduzione. Le pagine di accesso (login,
+  password dimenticata, scelta e conferma della password, registrazione,
+  verifica email) sono già in italiano, testi e messaggi scritti nel codice
+  come nel resto dell'app (5/12/2026), e così l'email di «Password
+  dimenticata?» (`AppServiceProvider`). Restano in inglese i messaggi standard
+  del framework nelle altre pagine (per esempio le impostazioni) e il piè di
+  pagina dei template email di Laravel;
 - Inertia `^2.0`;
 - correggere il `tsconfig` e i circa 80 errori di tipo, poi
   `vue-tsc --noEmit` bloccante in CI.

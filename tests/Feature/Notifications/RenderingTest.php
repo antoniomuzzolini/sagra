@@ -17,6 +17,7 @@ use App\Notifications\ShiftReminder;
 use App\Notifications\SignInWithPassword;
 use App\Notifications\SubstitutionRequested;
 use App\Notifications\TestNotification;
+use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\Notification;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -38,6 +39,8 @@ class RenderingTest extends TestCase
     private const SALUTATION = "A presto,\nSagra della Polenta";
 
     private const RECOVERY_URL = 'https://example.test/m/abc';
+
+    private const RESET_TOKEN = 'reset-token';
 
     private Tenant $tenant;
 
@@ -81,6 +84,12 @@ class RenderingTest extends TestCase
             'NewShiftsAvailable' => ['NewShiftsAvailable',
                 ['Nuovi turni in Cucina!', "Dai un'occhiata e prenotati.", '/me'],
                 ['Nuovi turni in Cucina', ['Sono usciti nuovi turni per Cucina (Sagra della Polenta).'], 'Prenotati', '/me', [], self::SALUTATION],
+            ],
+            // Laravel's own class, worded in AppServiceProvider. The link
+            // carries the token only, never the email (S.2b).
+            'ResetPassword' => ['ResetPassword',
+                null,
+                ['Scegli una nuova password', ['Hai chiesto di cambiare la password del tuo account: tocca il pulsante per sceglierne una nuova.'], 'Scegli la password', '/reset-password/'.self::RESET_TOKEN, ["Il link vale un'ora: se scade, chiedine uno nuovo dalla pagina di accesso.", "Se non l'hai chiesto tu, puoi ignorare questa email: la tua password non cambia."], "A presto,\nPro Loco"],
             ],
             'SeatFreed' => ['SeatFreed',
                 ['Si è liberato un posto!', "Cucina, {$when} — Ci sei?", '/me'],
@@ -207,6 +216,7 @@ class RenderingTest extends TestCase
             'AvailabilityReceived' => new AvailabilityReceived($volunteer->fresh(), $shift),
             'MagicLinkRecovery' => new MagicLinkRecovery(self::RECOVERY_URL, $this->tenant->name),
             'NewShiftsAvailable' => new NewShiftsAvailable($area),
+            'ResetPassword' => new ResetPassword(self::RESET_TOKEN),
             'SeatFreed' => new SeatFreed($shift),
             'ShiftCancelled' => ShiftCancelled::of($shift),
             'SignInWithPassword' => new SignInWithPassword($this->tenant->name),
