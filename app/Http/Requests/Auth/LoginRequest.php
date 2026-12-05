@@ -45,6 +45,18 @@ class LoginRequest extends FormRequest
     }
 
     /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'email.required' => 'Scrivi la tua email.',
+            'email.email' => 'L\'indirizzo email non è valido.',
+            'password.required' => 'Scrivi la password.',
+        ];
+    }
+
+    /**
      * Attempt to authenticate the request's credentials.
      *
      * @throws ValidationException
@@ -65,7 +77,7 @@ class LoginRequest extends FormRequest
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([
-                'email' => trans('auth.failed'),
+                'email' => 'Email o password non corrette.',
             ]);
         }
 
@@ -86,12 +98,10 @@ class LoginRequest extends FormRequest
         event(new Lockout($this));
 
         $seconds = RateLimiter::availableIn($this->throttleKey());
+        $wait = $seconds > 1 ? "{$seconds} secondi" : 'un secondo';
 
         throw ValidationException::withMessages([
-            'email' => trans('auth.throttle', [
-                'seconds' => $seconds,
-                'minutes' => ceil($seconds / 60),
-            ]),
+            'email' => "Troppi tentativi di accesso. Riprova tra {$wait}.",
         ]);
     }
 

@@ -36,6 +36,9 @@ class PasswordResetLinkController extends Controller
     {
         $request->validate([
             'email' => 'required|email',
+        ], [
+            'email.required' => 'Scrivi la tua email.',
+            'email.email' => 'L\'indirizzo email non è valido.',
         ]);
 
         $person = Person::query()
@@ -52,6 +55,6 @@ class PasswordResetLinkController extends Controller
             $person->notify(new ResetPassword($person->createPasswordToken()));
         }
 
-        return back()->with('status', __('A reset link will be sent if the account exists.'));
+        return back()->with('status', 'Se l\'email appartiene a un account, riceverai a breve un link per scegliere una nuova password.');
     }
 }

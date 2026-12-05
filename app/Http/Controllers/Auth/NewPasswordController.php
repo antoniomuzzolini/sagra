@@ -39,6 +39,10 @@ class NewPasswordController extends Controller
         $request->validate([
             'token' => 'required|string',
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
+        ], [
+            'password.required' => 'Scegli una password.',
+            'password.confirmed' => 'Le due password non coincidono.',
+            'password.min' => 'La password deve avere almeno :min caratteri.',
         ]);
 
         $token = PasswordToken::findValid($request->token);
@@ -68,6 +72,6 @@ class NewPasswordController extends Controller
 
         event(new PasswordReset($person));
 
-        return to_route('login')->with('status', __('passwords.reset'));
+        return to_route('login')->with('status', 'Password salvata: ora entra con la tua email e la password che hai scelto.');
     }
 }

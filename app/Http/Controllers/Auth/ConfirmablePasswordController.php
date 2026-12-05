@@ -31,7 +31,7 @@ class ConfirmablePasswordController extends Controller
 
         if (! $hash || ! Hash::check((string) $request->password, $hash)) {
             throw ValidationException::withMessages([
-                'password' => __('auth.password'),
+                'password' => 'La password non è corretta.',
             ]);
         }
 

@@ -40,7 +40,18 @@ class RegisteredUserController extends Controller
             'email' => 'required|string|lowercase|email|max:255|unique:people,email',
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
         ], [
+            'name.required' => 'Scrivi il tuo nome.',
+            'name.max' => 'Il nome può avere al massimo :max caratteri.',
             'association.required' => 'Il nome dell\'associazione è obbligatorio.',
+            'association.max' => 'Il nome dell\'associazione può avere al massimo :max caratteri.',
+            'email.required' => 'Scrivi la tua email.',
+            'email.lowercase' => 'Scrivi l\'email tutta in minuscolo.',
+            'email.email' => 'L\'indirizzo email non è valido.',
+            'email.max' => 'L\'email può avere al massimo :max caratteri.',
+            'email.unique' => 'Questa email è già registrata: se hai già un account, accedi.',
+            'password.required' => 'Scegli una password.',
+            'password.confirmed' => 'Le due password non coincidono.',
+            'password.min' => 'La password deve avere almeno :min caratteri.',
         ]);
 
         // Registering creates the association (tenant) and its organizer —
