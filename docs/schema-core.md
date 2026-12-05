@@ -71,12 +71,11 @@ Minimizzazione GDPR: solo ciò che serve per turni e notifiche.
 | password | string, nullable | D19: chi ha completato la registrazione, un invito account o un reset. Oggi anche un volontario con email, da «password dimenticata» |
 | email_verified_at | timestamp, nullable | D19 |
 | is_organizer | boolean, default false | D19: l'organizzatore è un flag della persona valido per tutta l'associazione, non un ruolo per evento |
-| deleted_at | soft delete | cancellazione GDPR senza rompere lo storico *(D34: l'unico percorso sarà l'anonimizzazione, che svuota i dati e poi fa il soft delete; oggi l'organizzatore cancella anche con il solo soft delete, che conserva i dati. Step 1.4.)* |
+| deleted_at | soft delete | cancellazione GDPR senza rompere lo storico. D34: l'unico percorso è l'anonimizzazione (`App\Actions\ErasePerson`, dallo step 1.4), che svuota i dati e poi fa il soft delete. Le righe cancellate prima, con il solo soft delete, le anonimizza `people:anonymize-trashed`. |
 
 Vincoli: unique parziale `(tenant_id, phone)` e `(tenant_id, email)`
-dove non null. *(Nel codice sono indici unici normali, che contano anche le
-persone cancellate; D34 li sostituisce con indici parziali
-`WHERE deleted_at IS NULL`, step 1.4.)* Il contatto è richiesto
+`WHERE deleted_at IS NULL` (D34, step 1.4): una persona cancellata non
+occupa più un contatto, e due valori nulli non collidono. Il contatto è richiesto
 (validazione) solo per le persone create dall'organizzatore, che deve
 recapitare il link d'accesso; chi si auto-registra via invito (D16) può non
 lasciarne e aggiungerlo poi.

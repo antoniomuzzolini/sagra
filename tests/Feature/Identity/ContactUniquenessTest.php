@@ -116,38 +116,58 @@ class ContactUniquenessTest extends TestCase
     }
 
     /**
-     * The unique index counts deleted rows, the validation does not: the
-     * insert fails. Last action of the test (roadmap §4).
+     * Was test_bug_adr004_readding_a_deleted_phone_is_a_500: the unique
+     * index counted deleted rows, the validation did not, and the insert
+     * failed. Deleting from /people now erases (D34), so the phone is free.
      *
      * @see docs/review/03-roadmap.md step 1.4
      */
-    public function test_bug_adr004_readding_a_deleted_phone_is_a_500()
+    public function test_a_deleted_persons_phone_can_be_added_again()
     {
         $organizer = $this->fixture['organizer'];
         $person = Person::factory()->create(['tenant_id' => $this->tenant->id, 'phone' => self::PHONE]);
         $this->actingAs($organizer)->delete("/people/{$person->id}")->assertRedirect();
         $this->assertSoftDeleted($person);
 
-        $this->actingAs($organizer)->post('/people', ['name' => 'Di nuovo', 'phone' => self::PHONE])->assertStatus(500);
+        $this->actingAs($organizer)->post('/people', ['name' => 'Di nuovo', 'phone' => self::PHONE])->assertSessionHasNoErrors();
+
+        $this->assertSame('Di nuovo', Person::query()->where('tenant_id', $this->tenant->id)->where('phone', self::PHONE)->sole()->name);
     }
 
     /**
-     * settings/profile counts deleted people too (no withoutTrashed): a
-     * deleted person's email stays taken there, while the other entries
-     * reach the insert. Once the indexes are partial (1.4), this is the one
-     * entry that would still refuse it.
+     * Was test_bug_adr004_settings_profile_counts_deleted_people: the
+     * settings counted deleted people (no withoutTrashed), so a deleted
+     * person's email stayed taken there alone.
      *
      * @see docs/review/03-roadmap.md step 1.4
      */
-    public function test_bug_adr004_settings_profile_counts_deleted_people()
+    public function test_settings_profile_ignores_deleted_people()
     {
         $manager = $this->fixture['manager'];
         Person::factory()->create(['tenant_id' => $this->tenant->id, 'email' => self::EMAIL])->delete();
 
         $this->actingAs($manager)->patch('/settings/profile', ['name' => 'Responsabile', 'email' => self::EMAIL])
-            ->assertSessionHasErrors('email');
+            ->assertSessionHasNoErrors();
 
-        $this->assertNotSame(self::EMAIL, $manager->fresh()->email);
+        $this->assertSame(self::EMAIL, $manager->fresh()->email);
+    }
+
+    /**
+     * A row deleted before step 1.4 keeps its contacts until
+     * people:anonymize-trashed runs: the partial indexes let a new person
+     * of the association use them meanwhile, at every entry.
+     *
+     * @see docs/review/03-roadmap.md step 1.4
+     */
+    #[DataProvider('entries')]
+    public function test_a_contact_kept_by_a_deleted_row_is_accepted(string $actor, string $route, Closure $body, string $field, bool $account)
+    {
+        $contact = $field === 'phone' ? self::PHONE : self::EMAIL;
+        Person::factory()->create(['tenant_id' => $this->tenant->id, $field => $contact])->delete();
+
+        $this->submit($actor, $route, $body($this->fixture, $contact))->assertSessionHasNoErrors();
+
+        $this->assertSame(1, Person::query()->where('tenant_id', $this->tenant->id)->where($field, $contact)->count());
     }
 
     /**

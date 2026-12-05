@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\ErasePerson;
 use App\Models\Person;
 use App\Support\PersonRoster;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -60,15 +62,30 @@ class PersonController extends Controller
         return back();
     }
 
-    public function destroy(Request $request, Person $person): RedirectResponse
+    /**
+     * Delete a person: the same erasure as /me/erase (D34). An organizer who
+     * deletes themselves is logged out, as there.
+     */
+    public function destroy(Request $request, Person $person, ErasePerson $erase): RedirectResponse
     {
         $this->authorizeTenant($request, $person);
 
-        $person->magicLinks()->delete();
-        $person->passwordTokens()->delete();
-        $person->delete();
+        $actor = $request->user();
+        $name = $person->name;
 
-        return back();
+        if ($actor->is($person)) {
+            $erase($actor, $actor);
+
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return redirect('/');
+        }
+
+        $erase($actor, $person);
+
+        return back()->with('success', "Hai eliminato {$name}: nome e contatti sono cancellati, i suoi turni passati restano anonimi.");
     }
 
     /**

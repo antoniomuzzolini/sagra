@@ -2577,8 +2577,8 @@ Le altre:
   il singolare sbagliato, l'avviso su ordini e forniture tolto.
 
 *Completato quando*
-- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
-  del commit.
+- **Test verdi in CI e test bug invertiti nello stesso commit: fatto.** Sul
+  commit `4dbca71` sono verdi tutti e 5 i job.
 - **Un evento vuoto resta cancellabile: fatto**, con il test dello scheletro.
 - **Deploy e `/up`: da fare (maintainer).** Il deploy porta una migrazione:
   `php artisan migrate`, poi `/up`. La produzione è vuota (S.1), quindi
@@ -2609,9 +2609,164 @@ Le altre:
   - un messaggio di conferma che dice cosa si cancella davvero.
 - *Test:* si inverte il test bug D33; un evento vuoto resta cancellabile.
 
-**1.4 — Un solo percorso di cancellazione delle persone e indici parziali** ·
-ADR-010, ADR-004 · Dipende da: 0.4, 0.9, 1.2 · Decisione: D23, D34, D35, D41 ·
-Stima: 1 giorno
+**1.4 — Un solo percorso di cancellazione delle persone e indici parziali ✔
+fatto (5/12/2026, dry-run in produzione da fare)** · ADR-010, ADR-004 ·
+Dipende da: 0.4, 0.9, 1.2 · Decisione: D23, D34, D35, D41 · Stima: 1 giorno
+
+**Esito.** Cancellare una persona vuol dire anonimizzarla, da qualunque
+parte la si cancelli. Un contatto lasciato da una riga cancellata non blocca
+più nessuno. La suite passa da 1230 a 1254 test e Vitest da 84 a 86. Ci sono
+una migrazione e un comando da eseguire in produzione (vedi *Completato
+quando*).
+
+*Codice*
+- **`App\Actions\ErasePerson`** (D23, D34), la prima Action del progetto.
+  Riceve l'attore e la persona, e fa nell'ordine:
+  - **controllo d'ingresso:** la persona stessa, o un organizzatore della
+    stessa associazione, altrimenti `AuthorizationException` (403);
+  - **ultimo organizzatore:** `DomainRuleException` «Sei l'unico
+    organizzatore: nomina prima un altro organizzatore.»;
+  - **anonimizzazione in una transazione:** prima raccoglie i turni futuri su
+    cui la persona era *assegnata*, poi chiama `anonymize()`;
+  - **posti liberati:** dopo il commit, per ognuno di quei turni,
+    `SeatFreedNotifier` con l'attore come mittente. Un turno ancora coperto,
+    uno passato o uno per cui la persona si era solo offerta non vengono
+    annunciati.
+- **I tre ingressi passano dall'Action.**
+  - `PersonController::destroy` anonimizza al posto del soft delete, e
+    risponde «Hai eliminato Mario Rossi: nome e contatti sono cancellati, i
+    suoi turni passati restano anonimi.». L'organizzatore che cancella sé
+    stesso viene disconnesso, come da `/me/erase`.
+  - `/me/erase`: il rifiuto dell'ultimo organizzatore è un errore `domain`,
+    che il layout mostra.
+  - Impostazioni: il rifiuto resta sul campo `password` del dialogo, perché è
+    lì che lo si legge.
+  - Chi cancella sé stesso passa all'Action l'istanza autenticata. Così il
+    logout trova il `remember_token` già vuoto e non ne scrive uno nuovo
+    sulla riga anonima.
+- **`Person::anonymize()`** prende i campi da una costante `ERASED`. Su una
+  riga già cancellata non tocca `deleted_at`. Lo scope `withPersonalData`
+  trova le righe in cui almeno uno di quei campi non è ancora svuotato.
+- **Indici parziali.** La migrazione
+  `2026_12_05_000002_make_people_contacts_unique_among_active_people`
+  ricrea `people_tenant_id_phone_unique` e `people_tenant_id_email_unique`
+  con `WHERE deleted_at IS NULL`, con SQL grezzo valido su PostgreSQL e su
+  SQLite. Il `down` torna agli indici pieni, e fallisce se una riga
+  cancellata e una attiva condividono un contatto. Provata avanti, indietro e
+  di nuovo avanti su entrambi i motori.
+- **Impostazioni:** la regola di unicità dell'email ha `withoutTrashed()`,
+  come gli altri ingressi.
+- **`people:anonymize-trashed {--dry-run}`.** Conta le righe cancellate che
+  hanno ancora dati personali. Senza `--dry-run` le anonimizza una per una,
+  ciascuna nella sua transazione, e conserva la data di cancellazione. Toglie
+  anche i turni futuri, i ruoli, i link e le sottoscrizioni push rimasti, e
+  non manda notifiche. È idempotente.
+- **Conferma di `/people`:** dice che nome, contatti e accessi vengono
+  cancellati, che la persona lascia i turni futuri (e che l'area viene
+  avvisata), che i turni passati restano senza nome, e che non si può
+  annullare.
+
+*Prima del cambio.* `ErasureSideEffectsTest` non esisteva, e lo scrive
+questo step. Prima della modifica i quattro test giravano verdi sul codice di
+allora, compreso il test bug sul vecchio `/me/erase`. Con il nuovo percorso il
+test bug fallisce, e si inverte.
+
+*Test invertiti*
+- `ErasureSideEffectsTest::test_bug_adr010_self_erasure_frees_the_seat_silently`
+  → `test_self_erasure_tells_the_area_a_seat_is_free`.
+- `OrganizerDeletePersonTest`:
+  - `test_bug_adr010_organizer_delete_keeps_pii_and_commitments` →
+    `test_organizer_delete_anonymizes_and_frees_the_seat`. Campi svuotati;
+    iscrizione futura, ruolo, push, link e token spariti; l'area avvisata,
+    l'organizzatore che ha agito no; il messaggio di esito;
+  - `test_bug_adr010_the_last_organizer_can_delete_themselves_via_people` →
+    `test_the_last_organizer_cannot_delete_themselves_via_people`.
+- `ContactUniquenessTest`:
+  - `test_bug_adr004_readding_a_deleted_phone_is_a_500` →
+    `test_a_deleted_persons_phone_can_be_added_again`;
+  - `test_bug_adr004_settings_profile_counts_deleted_people` →
+    `test_settings_profile_ignores_deleted_people`.
+
+*Test nuovi*
+- `ErasureSideEffectsTest`: la storia passata resta e conta, sulla riga
+  anonima; il contatto si riusa; né un link di prima né la vecchia password
+  aprono l'account; solo un turno futuro rimasto scoperto viene annunciato.
+- `OrganizerDeletePersonTest`: l'organizzatore che cancella sé stesso da
+  `/people` è anonimizzato e disconnesso, con `remember_token` vuoto e il
+  link di prima inutile; il controllo d'ingresso dell'Action rifiuta un
+  volontario e un organizzatore di un'altra associazione.
+- `ContactUniquenessTest::test_a_contact_kept_by_a_deleted_row_is_accepted`:
+  una riga cancellata alla vecchia maniera, con il contatto ancora sopra, non
+  blocca nessuno dei 12 ingressi.
+- `ErasureTest`: `/people` è il terzo percorso di cancellazione di sé, con la
+  stessa verifica di tutti i campi.
+- `AnonymizeTrashedCommandTest`: il dry-run conta e non cambia nulla;
+  l'esecuzione anonimizza solo la riga cancellata con dati personali,
+  conserva la data di cancellazione, toglie turno futuro, ruolo e push,
+  lascia la storia passata e non tocca né le attive né le già anonime; un
+  secondo giro trova 0; ognuno dei 9 campi, da solo, fa contare la riga.
+- Vitest, `People/Index.test.ts`: il testo della conferma e nessuna
+  richiesta se la si annulla.
+
+*Verifiche.* 23 mutazioni, tutte uccise:
+- `/people`: soft delete nudo, istanza sbagliata per chi cancella sé stesso,
+  niente logout, niente messaggio di esito;
+- Action: senza il controllo dell'ultimo organizzatore, senza annuncio,
+  annuncio a nome della persona cancellata, anche i turni solo offerti,
+  chiunque può cancellare, un organizzatore di qualunque associazione;
+- `anonymize()` che cancella di nuovo una riga già cancellata;
+- lo scope in AND, o senza i campi non nulli;
+- un indice non parziale (telefono, email);
+- impostazioni senza `withoutTrashed`, o con l'errore su `domain`;
+- `/me/erase` sul vecchio percorso;
+- comando: il dry-run che scrive, anche le righe attive, tutte le righe
+  cancellate;
+- nel componente: la conferma ignorata, il vecchio testo.
+
+Per arrivarci, due test sono stati rinforzati:
+- **il collega senza email non riceveva nulla anche con la notifica
+  inviata:** senza canali il fake non la registra. Ora ha un'email;
+- **l'organizzatore non era nel pubblico dell'area:** l'annuncio a nome della
+  persona cancellata sopravviveva. Ora ha lavorato nell'area.
+
+La transazione dell'Action non ha un test: farla fallire a metà richiede di
+iniettare un errore.
+
+*Completato quando*
+- **Test verdi in CI e test bug invertiti nello stesso commit:** vedi il run
+  del commit.
+- **Dry-run in produzione: da fare (maintainer).** Dopo il deploy:
+  `php artisan migrate`, poi `php artisan people:anonymize-trashed --dry-run`,
+  da annotare qui. La produzione è vuota (S.1), quindi il conteggio atteso è
+  0. Se non lo fosse, l'esecuzione reale (`people:anonymize-trashed`) aspetta
+  la tua conferma, e poi un secondo dry-run deve dare 0.
+- **Deploy e `/up`: da fare (maintainer).**
+
+*Deviazioni dal piano*
+1. **`ErasureSideEffectsTest` è nato in questo step**, non prima: il piano lo
+   dava per esistente. Il test bug è stato verificato sul vecchio percorso
+   prima di invertirlo.
+2. **`/me/erase` risponde su `domain`, non più su `erase`.** Nessuna pagina
+   mostrava `erase`, quindi l'organizzatore unico non vedeva il rifiuto; ora
+   lo mostra il layout. `ErasureTest` è aggiornato di conseguenza. Le
+   impostazioni invece restano su `password`.
+3. **L'organizzatore che si cancella da `/people` viene disconnesso.** Prima
+   restava in una sessione di una riga ormai anonima.
+4. **Il comando chiama `anonymize()`, non l'Action**, e non manda notifiche:
+   le righe sono già cancellate e non c'è un attore. Sceglie le righe in base
+   ai campi personali, non alle relazioni: una riga cancellata alla vecchia
+   maniera ha sempre almeno nome e contatti.
+5. **Fuori dal piano, la conferma e il messaggio di esito di `/people`**, che
+   descrivevano ancora il vecchio comportamento.
+6. **Il controllo dell'ultimo organizzatore sta fuori dalla transazione.**
+   Due organizzatori che si cancellano a vicenda nello stesso istante
+   potrebbero passarlo entrambi. È un caso remoto e non ha un lock.
+7. **`test_a_deleted_persons_phone_can_be_added_again` non prova gli indici
+   parziali:** la cancellazione ora svuota il telefono. Li prova il test con
+   la riga cancellata alla vecchia maniera, su tutti gli ingressi.
+
+**Il piano originale**
+
 - *Prima del cambio:*
   - `ErasureSideEffectsTest::test_bug_adr010_self_erasure_frees_the_seat_silently`;
   - `test_past_history_still_counts_as_anonymous`;

@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\Role;
 use Database\Factories\PersonFactory;
 use DateTimeInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -124,10 +125,30 @@ class Person extends Authenticatable
     }
 
     /**
+     * The columns erasure scrubs, with the value it leaves. A row of a
+     * deleted person that still differs on one of them keeps personal data.
+     */
+    private const ERASED = [
+        'name' => 'Utente rimosso',
+        'phone' => null,
+        'email' => null,
+        'password' => null,
+        'email_verified_at' => null,
+        'link_requested_at' => null,
+        'remember_token' => null,
+        'notification_preferences' => null,
+        'is_organizer' => false,
+    ];
+
+    /**
      * GDPR right to erasure: scrub the personal data but keep the row and the
      * past signups as anonymized history for the per-year aggregates (§6).
      * Future commitments are cancelled (the person is leaving), access is
      * revoked, and the row is soft-deleted so it drops out of active lists.
+     * A row deleted already keeps its deletion date.
+     *
+     * People are erased through App\Actions\ErasePerson (D34), which also
+     * keeps an organizer and announces the freed seats.
      */
     public function anonymize(): void
     {
@@ -140,19 +161,26 @@ class Person extends Authenticatable
         $this->pushSubscriptions()->delete();
         $this->roles()->delete();
 
-        $this->forceFill([
-            'name' => 'Utente rimosso',
-            'phone' => null,
-            'email' => null,
-            'password' => null,
-            'email_verified_at' => null,
-            'link_requested_at' => null,
-            'remember_token' => null,
-            'notification_preferences' => null,
-            'is_organizer' => false,
-        ])->save();
+        $this->forceFill(self::ERASED)->save();
 
-        $this->delete();
+        if (! $this->trashed()) {
+            $this->delete();
+        }
+    }
+
+    /**
+     * Rows that still hold some personal data: on a deleted person, the
+     * bare soft delete of /people before step 1.4.
+     */
+    public function scopeWithPersonalData(Builder $query): void
+    {
+        $query->where(function (Builder $query) {
+            foreach (self::ERASED as $column => $value) {
+                $value === null
+                    ? $query->orWhereNotNull($column)
+                    : $query->orWhere($column, '!=', $value);
+            }
+        });
     }
 
     /**

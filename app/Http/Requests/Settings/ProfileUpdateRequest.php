@@ -35,9 +35,12 @@ class ProfileUpdateRequest extends FormRequest
                 'lowercase',
                 'email',
                 'max:255',
+                // Deleted people don't hold a contact (D34), as at the
+                // other entries.
                 Rule::unique('people', 'email')
                     ->where('tenant_id', $this->user()->tenant_id)
-                    ->ignore($this->user()->id),
+                    ->ignore($this->user()->id)
+                    ->withoutTrashed(),
                 // An account's email is its login, unique across tenants.
                 $this->user()->password ? Person::uniqueAccountEmailRule($this->user()) : null,
             ]),

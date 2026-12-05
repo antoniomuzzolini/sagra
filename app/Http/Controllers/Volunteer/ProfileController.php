@@ -2,13 +2,13 @@
 
 namespace App\Http\Controllers\Volunteer;
 
+use App\Actions\ErasePerson;
 use App\Http\Controllers\Controller;
 use App\Models\Person;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 
 class ProfileController extends Controller
 {
@@ -71,21 +71,14 @@ class ProfileController extends Controller
     }
 
     /**
-     * GDPR self-service erasure: the person anonymizes their own data and is
-     * logged out. The sole organizer is blocked — the tenant can't be left
-     * without an admin.
+     * GDPR self-service erasure (D34): the person anonymizes their own data
+     * and is logged out. The sole organizer gets a domain error.
      */
-    public function erase(Request $request): RedirectResponse
+    public function erase(Request $request, ErasePerson $erase): RedirectResponse
     {
         $person = $request->user();
 
-        if ($person->isLastOrganizer()) {
-            throw ValidationException::withMessages([
-                'erase' => 'Sei l\'unico organizzatore: nomina prima un altro organizzatore.',
-            ]);
-        }
-
-        $person->anonymize();
+        $erase($person, $person);
 
         Auth::logout();
         $request->session()->invalidate();

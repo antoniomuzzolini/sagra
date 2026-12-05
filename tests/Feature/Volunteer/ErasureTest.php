@@ -99,11 +99,16 @@ class ErasureTest extends TestCase
         $this->assertSame(0, PersonRole::where('person_id', $manager->id)->count());
     }
 
+    /**
+     * The refusal is a domain error since step 1.4 (ErasePerson): the layout
+     * shows it. The `erase` key it had before was shown by no page.
+     */
     public function test_the_sole_organizer_cannot_erase_themselves()
     {
         $organizer = Person::factory()->organizer()->for(Tenant::factory())->create(['email' => 'org@example.com']);
 
-        $this->actingAs($organizer)->delete('/me/erase')->assertSessionHasErrors('erase');
+        $this->actingAs($organizer)->delete('/me/erase')
+            ->assertSessionHasErrors(['domain' => "Sei l'unico organizzatore: nomina prima un altro organizzatore."]);
 
         $organizer->refresh();
         $this->assertSame('org@example.com', $organizer->email); // untouched
@@ -139,9 +144,9 @@ class ErasureTest extends TestCase
     }
 
     /**
-     * The two ways to erase oneself that exist today (ADR-010). The
-     * organizer's delete from /people doesn't anonymize yet
-     * (OrganizerDeletePersonTest).
+     * The ways to erase oneself (ADR-010): since step 1.4 the organizer's
+     * delete from /people is the same erasure (D34), so an organizer
+     * deleting themselves there is one more. `{self}` is the person's id.
      *
      * @return array<string, array{string, array<string, string>}>
      */
@@ -150,6 +155,7 @@ class ErasureTest extends TestCase
         return [
             'volunteer, /me/erase' => ['/me/erase', []],
             'account, settings' => ['/settings/profile', ['password' => 'password']],
+            'organizer, /people' => ['/people/{self}', []],
         ];
     }
 
@@ -191,7 +197,9 @@ class ErasureTest extends TestCase
             $this->assertNotSame(self::SCRUBBED[$column], $filled->{$column}, "{$column} is filled before");
         }
 
-        $this->actingAs($person)->delete($path, $data)->assertSessionHasNoErrors()->assertRedirect('/');
+        $this->actingAs($person)->delete(str_replace('{self}', (string) $person->id, $path), $data)
+            ->assertSessionHasNoErrors()
+            ->assertRedirect('/');
 
         $this->assertGuest();
         $this->assertSoftDeleted($person);

@@ -49,8 +49,15 @@ function submit() {
     }
 }
 
+// Deleting erases (D34): say what goes, what stays, and that it's for good.
 function destroy(person: PersonRosterRow) {
-    if (confirm(`Eliminare ${person.name}? Il suo link d'accesso smetterà di funzionare.`)) {
+    const message = [
+        `Eliminare ${person.name}?`,
+        "Nome, contatti e accessi vengono cancellati, e lascia i turni futuri: se un turno resta scoperto, avvisiamo i volontari dell'area. " +
+            'I turni passati restano, senza il suo nome. Non si può annullare.',
+    ].join('\n\n');
+
+    if (confirm(message)) {
         useForm({}).delete(route('people.destroy', person.id), { preserveScroll: true });
     }
 }
