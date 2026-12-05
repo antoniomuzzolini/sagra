@@ -12,12 +12,10 @@ COPY composer.json composer.lock ./
 # not the composer image, so skip the check here.
 RUN composer install --no-dev --no-scripts --no-autoloader --prefer-dist --ignore-platform-reqs
 COPY . .
-# The composer image's own PHP (8.4) differs from the runtime image (8.3), and
-# Composer otherwise bakes its own PHP version into vendor/composer/platform_check.php,
-# which then fails at runtime. The app supports PHP ^8.2 and the runtime PHP is
-# fixed by this image, so drop that check.
-RUN composer config platform-check false \
-    && composer dump-autoload --no-dev --optimize --no-scripts
+# The autoloader keeps Composer's platform check (vendor/composer/platform_check.php):
+# on a runtime older than the PHP that composer.lock needs, the app stops at
+# once with a clear message instead of failing later (ADR-011, step 2.1).
+RUN composer dump-autoload --no-dev --optimize --no-scripts
 
 # ── Stage 2: frontend assets ────────────────────────────────────────────────
 FROM node:22-alpine AS frontend
@@ -30,7 +28,8 @@ COPY --from=vendor /app/vendor ./vendor
 RUN npm run build
 
 # ── Stage 3: runtime ────────────────────────────────────────────────────────
-FROM dunglas/frankenphp:1-php8.3 AS app
+# PHP 8.4, as in CI and as composer.lock needs (D37).
+FROM dunglas/frankenphp:1-php8.4 AS app
 
 # pdo_pgsql: PostgreSQL · gmp/bcmath: web-push VAPID signing · opcache: speed.
 RUN install-php-extensions pdo_pgsql gmp bcmath intl opcache zip

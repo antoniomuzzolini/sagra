@@ -13,7 +13,7 @@ prevalentemente da smartphone. I dati dei volontari sono dati personali
 
 ## Stack
 
-- PHP 8.2+, Laravel 12, Inertia 2, Vue 3 + TypeScript, Tailwind 3
+- PHP 8.4+, Laravel 12, Inertia 2, Vue 3 + TypeScript, Tailwind 3
 - PostgreSQL (test su SQLite in memoria)
 - Docker: un'immagine usata per il deploy SaaS e per il self-hosting
   (vedi `DEPLOY.md`)

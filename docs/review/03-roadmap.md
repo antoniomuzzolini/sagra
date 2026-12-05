@@ -3249,7 +3249,8 @@ link rimasto in sospeso. La suite passa da 1281 a 1313 test e Vitest da 88 a
   recupero.
 
 *Completato quando*
-- **Test verdi in CI:** vedi il run del commit.
+- **Test verdi in CI: fatto.** Sul commit `8932aca` sono verdi tutti e 5 i
+  job.
 - **Deploy e `/up`: da fare (maintainer).** Nessuna migrazione.
 - **`people:managers-without-email` in produzione: da fare (maintainer).**
   La produzione è vuota (S.1), quindi non dovrebbe elencare nessuno.
@@ -3297,8 +3298,69 @@ link rimasto in sospeso. La suite passa da 1281 a 1313 test e Vitest da 88 a
 
 ### 2 — Rilascio affidabile
 
-**2.1 — Runtime PHP 8.4** · ADR-011 · Dipende da: 0.13 · Decisione: D37 ·
-Stima: 0,5 giorni
+**2.1 — Runtime PHP 8.4 ✔ fatto (5/12/2026)** · ADR-011 · Dipende da:
+0.13 · Decisione: D37 · Stima: 0,5 giorni
+
+**Esito.** L'immagine gira su PHP 8.4, come la CI e come chiede
+`composer.lock` (symfony 8.1 vuole PHP ≥ 8.4.1). Il platform check di
+Composer è di nuovo attivo: su un PHP più vecchio l'app si ferma subito,
+con un messaggio chiaro. Prima girava su 8.3, con il controllo spento.
+Nessun test PHP o Vitest cambia; lo smoke ha 3 controlli in più.
+
+*Codice*
+- **`Dockerfile`:**
+  - runtime `dunglas/frankenphp:1-php8.4`;
+  - lo stage `vendor` non fa più `composer config platform-check false`.
+    `dump-autoload` genera `vendor/composer/platform_check.php`, che
+    controlla `PHP_VERSION_ID >= 80401`.
+- **`composer.json`:** `"php": "^8.4"` al posto di `^8.2`, il vincolo che il
+  lock imponeva già. Nel lock cambiano solo `content-hash` e `platform`:
+  nessun pacchetto cambia.
+- **`CLAUDE.md`:** «PHP 8.4+».
+- **`scripts/smoke/boot.sh`**, prima di avviare lo stack, fa tre
+  `docker run --rm --entrypoint …`, senza il riscaldamento delle cache
+  dell'entrypoint:
+  - PHP è 8.4, come la CI;
+  - `vendor/composer/platform_check.php` esiste;
+  - `php artisan --version` esce con 0, cioè l'autoload passa il controllo.
+    L'immagine non contiene composer: il controllo lo fa l'autoload.
+
+  Il job `image-smoke` li esegue già con `boot.sh`, senza step nuovi.
+
+*Test.* Nessun test PHP o Vitest nuovo: il runtime si prova sull'immagine,
+nello smoke.
+
+*Verifiche (in locale)*
+- L'immagine vera qui non si costruisce: il proxy blocca `deb.debian.org`,
+  come in S.3 e 0.13. Ho simulato lo stage `vendor` in una copia del
+  progetto:
+  - `composer dump-autoload --no-dev --optimize --no-scripts` genera
+    `platform_check.php` con `PHP_VERSION_ID >= 80401`;
+  - con il PHP locale, 8.3.6, `php artisan --version` si ferma nel platform
+    check (exit 255) e la sonda di versione dà 8.3. È la mutazione «runtime
+    8.3»: falliscono due controlli su tre;
+  - con `platform-check false` rimesso, `platform_check.php` non c'è più e
+    il controllo `test -f` fallisce.
+- Shellcheck pulito sugli script eseguibili.
+- `composer validate`: il lock è allineato a `composer.json`.
+
+*Completato quando*
+- **Lo smoke passa con l'immagine vera:** vedi il job `image-smoke` del
+  commit.
+- **Deploy e `/up`: da fare (maintainer).** Al prossimo deploy l'immagine
+  passa da PHP 8.3 a 8.4. Nessuna migrazione.
+
+*Deviazioni dal piano*
+1. **`composer.json` chiede `^8.4`.** Il piano toccava solo l'immagine.
+   Con `^8.2` il file prometteva un PHP che il lock non accetta già più.
+2. **Anche la versione di PHP è controllata nello smoke**, oltre al file e
+   ad artisan: una versione più nuova del lock passerebbe il platform check,
+   ma non sarebbe quella della CI.
+3. **`--entrypoint` nei `docker run`:** l'entrypoint scalda le cache prima
+   del comando. Così il controllo riguarda solo l'autoload.
+
+**Il piano originale**
+
 - *Cosa:* immagine `frankenphp:1-php8.4`; togliere
   `composer config platform-check false`.
 - *Test:* nello smoke, `docker run --rm <img> test -f
