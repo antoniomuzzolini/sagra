@@ -2134,7 +2134,7 @@ nessun deploy da fare.
 - Il 200 di `/up` non ha una mutazione sua: senza `/up`, `wait_for_app`
   (già in `lib.sh`) fa fallire lo script prima.
 
-*Per il 2.2b*
+*Per il 2.2b* (✔ fatto nel 2.2b)
 - Quando worker e scheduler aspettano l'app healthy, in `boot.sh` il
   controllo diventa "mai riavviati" e la `NOTE` sparisce.
 
@@ -3486,6 +3486,9 @@ access → `antoniomuzzolini/sagra` con ruolo Write.
     manifest amd64 (più quello di attestazione che Docker aggiunge da sé),
     e si scarica senza login, quindi è pubblico come vuole D37.
     `:01b13a7…` non c'è, perché il suo push è stato rifiutato;
+  - **sul commit `682872e`**, l'ultimo dello step, sono verdi tutti e 6 i
+    job, e anche `:682872e…` è su GHCR. Il 2.2b l'ha scaricata e usata come
+    base per le sue prove in locale;
   - una prova con un commit rosso non l'ho fatta: avrebbe richiesto un
     push rosso sul branch.
 - **Da fare (maintainer):**
@@ -3522,8 +3525,197 @@ access → `antoniomuzzolini/sagra` con ruolo Write.
 - *Completato quando* esiste un'immagine `:<sha>` solo per i commit con test,
   lint e smoke verdi.
 
-**2.2b — Deploy per tag con rollback** · ADR-011 · Dipende da: 2.2a ·
-Decisione: D37 · Stima: 1 giorno
+**2.2b — Deploy per tag con rollback ✔ fatto (6/12/2026)** · ADR-011 ·
+Dipende da: 2.2a · Decisione: D37 · Stima: 1 giorno
+
+**Esito.** Ogni deploy passa da `scripts/deploy.sh <tag>`. Lo script scarica
+l'immagine e migra in un passo separato. Poi avvia la versione nuova e
+aspetta che `/up` risponda 200. Se l'app non diventa sana, torna da solo
+all'immagine di prima. I container non migrano più all'avvio: un
+`docker compose up` senza variabili parte senza toccare lo schema. Worker e
+scheduler partono solo con l'app healthy, quindi sparisce il riavvio del
+worker trovato nello 0.13. Il rollback è provato in locale con l'immagine
+FrankenPHP vera, e lo smoke nuovo gira nel job `image-smoke`. Test PHP: 2
+nuovi (1321 in tutto).
+
+*Codice*
+- **Immagine:**
+  - `docker/Caddyfile` ha un secondo listener, `http://127.0.0.1:8081`, solo
+    sulla loopback. Risponde a `/up` in HTTP qualunque sia `SERVER_NAME`:
+    con un dominio, la porta 80 risponde 308 verso HTTPS. Dagli altri
+    container non si raggiunge;
+  - il `Dockerfile` ha un `HEALTHCHECK` nuovo: `curl` su `/up` di quel
+    listener, ogni 5 secondi, con 20 di avvio e 3 tentativi. Quello
+    dell'immagine base chiedeva solo all'API admin di Caddy, quindi era sano
+    anche con l'app rotta;
+  - `docker/entrypoint.sh` non migra all'avvio. `RUN_MIGRATIONS=true` resta
+    per le prove in locale: era già facoltativo, ma Compose lo accendeva.
+- **`docker-compose.yml`:**
+  - niente più `RUN_MIGRATIONS: 'true'` sull'app;
+  - worker e scheduler hanno `depends_on: app: condition: service_healthy`.
+- **`scripts/deploy.sh`, riscritto:**
+  1. rifiuta i tag con caratteri fuori da `[A-Za-z0-9_.-]`;
+  2. la versione in esecuzione è la label `revision` del container `app`.
+     Se è uno sha, lo script ritagga l'immagine con quello sha, così il
+     rollback la trova anche se il tag sparisce. Se no, usa `SAGRA_TAG` del
+     `.env`;
+  3. `pull`. Uno sha già presente non si riscarica. Se il pull fallisce,
+     usa la copia locale, se c'è. Altrimenti esce con 1 senza toccare
+     niente;
+  4. un tag che non è uno sha (`main`) diventa lo sha della sua label
+     `revision`. Nel `.env` finisce sempre uno sha, come vuole D37;
+  5. migra con `compose run --rm -T app php artisan migrate --force`. Se le
+     migrazioni falliscono, esce con 1 e la versione di prima continua a
+     girare;
+  6. `up -d --wait --wait-timeout 180 app worker scheduler`. Se riesce:
+     - scrive `SAGRA_TAG` nel `.env`;
+     - avvia gli altri servizi con `up -d`;
+     - toglie le immagini del repository, tranne la nuova e quella di prima;
+     - esce con 0;
+  7. se non riesce, riavvia la versione di prima con lo stesso `--wait`.
+     Esce con 1 se torna sana, con 2 se non torna o se prima non girava
+     niente.
+
+  Le variabili: `SAGRA_ENV_FILE`, più `COMPOSE_FILE` e `COMPOSE_PROJECT_NAME`
+  di Compose, che usa lo smoke.
+- **Tolti `scripts/deploy.ps1` e il deploy da cron** (vedi deviazioni).
+- **Smoke:**
+  - `lib.sh` ha tre funzioni nuove: `deploy`, `migrate` e `set_env`;
+  - lo smoke usa la riga `image:` di produzione, con `SAGRA_IMAGE` e
+    `SAGRA_TAG` scritti nell'env generato. `compose.smoke.yml` non
+    sovrascrive più l'immagine;
+  - la pulizia toglie le immagini che lo script ha creato
+    (`SMOKE_OWN_IMAGES`);
+  - **`boot.sh`:**
+    - avvia `db` e `app` e controlla che lo schema sia vuoto, cioè che
+      l'avvio non abbia migrato;
+    - poi migra e verifica `migrate:status --pending=1` e `/up`;
+    - poi avvia worker e scheduler. Il controllo «resta su» diventa «mai
+      riavviati»: in esecuzione e 0 riavvii dopo 30 secondi. La `NOTE`
+      sparisce;
+  - **`backup-restore.sh`** migra in modo esplicito dopo il primo avvio;
+  - **`deploy-rollback.sh`, nuovo** (vedi i test). Le immagini hanno un
+    registry che non risponde (`localhost:1`): i pull falliscono subito e
+    `deploy.sh` usa le copie locali;
+  - **`ci.yml`:** step «Deploy by tag, and roll back by itself» dopo
+    backup-restore, prima di salvare l'immagine.
+- **`DEPLOY.md`:**
+  - «Deploying (`scripts/deploy.sh`)» prende il posto di «Updating» e di
+    «Automatic updates». Spiega i passi, il rollback e i codici di uscita.
+    Dice anche come tornare indietro a mano, e che le migrazioni devono
+    essere compatibili all'indietro;
+  - il primo deploy si fa con `scripts/deploy.sh main` (o uno sha);
+  - **i due restore** migrano in modo esplicito prima di `up -d`, perché un
+    backup può essere più vecchio della release;
+  - un'immagine costruita in locale si distribuisce con `SAGRA_IMAGE=sagra`
+    e `scripts/deploy.sh dev`. Con la label `revision` nella build, viene
+    fissato il suo commit come per `main`, e il rollback ha a cosa tornare;
+  - il tunnel va in `COMPOSE_PROFILES=tunnel` nel `.env`, così anche
+    `deploy.sh` avvia `cloudflared`.
+- **`.env.docker.example`, `CLAUDE.md`** (smoke e comando di deploy) e
+  **`docs/dominio-e-decisioni.md`** (nota su D37).
+
+*Test nuovi*
+- **In `tests/Unit/ReleaseGateTest.php`:**
+  - worker e scheduler dipendono da `app` con `service_healthy`;
+  - nessun servizio Compose ha `RUN_MIGRATIONS` nell'environment, e
+    l'entrypoint migra solo con `RUN_MIGRATIONS=true`;
+  - `image-smoke` esegue anche `deploy-rollback.sh`, un'asserzione in un
+    test esistente.
+- **`scripts/smoke/deploy-rollback.sh`, 27 controlli** su quattro immagini
+  derivate da quella sotto test, ognuna con la label `revision` di un commit
+  finto:
+  - **A sana, su un'installazione nuova:** esce con 0, migra, gira A, il
+    `.env` dice A, `/up` 200;
+  - **E, un tag che non esiste:** esce con 1, dice che non riesce a
+    scaricarlo, gira ancora A;
+  - **B, con `/up` rotto:** esce con 1, torna ad A, il `.env` dice ancora
+    A, `/up` 200;
+  - **D, con una migrazione additiva (una colonna nullable su `sessions`) e
+    `/up` rotto:**
+    - esce con 1 e la colonna resta;
+    - gira A, con `/up` 200;
+    - `/login` risponde 200 e scrive la sua riga in `sessions`, sullo schema
+      di D;
+  - **`main` che punta a C:** esce con 0, il `.env` dice lo sha di C e non
+    `main`, gira C, `/up` 200. L'immagine di A resta per il rollback, B, D
+    e `main` sono state tolte.
+
+*Verifiche (in locale)*
+- **Con l'immagine vera.** L'immagine pubblicata dal 2.2a (`:682872e…`) è
+  stata scaricata da GHCR. Per farlo ho creato un ambiente cloud personale,
+  «sagra», che lascia passare `pkg-containers.githubusercontent.com`. Sopra
+  ci sono Caddyfile, entrypoint e `HEALTHCHECK` di questo step; il codice
+  PHP non cambia. Tutti gli smoke sono verdi:
+  - `boot.sh` 11 controlli;
+  - `storage-persistence.sh` 4;
+  - `backup-restore.sh` 22;
+  - `deploy-rollback.sh` 27, in circa 3 minuti.
+- **Il listener di prova.** Con `SERVER_NAME` impostato a un dominio,
+  `http://127.0.0.1/up` risponde 308. La porta 8081 risponde 200 con e senza
+  dominio, e non si raggiunge dagli altri container.
+- **Mutazioni sugli smoke: 8 su 8 uccise**, ognuna con lo script vero
+  sull'immagine vera:
+  - in `deploy.sh`:
+    - senza il ritorno indietro: esce con 2 invece che con 1;
+    - `SAGRA_TAG` scritto prima dell'avvio: dopo B il `.env` non dice più A;
+    - senza il passo di migrazione: fallisce `migrate:status`;
+    - tolta anche l'immagine di prima: fallisce «kept, for a rollback»;
+    - `main` non risolto nel suo sha: il `.env` dice `main`;
+  - nell'immagine:
+    - l'healthcheck della base, che chiede solo a Caddy: B risulta sano e
+      `deploy.sh` esce con 0;
+    - il `HEALTHCHECK` senza il listener di prova: `boot.sh` fallisce già
+      su `up --wait`;
+  - in Compose, `RUN_MIGRATIONS: 'true'` sull'app: `boot.sh` trova 28
+    tabelle dopo l'avvio.
+- **Mutazioni su `ReleaseGateTest`: 5 su 5 uccise.** Il worker senza
+  `depends_on` sull'app, lo scheduler che aspetta solo `service_started`,
+  `RUN_MIGRATIONS` di nuovo sull'app, l'entrypoint che migra di default e
+  `deploy-rollback.sh` tolto dalla CI.
+- Shellcheck pulito sugli script.
+- Le suite: SQLite e PostgreSQL 1321 test, concorrenza 5, Vitest 101;
+  Pint, ESLint e Prettier puliti.
+
+*Completato quando*
+- **`docker compose up` senza variabili non esegue migrazioni.**
+  - `boot.sh` lo prova sull'immagine: avvia `db` e `app` e trova 0 tabelle;
+  - `ReleaseGateTest` tiene `RUN_MIGRATIONS` fuori da Compose.
+- **Il rollback è provato:**
+  - in locale, con l'immagine vera, B e D tornano da soli ad A e `/up`
+    risponde 200;
+  - A gira sullo schema di D e ci scrive;
+  - in CI lo prova il job `image-smoke` di questo commit. Lo annoto dopo il
+    run.
+- **Da fare (maintainer):** il primo deploy in produzione con
+  `scripts/deploy.sh <sha>`, poi `/up`.
+
+*Deviazioni dal piano*
+1. **Un listener di prova sulla loopback e un `HEALTHCHECK` nuovo
+   nell'immagine.** Il piano dava per scontato un `/up` da verificare. Ma
+   l'healthcheck della base chiedeva solo a Caddy, e con un dominio `/up`
+   sulla porta 80 risponde con un redirect.
+2. **`/up` si verifica con l'healthcheck, attraverso `up --wait`,** non con
+   un `curl` a parte. È la stessa condizione che fa partire worker e
+   scheduler.
+3. **Tolti `deploy.ps1` e il deploy da cron.**
+   - Da cron, un rilascio rotto verrebbe ritentato a ogni giro, con l'app
+     giù ogni volta.
+   - Un rollback in PowerShell non lo proverebbe nessuno smoke.
+   - Su Windows si usa Git Bash o WSL.
+4. **Un tag mobile come `main` diventa lo sha della sua label `revision`.**
+   Così il `.env` fissa sempre uno sha, e il rollback sa a cosa tornare.
+5. **Pulizia delle immagini:** restano la nuova e quella di prima, per un
+   rollback a mano.
+6. **Più scenari dei due del piano:** il tag inesistente, `/login` che
+   scrive sullo schema nuovo e `main` risolto nel suo sha.
+7. **Lo smoke usa la riga `image:` di produzione** invece di un override:
+   così il test copre anche quella.
+8. **Nei restore di `DEPLOY.md` c'è la migrazione esplicita,** perché i
+   container non migrano più da soli.
+
+**Il piano originale**
+
 - *Cosa:*
   - `deploy.sh <tag>`: `pull`, poi `run --rm app php artisan migrate --force`
     come passo separato, poi `up -d`, poi verifica di `/up`. Se fallisce,

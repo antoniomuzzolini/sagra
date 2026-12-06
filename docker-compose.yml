@@ -8,8 +8,12 @@
 # tests and the image smoke passed. SAGRA_TAG in .env picks it: a commit's
 # full sha in production, or main (see DEPLOY.md, "Which image").
 #
+# Deploy with scripts/deploy.sh <sha>: it migrates as a step of its own, then
+# starts the new image and goes back to the previous one if the app does not
+# turn healthy. The containers never migrate when they start.
+#
 #   cp .env.docker.example .env   # then fill it in (see DEPLOY.md)
-#   docker compose up -d
+#   scripts/deploy.sh <sha>
 
 x-app-image: &app-image '${SAGRA_IMAGE:-ghcr.io/antoniomuzzolini/sagra}:${SAGRA_TAG:?set SAGRA_TAG in .env, see DEPLOY.md}'
 
@@ -19,7 +23,6 @@ services:
         restart: unless-stopped
         env_file: .env
         environment:
-            RUN_MIGRATIONS: 'true'
             # Your domain → automatic HTTPS. Unset → plain HTTP on :80.
             SERVER_NAME: ${APP_DOMAIN:-:80}
         depends_on:
@@ -41,16 +44,22 @@ services:
         restart: unless-stopped
         env_file: .env
         command: php artisan queue:work --tries=3 --max-time=3600 --sleep=3
-        # The base image healthchecks the web server, which this container
-        # doesn't run — without this it always reads "unhealthy".
+        # The image healthchecks /up through the web server, which this
+        # container doesn't run — without this it always reads "unhealthy".
         healthcheck:
             disable: true
         # The same files as the web app, so a job or a command run here (e.g.
         # attachments:orphans) never sees an empty disk.
         volumes:
             - app_storage:/app/storage/app
+        # Healthy app = /up answers 200 (the image's healthcheck). Before
+        # that, the worker used to start on a database the app was still
+        # migrating, and died once. deploy.sh migrates before starting
+        # anything.
         depends_on:
             db:
+                condition: service_healthy
+            app:
                 condition: service_healthy
 
     scheduler:
@@ -64,6 +73,8 @@ services:
             - app_storage:/app/storage/app
         depends_on:
             db:
+                condition: service_healthy
+            app:
                 condition: service_healthy
 
     # Optional: expose the app from a home network without port-forwarding or a

@@ -10,3 +10,13 @@
 	encode zstd gzip
 	php_server
 }
+
+# Health probe: /up in plain HTTP on the loopback, whatever SERVER_NAME says
+# (with a domain, port 80 only redirects to HTTPS). The image's HEALTHCHECK
+# asks it, so worker, scheduler and scripts/deploy.sh wait on the app itself,
+# not just on Caddy (ADR-011, step 2.2b).
+http://127.0.0.1:8081 {
+	bind 127.0.0.1
+	root * /app/public
+	php_server
+}

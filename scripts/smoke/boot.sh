@@ -1,8 +1,9 @@
 #!/bin/sh
 # Smoke test (roadmap 0.13): the image boots as in production. From a
-# generated env file the stack comes up, /up answers 200, every migration
-# has run, and the worker and the scheduler stay up once the app is ready.
-# First, the runtime (step 2.1): PHP 8.4 and Composer's platform check.
+# generated env file the stack comes up without migrating (step 2.2b), the
+# migrations run as a step of their own, /up answers 200, and the worker and
+# the scheduler, started once the app is healthy, never restart. First, the
+# runtime (step 2.1): PHP 8.4 and Composer's platform check.
 #
 #   scripts/smoke/boot.sh                      # SMOKE_IMAGE=… to pick the image
 #
@@ -28,36 +29,34 @@ check "the runtime is PHP 8.4, as in CI (got $php_version)" test "$php_version" 
 check "the autoloader keeps the platform check" in_image test -f vendor/composer/platform_check.php
 check "php artisan --version runs past the platform check" quiet in_image php artisan --version
 
-# --wait: every service running, and healthy where it has a healthcheck (the
-# web app's comes with the base image). The backup service has its own
-# script, backup-restore.sh.
-check "the stack comes up (up --wait)" quiet compose up -d --no-build --wait --wait-timeout 300 db app worker scheduler
-wait_for_app
+# --wait: running, and healthy where there is a healthcheck. The app's is the
+# image's own: /up answers 200 on the probe listener (step 2.2b). The backup
+# service has its own script, backup-restore.sh.
+check "db and app come up healthy (up --wait)" quiet compose up -d --no-build --wait --wait-timeout 300 db app
 
-status=$(compose exec -T app php -r '@file_get_contents("http://127.0.0.1/up"); echo explode(" ", $http_response_header[0] ?? "- 000")[1];')
-check "/up answers 200 (got $status)" test "$status" = "200"
+# docker compose up, with no variable set, runs no migration (step 2.2b).
+tables=$(compose exec -T db sh -c 'psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select count(*) from information_schema.tables where table_schema = current_schema()"')
+check "starting the app ran no migration (tables: $tables)" test "$tables" = "0"
+
+check "the migrations run as a step of their own (run --rm app php artisan migrate)" quiet migrate
 
 # --pending=1, not a bare --pending: only with a value does it exit 1.
 check "no pending migration (migrate:status --pending=1)" quiet compose exec -T app php artisan migrate:status --pending=1
 
-# The worker and the scheduler start with the app, not after it: on a fresh
-# database the worker reads queue:restart from a cache table that the app
-# hasn't created yet, dies, and Docker restarts it. Until step 2.2b makes them
-# wait for a healthy app, what is checked is that they stay up once the app
-# is ready: no restart in the next 30 seconds, long enough for a crash loop.
-restarts() {
-	docker inspect --format '{{.RestartCount}}' "$(compose ps -a -q "$1")"
-}
+status=$(compose exec -T app php -r '@file_get_contents("http://127.0.0.1/up"); echo explode(" ", $http_response_header[0] ?? "- 000")[1];')
+check "/up answers 200 (got $status)" test "$status" = "200"
 
-stays_up() {
-	state=$(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$(compose ps -a -q "$1")")
-	check "the $1 stays up once the app is ready (restarts before: $2, now: $state)" test "$state" = "running $2"
-	[ "$state" = "running $2" ] || compose logs --tail 40 "$1"
-	[ "$2" -eq 0 ] || echo "NOTE: the $1 restarted $2 time(s) while the app was migrating (step 2.2b)"
-}
+# Worker and scheduler wait for a healthy app, and deploy.sh migrates before
+# starting them, so they never meet a missing table: no restart at all, then
+# none in the next 30 seconds, long enough for a crash loop.
+check "worker and scheduler come up (up --wait)" quiet compose up -d --no-build --wait --wait-timeout 300 worker scheduler
 
-worker_restarts=$(restarts worker)
-scheduler_restarts=$(restarts scheduler)
-sleep 30
-stays_up worker "$worker_restarts"
-stays_up scheduler "$scheduler_restarts"
+never_restarts() {
+	sleep 30
+	for service in worker scheduler; do
+		state=$(docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$(compose ps -a -q "$service")")
+		check "the $service runs and never restarted (got: $state)" test "$state" = "running 0"
+		[ "$state" = "running 0" ] || compose logs --tail 40 "$service"
+	done
+}
+never_restarts

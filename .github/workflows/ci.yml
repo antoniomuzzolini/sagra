@@ -168,8 +168,8 @@ jobs:
           { echo '### Coverage (informational)'; echo '```'; cat coverage.txt; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
 
   # The production image as it is deployed (ADR-011): build it, boot it from
-  # a generated env file, then the smoke scripts of S.3. The scripts never
-  # build: they run the image named in SMOKE_IMAGE.
+  # a generated env file, then the smoke scripts of S.3 and 2.2b. The scripts
+  # never build it: they run the image named in SMOKE_IMAGE.
   image-smoke:
     runs-on: ubuntu-latest
 
@@ -201,6 +201,9 @@ jobs:
 
       - name: Backup and restore
         run: scripts/smoke/backup-restore.sh
+
+      - name: Deploy by tag, and roll back by itself
+        run: scripts/smoke/deploy-rollback.sh
 
       # Reached only when every check above passed. publish pushes this very
       # image: never a rebuild, which could differ from what was tested.

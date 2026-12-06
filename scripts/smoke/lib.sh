@@ -3,8 +3,8 @@
 # .env.docker.example with throwaway secrets, and a cleanup on exit.
 #
 # The image under test is SMOKE_IMAGE (default sagra:latest): build it first,
-# the scripts never build. CI builds it and runs them all (job image-smoke in
-# .github/workflows/ci.yml).
+# the scripts never build it (deploy-rollback.sh derives a few from it). CI
+# builds it and runs them all (job image-smoke in .github/workflows/ci.yml).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -41,6 +41,27 @@ compose() {
 		-f "$ROOT/docker-compose.yml" -f "$ROOT/scripts/smoke/compose.smoke.yml" "$@"
 }
 
+# scripts/deploy.sh on this script's stack and env file.
+deploy() {
+	COMPOSE_PROJECT_NAME=$PROJECT \
+		COMPOSE_FILE="$ROOT/docker-compose.yml:$ROOT/scripts/smoke/compose.smoke.yml" \
+		SAGRA_ENV_FILE="$WORK/env" "$ROOT/scripts/deploy.sh" "$@"
+}
+
+# The migrations, as deploy.sh runs them: the containers never migrate when
+# they start (step 2.2b).
+migrate() {
+	compose run --rm -T app php artisan migrate --force
+}
+
+# set_env NAME value: replace NAME's line in the env file, or add it.
+set_env() {
+	grep -v "^$1=" "$WORK/env" >"$WORK/env.new" || true
+	echo "$1=$2" >>"$WORK/env.new"
+	cat "$WORK/env.new" >"$WORK/env"
+	rm -f "$WORK/env.new"
+}
+
 cleanup() {
 	status=$?
 	if [ "$status" -ne 0 ] || [ "$failures" -ne 0 ]; then
@@ -53,6 +74,10 @@ cleanup() {
 		compose run --rm --no-deps -T --entrypoint sh backup -c 'rm -rf /backups/* /backups/.[!.]*' >/dev/null 2>&1 || true
 	fi
 	compose down -v --remove-orphans >/dev/null 2>&1 || true
+	# Images a script built for itself (SMOKE_OWN_IMAGES, a repository name).
+	if [ -n "${SMOKE_OWN_IMAGES:-}" ]; then
+		docker images -q "$SMOKE_OWN_IMAGES" | sort -u | xargs -r docker image rm -f >/dev/null 2>&1 || true
+	fi
 	rm -rf "$WORK"
 	if [ "$status" -eq 0 ] && [ "$failures" -ne 0 ]; then status=1; fi
 	if [ "$status" -eq 0 ]; then echo "OK: all checks passed"; else echo "FAILED: $failures check(s)"; fi
@@ -74,10 +99,13 @@ setup() {
 		-e "s|^DB_PASSWORD=.*|DB_PASSWORD=smoke-$$|" \
 		-e "s|^BACKUP_DIR=.*|BACKUP_DIR=$WORK/backups|" \
 		"$ROOT/.env.docker.example" >"$WORK/env"
-	{
-		echo "SMOKE_ENV_FILE=$WORK/env"
-		echo "SMOKE_IMAGE=$SMOKE_IMAGE"
-	} >>"$WORK/env"
+	echo "SMOKE_ENV_FILE=$WORK/env" >>"$WORK/env"
+
+	# The image under test, through production's image line.
+	case ${SMOKE_IMAGE##*/} in
+	*:*) set_env SAGRA_IMAGE "${SMOKE_IMAGE%:*}" && set_env SAGRA_TAG "${SMOKE_IMAGE##*:}" ;;
+	*) set_env SAGRA_IMAGE "$SMOKE_IMAGE" && set_env SAGRA_TAG latest ;;
+	esac
 
 	mkdir "$WORK/backups"
 	touch "$WORK/backups/.fieste-backups"

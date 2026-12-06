@@ -54,5 +54,12 @@ RUN php artisan package:discover --ansi \
 COPY docker/entrypoint.sh /usr/local/bin/app-entrypoint
 RUN chmod +x /usr/local/bin/app-entrypoint
 
+# Healthy when /up answers 200 through the web server, on the probe listener
+# of docker/Caddyfile. The base image's check only asked Caddy's admin API.
+# Worker and scheduler start once the app is healthy, and scripts/deploy.sh
+# rolls back a release that never gets there (step 2.2b).
+HEALTHCHECK --interval=5s --timeout=3s --start-period=20s --retries=3 \
+    CMD curl -fsS -o /dev/null http://127.0.0.1:8081/up || exit 1
+
 ENTRYPOINT ["app-entrypoint"]
 CMD ["frankenphp", "run", "--config", "/etc/frankenphp/Caddyfile"]

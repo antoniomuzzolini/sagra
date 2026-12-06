@@ -1,19 +1,18 @@
-# Overrides for the smoke scripts (scripts/smoke/*.sh): the image under test,
-# the scripts' own env file instead of the developer's .env, no published
-# ports (they run next to a dev or production stack), and a backup healthcheck
-# quick enough to watch. Needs Compose 2.24.4 or later (!override, !reset).
+# Overrides for the smoke scripts (scripts/smoke/*.sh): the scripts' own env
+# file instead of the developer's .env, no published ports (they run next to
+# a dev or production stack), and a backup healthcheck quick enough to watch.
+# The image is not overridden: the env file sets SAGRA_IMAGE and SAGRA_TAG,
+# so the image line under test is production's. Needs Compose 2.24.4 or
+# later (!override, !reset).
 services:
     app:
-        image: ${SMOKE_IMAGE:-sagra:latest}
         env_file: !override
             - ${SMOKE_ENV_FILE:?set by scripts/smoke/lib.sh}
         ports: !reset []
     worker:
-        image: ${SMOKE_IMAGE:-sagra:latest}
         env_file: !override
             - ${SMOKE_ENV_FILE:?set by scripts/smoke/lib.sh}
     scheduler:
-        image: ${SMOKE_IMAGE:-sagra:latest}
         env_file: !override
             - ${SMOKE_ENV_FILE:?set by scripts/smoke/lib.sh}
     backup:

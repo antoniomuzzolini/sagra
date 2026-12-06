@@ -41,8 +41,12 @@ prevalentemente da smartphone. I dati dei volontari sono dati personali
   `DB_CONNECTION=pgsql DB_DATABASE=sagra_race vendor/bin/phpunit --group pgsql`.
   Anche qui mai sul db `sagra`: le tabelle vengono troncate.
 - Smoke dell'immagine (Docker, Compose 2.24.4+): `docker build -t sagra:latest .`,
-  poi `scripts/smoke/boot.sh`, `storage-persistence.sh` e `backup-restore.sh`
-  (`SMOKE_IMAGE=…` per un altro tag). In CI è il job `image-smoke`.
+  poi `scripts/smoke/boot.sh`, `storage-persistence.sh`, `backup-restore.sh` e
+  `deploy-rollback.sh` (`SMOKE_IMAGE=…` per un altro tag). In CI è il job
+  `image-smoke`.
+- Deploy: `scripts/deploy.sh <sha>` (migrazioni come passo separato, rollback
+  automatico se `/up` non risponde); i container non migrano all'avvio. Vedi
+  `DEPLOY.md`.
 - Test frontend: `npm run test` (Vitest + Vue Test Utils, jsdom)
 - Lint/format PHP: `vendor/bin/pint` (`vendor/bin/pint --test` in CI)
 - Lint/format frontend: `npm run lint`, `npm run format`

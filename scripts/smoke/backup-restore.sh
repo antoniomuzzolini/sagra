@@ -33,6 +33,7 @@ setup
 
 quiet compose up -d --no-build db app
 wait_for_app
+quiet migrate
 database=$(sed -n 's/^DB_DATABASE=//p' "$WORK/env")
 
 # A small but complete event, an attachment with its file included.

@@ -7,11 +7,11 @@ use Symfony\Component\Yaml\Yaml;
 
 /**
  * D37: an image ghcr.io/…:<sha> exists only for commits whose lint, tests and
- * image smoke passed, and Compose runs that image instead of building one.
- * These tests hold the shape of .github/workflows/ci.yml and
- * docker-compose.yml that makes it so.
+ * image smoke passed, and Compose runs that image instead of building one,
+ * without migrating at start: deploy.sh does. These tests hold the shape of
+ * .github/workflows/ci.yml and docker-compose.yml that makes it so.
  *
- * @see docs/review/03-roadmap.md step 2.2a
+ * @see docs/review/03-roadmap.md steps 2.2a and 2.2b
  */
 class ReleaseGateTest extends TestCase
 {
@@ -93,11 +93,12 @@ class ReleaseGateTest extends TestCase
         $this->assertSame('image', $last['with']['name']);
         $this->assertMatchesRegularExpression(self::BUILD, implode("\n", array_column($steps, 'run')));
         $this->assertStringContainsString('scripts/smoke/backup-restore.sh', implode("\n", array_column($steps, 'run')));
+        $this->assertStringContainsString('scripts/smoke/deploy-rollback.sh', implode("\n", array_column($steps, 'run')));
     }
 
     public function test_compose_runs_the_published_image_and_builds_nothing()
     {
-        $compose = Yaml::parseFile($this->path('docker-compose.yml'));
+        $compose = $this->compose();
 
         foreach ($compose['services'] as $name => $service) {
             $this->assertArrayNotHasKey('build', $service, $name);
@@ -110,6 +111,46 @@ class ReleaseGateTest extends TestCase
                 $name,
             );
         }
+    }
+
+    /**
+     * Worker and scheduler start once the app is healthy: /up answers 200
+     * (the image's healthcheck). Before, the worker started on a database
+     * still being migrated and died once (step 0.13).
+     *
+     * @see docs/review/03-roadmap.md step 2.2b
+     */
+    public function test_worker_and_scheduler_wait_for_a_healthy_app()
+    {
+        $services = $this->compose()['services'];
+
+        foreach (['worker', 'scheduler'] as $name) {
+            $this->assertSame('service_healthy', $services[$name]['depends_on']['app']['condition'] ?? null, $name);
+        }
+    }
+
+    /**
+     * Nothing migrates when a container starts: scripts/deploy.sh migrates
+     * as a step of its own, before the new containers start, so a release
+     * can be rolled back.
+     *
+     * @see docs/review/03-roadmap.md step 2.2b
+     */
+    public function test_no_container_migrates_when_it_starts()
+    {
+        foreach ($this->compose()['services'] as $name => $service) {
+            $this->assertArrayNotHasKey('RUN_MIGRATIONS', $service['environment'] ?? [], $name);
+        }
+
+        $this->assertStringContainsString('if [ "${RUN_MIGRATIONS:-false}" = "true" ]; then', file_get_contents($this->path('docker/entrypoint.sh')));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function compose(): array
+    {
+        return Yaml::parseFile($this->path('docker-compose.yml'));
     }
 
     /**

@@ -39,14 +39,15 @@ docker compose run --rm app php artisan webpush:vapid
 
 Set `APP_DOMAIN` to your domain (Caddy then provisions HTTPS automatically).
 Set `BACKUP_DIR` to a disk other than the server's and create the
-`.fieste-backups` file in it (see [Backups](#backups)). Then:
+`.fieste-backups` file in it (see [Backups](#backups)). Then deploy (see
+[Deploying](#deploying-scriptsdeploysh)):
 
 ```bash
-docker compose up -d
+scripts/deploy.sh main    # or the sha of a commit
 ```
 
-The `app` container runs the migrations on boot (`RUN_MIGRATIONS=true`). Check
-it came up:
+It migrates the empty database, starts everything, waits until `/up` answers,
+and pins `SAGRA_TAG` in `.env` to the commit it deployed. Check it came up:
 
 ```bash
 docker compose ps
@@ -65,28 +66,31 @@ CI publishes `ghcr.io/antoniomuzzolini/sagra:<sha>`, `<sha>` being the
 commit's full hash, only once lint, tests and the image smoke have passed on
 that commit; it pushes the very image the smoke tested. A commit without an
 image did not pass, or its CI has not finished yet. `SAGRA_TAG` in `.env`
-picks the image for `app`,
-`worker` and `scheduler`:
+picks the image for `app`, `worker` and `scheduler`:
 
 - **a commit's sha**, for production: the image never changes until you
   change the tag. The commits list on GitHub shows which ones passed (the
   green check), and the package page lists the published tags;
-- **`main`**, the latest commit on `main` that passed: handy when
-  self-hosting, but it moves, so it is updated only when you pull it (see
-  [Updating](#updating)).
+- **`main`**, the latest commit on `main` that passed: `scripts/deploy.sh
+  main` deploys it and writes its sha in `SAGRA_TAG`, so what runs never
+  moves by itself.
 
 The image is public, so pulling it needs no login, and it is built for
 amd64 (x86-64) only. Docker Compose refuses to start without `SAGRA_TAG`, so
 the image is never left to chance.
 
 **Running an image you built yourself** (to try a change to the `Dockerfile`,
-say): build it, then point `.env` at it with `SAGRA_IMAGE` and `SAGRA_TAG`:
+say): build it, point `.env` at it with `SAGRA_IMAGE`, and deploy its tag:
 
 ```bash
-docker build -t sagra:dev .
-# in .env: SAGRA_IMAGE=sagra and SAGRA_TAG=dev
-docker compose up -d
+docker build --label org.opencontainers.image.revision="$(git rev-parse HEAD)" -t sagra:dev .
+# in .env: SAGRA_IMAGE=sagra
+scripts/deploy.sh dev
 ```
+
+The label, which CI sets too, names the commit: `deploy.sh` pins it as it
+does for `main`, and can go back to the build before. Without it, `dev` is
+pinned as it is, and once you rebuild it there is no build to go back to.
 
 ## Using Neon (managed Postgres) instead of the local DB
 
@@ -120,6 +124,9 @@ with nothing opened on the router.
    ```bash
    docker compose --profile tunnel up -d
    ```
+
+   Also add `COMPOSE_PROFILES=tunnel` to `.env`, so that every deploy keeps
+   the tunnel running.
 
 Reachability aside, the setup is identical to a VPS. Keep in mind a home box
 depends on your power and internet staying up — for the days of the event a
@@ -156,23 +163,45 @@ Fine for a demo, unusable for a real event: anyone who saved the link to their
 home screen loses the app at the next restart. For that, get a domain and use
 the token tunnel above.
 
-## Updating
+## Deploying (`scripts/deploy.sh`)
 
-Bring the checkout up to date, then pick the new image. With a pinned sha,
-put the new one in `SAGRA_TAG`: `up` downloads it. With `main`, pull it
-first:
+Every deploy, the first one included, goes through `scripts/deploy.sh`, with
+the sha of a commit whose CI passed, or `main` (see
+[Which image](#which-image-sagra_tag)):
 
 ```bash
-git pull
-docker compose pull app worker scheduler   # only with SAGRA_TAG=main
-docker compose up -d
+git pull                   # the Compose file and the backup scripts
+scripts/deploy.sh <sha>
 ```
 
-`up` recreates only the containers whose image or configuration changed. To
-go back, put the previous sha in `SAGRA_TAG` and run `docker compose up -d`
-again. Old images pile up over time; `docker image prune -f` reclaims the
-space. Uploaded files survive the update: they live in the `app_storage`
-volume.
+In order, it:
+
+1. pulls the image; a sha already on the machine is not downloaded again;
+2. runs the migrations with it, as a step of their own. If they fail,
+   nothing has restarted: the running version keeps running;
+3. starts `app`, `worker` and `scheduler` on the new image and waits until
+   the app is healthy, i.e. `/up` answers 200. Worker and scheduler start only
+   once it is;
+4. writes the sha in `SAGRA_TAG` in `.env`, starts the other services, and
+   removes the images older than the previous one.
+
+**If the app doesn't turn healthy, it goes back by itself** to the image that
+ran before, and exits with 1; with 2 if that one doesn't come back either
+(then look at `docker compose logs app`). The migrations stay: every
+migration must be backward compatible, so that the previous version runs on
+the new schema (add first; remove in a later release).
+
+To go back by hand, deploy the previous sha: `scripts/deploy.sh <sha>`. The
+previous image stays on the machine for that.
+
+The containers never migrate when they start: a plain `docker compose up -d`
+(to apply a change to `.env`, say) starts the version `SAGRA_TAG` names, as
+it is.
+
+Run `deploy.sh` by hand, not on a schedule: a release that fails would be
+tried again at every run, and the app would go down at each attempt. On
+Windows, run it from Git Bash or WSL. Uploaded files survive deploys: they
+live in the `app_storage` volume.
 
 ## Uploaded files (the `app_storage` volume)
 
@@ -197,8 +226,8 @@ Installs from before the volume keep their attachments inside the `app`
 container, and the first deploy with the volume replaces that container. Move
 the files over by hand, once:
 
-1. Turn off the auto-deploy (cron or Task Scheduler, see below): it must not
-   recreate the container halfway through. Set up `BACKUP_DIR` first (see
+1. Turn off the auto-deploy, if you still have one (cron or Task
+   Scheduler): it must not recreate the container halfway through. Set up `BACKUP_DIR` first (see
    [Backups](#backups)), since the deploy also starts the backup service.
 2. Stop uploads, then copy the files out of the running container to a folder
    that does not exist yet (an existing one gets the copy nested inside it),
@@ -218,13 +247,12 @@ the files over by hand, once:
    ```
 
    (PowerShell: `(Get-ChildItem -Recurse -File ..\attachments-before-volume).Count`.)
-3. Deploy. Set `SAGRA_TAG` in `.env` first (see
-   [Which image](#which-image-sagra_tag)). The new `app` container starts on
-   the new, empty volume and out of maintenance mode:
+3. Deploy (see [Deploying](#deploying-scriptsdeploysh)). The new `app`
+   container starts on the new, empty volume and out of maintenance mode:
 
    ```bash
    git pull
-   docker compose up -d
+   scripts/deploy.sh <sha>
    ```
 
 4. Copy the files into the volume and give them back to the web server's
@@ -325,6 +353,7 @@ docker compose exec backup sh -ec '
   createdb "$PGDATABASE"
   pg_restore --exit-on-error --no-owner --dbname="$PGDATABASE" db.dump
 '
+docker compose run --rm app php artisan migrate --force   # a backup older than the release
 docker compose up -d
 ```
 
@@ -355,47 +384,11 @@ docker compose run --rm --no-deps --entrypoint sh backup -ec '
   sha256sum -c SHA256SUMS
   pg_restore --exit-on-error --no-owner --dbname="$PGDATABASE" db.dump
 '
+docker compose run --rm app php artisan migrate --force   # a backup older than the release
 docker compose up -d
 ```
 
 Then restore the uploaded files as above.
-
-## Automatic updates
-
-`scripts/deploy.ps1` (Windows) and `scripts/deploy.sh` (Linux/macOS) pull
-`origin/main` into the checkout, pull the image `SAGRA_TAG` names, and restart
-the containers that changed. Nothing is built: only an image that passed CI
-can go live. With a pinned sha they apply changes to the Compose file and
-the backup scripts only; with `SAGRA_TAG=main` they also follow `main`.
-Run them on a schedule for hands-off updates (poll interval = how quickly a
-new image goes live).
-
-Migrations still run when the `app` container starts: with `main`, a new
-migration goes live unattended too. During the days of an event, pin a sha.
-
-If you self-host with the tunnel, add `COMPOSE_PROFILES=tunnel` to `.env` so the
-update keeps the tunnel running.
-
-**Windows (Task Scheduler), every 5 minutes:**
-
-```powershell
-schtasks /Create /SC MINUTE /MO 5 /TN "Sagra Auto Deploy" `
-  /TR "powershell -NoProfile -ExecutionPolicy Bypass -File C:\path\to\sagra\scripts\deploy.ps1" /F
-```
-
-**Linux (cron), every 5 minutes:**
-
-```bash
-*/5 * * * * /path/to/sagra/scripts/deploy.sh >> /var/log/sagra-deploy.log 2>&1
-```
-
-Notes:
-- The machine needs read access to the repo (a private repo needs a stored
-  credential — Git Credential Manager on Windows remembers it after the first
-  `git clone`/login, or use an SSH deploy key).
-- Keep the checkout clean; the script uses `git pull --ff-only`, so only `.env`
-  (git-ignored) should differ locally.
-- Each run checks the registry for a new image: a few requests, no build.
 
 ## Notes
 
