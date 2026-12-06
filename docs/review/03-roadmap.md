@@ -3345,8 +3345,8 @@ nello smoke.
 - `composer validate`: il lock è allineato a `composer.json`.
 
 *Completato quando*
-- **Lo smoke passa con l'immagine vera:** vedi il job `image-smoke` del
-  commit.
+- **Lo smoke passa con l'immagine vera.** Sul commit `416af6e` sono verdi
+  tutti e 5 i job, compreso `image-smoke` con i 3 controlli nuovi.
 - **Deploy e `/up`: da fare (maintainer).** Al prossimo deploy l'immagine
   passa da PHP 8.3 a 8.4. Nessuna migrazione.
 
@@ -3368,8 +3368,138 @@ nello smoke.
   --version` esce con 0. L'immagine runtime non contiene composer: il
   controllo si fa con l'autoload stesso.
 
-**2.2a — Immagine pubblicata in CI** · ADR-011 · Dipende da: 2.1 · Decisione:
-D37 · Stima: 0,5 giorni
+**2.2a — Immagine pubblicata in CI ✔ fatto (6/12/2026)** · ADR-011 ·
+Dipende da: 2.1 · Decisione: D37 · Stima: 0,5 giorni
+
+**Esito.** Dopo ogni push con lint, test e smoke verdi, la CI pubblica
+`ghcr.io/antoniomuzzolini/sagra:<sha>` (sha completo, amd64). È l'immagine
+stessa che lo smoke ha provato, non una ricostruzione. Compose non costruisce
+più niente: usa l'immagine scelta da `SAGRA_TAG` nel `.env`. Senza
+`SAGRA_TAG`, Compose si rifiuta di partire. Sul server non gira più nessuna
+build, e il self-hosting usa la stessa immagine. Test PHP: 6 nuovi (1319 in
+tutto).
+
+*Codice*
+- **Un solo workflow, `.github/workflows/ci.yml`** (era `tests.yml`). Il job
+  `quality` arriva da `lint.yml`, che non c'è più: `needs:` vede solo i job
+  dello stesso file, e il lint deve fermare la pubblicazione. I nomi dei job
+  non cambiano.
+- **`image-smoke`:**
+  - la build mette le label OCI `source`, che collega il pacchetto al
+    repository su GHCR, e `revision`, lo sha;
+  - dopo l'ultimo script di smoke, e solo sui push, `docker save` e upload
+    dell'immagine come artifact (`image`, tenuto 1 giorno).
+- **Nuovo job `publish`:**
+  - `needs: [quality, backend, frontend, image-smoke]` e
+    `if: github.event_name == 'push'`. Senza funzioni di stato, `if:`
+    sottintende `success()`: basta un job rosso o annullato e `publish` non
+    parte;
+  - è l'unico job con `packages: write`, e non esegue codice del progetto:
+    niente checkout e niente build;
+  - carica l'artifact e controlla che la label `revision` sia lo sha del
+    commit e l'architettura amd64;
+  - fa login a GHCR con `GITHUB_TOKEN`, poi il push di `:<sha>`. Infine
+    `docker buildx imagetools inspect` verifica che il registry ce l'abbia.
+    Il riferimento finisce nel summary della run;
+  - **su `main` sposta anche `:main`**, ma solo se lo sha è ancora la testa
+    di `main`: una run più lenta di un commit vecchio non lo riporta
+    indietro.
+- **`docker-compose.yml`:**
+  - niente più `build: .`. App, worker e scheduler usano
+    `${SAGRA_IMAGE:-ghcr.io/antoniomuzzolini/sagra}:${SAGRA_TAG:?…}`, scritto
+    una volta sola in un'ancora YAML (`x-app-image`);
+  - senza `SAGRA_TAG`, ogni comando `docker compose` si ferma con «set
+    SAGRA_TAG in .env, see DEPLOY.md».
+- **`.env.docker.example`:** `SAGRA_TAG=main`, con il commento su quando
+  fissare uno sha, e `SAGRA_IMAGE` per un'immagine costruita in locale.
+- **`scripts/deploy.sh` e `deploy.ps1`:**
+  - senza `build:`, `up -d --build` non avrebbe più distribuito niente.
+    Adesso: `git pull`, poi `docker compose pull app worker scheduler`, poi
+    `up -d`;
+  - `db` e `backup` non vengono aggiornati da soli;
+  - è sparita l'uscita anticipata «Up to date»: con `main` l'immagine può
+    arrivare minuti dopo il commit, che il controllo su git avrebbe già
+    visto.
+- **`DEPLOY.md`:**
+  - sezione nuova «Which image (`SAGRA_TAG`)»: sha per la produzione, `main`
+    per il self-hosting, come trovare gli sha verdi, l'immagine solo amd64,
+    come provare un'immagine costruita in locale;
+  - primo deploy, aggiornamento (con il ritorno indietro: lo sha
+    precedente), tunnel e spostamento degli allegati senza `--build`;
+  - «Auto-deploy on push» diventa «Automatic updates». Avverte che con
+    `main` anche le migrazioni arrivano da sole, e che nei giorni
+    dell'evento conviene fissare uno sha;
+  - Raspberry Pi: l'immagine pubblicata è solo amd64, su ARM si costruisce
+    in locale.
+- **`CLAUDE.md`** e **`docs/dominio-e-decisioni.md`** (nota su D37); commento
+  di `scripts/smoke/lib.sh`.
+
+*Test nuovi.* `tests/Unit/ReleaseGateTest.php` legge `ci.yml` e
+`docker-compose.yml` con symfony/yaml:
+- `publish` aspetta tutti gli altri job: un controllo aggiunto in futuro
+  deve entrare nei suoi `needs`;
+- la sua condizione è esattamente `github.event_name == 'push'`;
+- nessun job e nessuno step ha `continue-on-error`, che farebbe sembrare
+  verde un fallimento;
+- solo `publish` scrive pacchetti, e non fa checkout né build;
+- l'upload è l'ultimo step di `image-smoke`, dopo build e smoke;
+- nessun servizio Compose ha `build`, e app, worker e scheduler usano
+  l'immagine pubblicata con `SAGRA_TAG` obbligatorio.
+
+*Verifiche (in locale)*
+- **Mutazioni: 16 su 16 uccise**:
+  - in `publish`: senza `quality`, senza `image-smoke`, `always()`, anche
+    sulle pull request, una ricostruzione al posto di `docker tag`, un
+    checkout;
+  - un job nuovo fuori da `needs`;
+  - `continue-on-error` su uno step dello smoke e sul job backend;
+  - `packages: write` sullo smoke o su tutto il workflow;
+  - lo smoke senza backup-restore, o con l'upload che non è più l'ultimo
+    step;
+  - in Compose: `build: .` sull'app, il worker su un'immagine locale,
+    `SAGRA_TAG` facoltativo.
+- **`docker compose config`** con l'env d'esempio: tre servizi su
+  `ghcr.io/antoniomuzzolini/sagra:main`, nessun `build`. Senza `SAGRA_TAG`
+  si ferma con il messaggio. Con `SAGRA_IMAGE=sagra` e `SAGRA_TAG=dev` usa
+  `sagra:dev`. Con l'override dello smoke usa `sagra:smoke`.
+- Shellcheck pulito sugli script.
+- Le suite: SQLite e PostgreSQL 1319 test, concorrenza 5, Vitest 101; Pint,
+  ESLint e Prettier puliti.
+
+*Completato quando*
+- **`:<sha>` esiste solo per i commit verdi:**
+  - è garantito da `needs` e dalla condizione di `publish`, che il test
+    tiene fermi;
+  - per la prova sul registry, vedi il job `publish` del commit;
+  - una prova con un commit rosso non l'ho fatta: avrebbe richiesto un
+    push rosso sul branch.
+- **Da fare (maintainer):**
+  - GitHub crea privati i pacchetti nuovi di un account personale. D37 lo
+    vuole pubblico: su GitHub, Packages → `sagra` → Package settings →
+    Change visibility → Public, una volta sola. Finché è privato, il pull
+    chiede `docker login ghcr.io`;
+  - `:main` esiste dal primo commit verde su `main` che contiene questo
+    step;
+  - il primo deploy con l'immagine pubblicata: aggiungere `SAGRA_TAG` al
+    `.env` di produzione (lo sha di un commit verde), poi `docker compose up
+    -d` e `/up`. Nessuna migrazione.
+
+*Deviazioni dal piano*
+1. **`lint.yml` confluisce in `ci.yml`.** Il piano non lo diceva, ma con due
+   workflow `publish` non può aspettare il lint.
+2. **Anche `:main`, oltre a `:<sha>`.** Senza un tag che si muove, chi fa
+   self-hosting dovrebbe cercarsi lo sha di ogni aggiornamento. In
+   produzione resta lo sha fissato (D37, deploy per tag).
+3. **`SAGRA_TAG` è obbligatorio.** Così nessuna installazione segue `main`
+   senza averlo scelto.
+4. **`deploy.sh` e `deploy.ps1` cambiano già qui**, al minimo, perché con
+   `--build` avrebbero distribuito sempre la stessa immagine senza dirlo.
+   Il 2.2b li riscrive (`deploy.sh <tag>`, rollback).
+5. **Un test PHPUnit sul workflow**, che il piano non chiedeva: senza, un
+   job aggiunto dopo potrebbe restare fuori dal cancello.
+
+**Il piano originale**
+
 - *Cosa:*
   - un workflow pubblica `ghcr.io/…:<sha>` solo dopo test, lint e smoke
     verdi;

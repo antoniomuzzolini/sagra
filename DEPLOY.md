@@ -6,6 +6,11 @@ plus PostgreSQL — all via `docker compose`. Sessions, cache and the queue live
 in Postgres, so there is no Redis to run, and FrankenPHP provides automatic
 HTTPS, so there is no separate reverse proxy.
 
+Nothing is built on the server. The image is `ghcr.io/antoniomuzzolini/sagra`,
+built and published by CI only for commits whose lint, tests and image smoke
+passed (see [Which image](#which-image-sagra_tag)). Self-hosting uses the same
+image.
+
 ## Prerequisites
 
 - A VPS with Docker + the Compose plugin.
@@ -19,7 +24,10 @@ git clone <repo> sagra && cd sagra
 cp .env.docker.example .env
 ```
 
-Fill in `.env`, then generate the two secrets it needs:
+The checkout brings the Compose file and the backup scripts; the app itself
+comes as an image. Fill in `.env`, starting with `SAGRA_TAG`, the image to run
+(see [Which image](#which-image-sagra_tag)). Then generate the two secrets it
+needs (the first command downloads the image):
 
 ```bash
 # App key
@@ -34,7 +42,7 @@ Set `BACKUP_DIR` to a disk other than the server's and create the
 `.fieste-backups` file in it (see [Backups](#backups)). Then:
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
 
 The `app` container runs the migrations on boot (`RUN_MIGRATIONS=true`). Check
@@ -51,6 +59,35 @@ create an association could reach the accounts of the others. Set
 `REGISTRATION_ENABLED=true` only if you really want to let other associations
 sign up on their own.
 
+## Which image (`SAGRA_TAG`)
+
+CI publishes `ghcr.io/antoniomuzzolini/sagra:<sha>`, `<sha>` being the
+commit's full hash, only once lint, tests and the image smoke have passed on
+that commit; it pushes the very image the smoke tested. A commit without an
+image did not pass, or its CI has not finished yet. `SAGRA_TAG` in `.env`
+picks the image for `app`,
+`worker` and `scheduler`:
+
+- **a commit's sha**, for production: the image never changes until you
+  change the tag. The commits list on GitHub shows which ones passed (the
+  green check), and the package page lists the published tags;
+- **`main`**, the latest commit on `main` that passed: handy when
+  self-hosting, but it moves, so it is updated only when you pull it (see
+  [Updating](#updating)).
+
+The image is public, so pulling it needs no login, and it is built for
+amd64 (x86-64) only. Docker Compose refuses to start without `SAGRA_TAG`, so
+the image is never left to chance.
+
+**Running an image you built yourself** (to try a change to the `Dockerfile`,
+say): build it, then point `.env` at it with `SAGRA_IMAGE` and `SAGRA_TAG`:
+
+```bash
+docker build -t sagra:dev .
+# in .env: SAGRA_IMAGE=sagra and SAGRA_TAG=dev
+docker compose up -d
+```
+
 ## Using Neon (managed Postgres) instead of the local DB
 
 1. Remove (or stop) the `db` service in `docker-compose.yml`.
@@ -66,8 +103,10 @@ sign up on their own.
 
 ## Self-hosting at home (Cloudflare Tunnel)
 
-Runs on any always-on machine — a mini-PC, a Raspberry Pi, or a Windows 11 PC
-with Docker Desktop (WSL2). Home connections rarely have a public IP (CGNAT),
+Runs on any always-on machine — a mini-PC, or a Windows 11 PC with Docker
+Desktop (WSL2). The published image is for amd64 (x86-64) only: on a
+Raspberry Pi or another ARM machine, build the image there (see
+[Which image](#which-image-sagra_tag)). Home connections rarely have a public IP (CGNAT),
 so instead of port-forwarding, a **Cloudflare Tunnel** gives a public HTTPS URL
 with nothing opened on the router.
 
@@ -79,7 +118,7 @@ with nothing opened on the router.
 3. Start everything, tunnel included:
 
    ```bash
-   docker compose --profile tunnel up -d --build
+   docker compose --profile tunnel up -d
    ```
 
 Reachability aside, the setup is identical to a VPS. Keep in mind a home box
@@ -119,19 +158,27 @@ the token tunnel above.
 
 ## Updating
 
+Bring the checkout up to date, then pick the new image. With a pinned sha,
+put the new one in `SAGRA_TAG`: `up` downloads it. With `main`, pull it
+first:
+
 ```bash
 git pull
-docker compose up -d --build
+docker compose pull app worker scheduler   # only with SAGRA_TAG=main
+docker compose up -d
 ```
 
-Old images pile up over time; `docker image prune -f` reclaims the space.
-Uploaded files survive the rebuild: they live in the `app_storage` volume.
+`up` recreates only the containers whose image or configuration changed. To
+go back, put the previous sha in `SAGRA_TAG` and run `docker compose up -d`
+again. Old images pile up over time; `docker image prune -f` reclaims the
+space. Uploaded files survive the update: they live in the `app_storage`
+volume.
 
 ## Uploaded files (the `app_storage` volume)
 
 Attachments (supply invoices and notes) are stored under
 `/app/storage/app` in the `app_storage` volume, mounted by `app`, `worker`
-and `scheduler`. They survive rebuilds and `up --force-recreate`, and the
+and `scheduler`. They survive updates and `up --force-recreate`, and the
 image never contains them. `docker compose down -v` deletes the volume:
 never run it in production.
 
@@ -155,7 +202,8 @@ the files over by hand, once:
    [Backups](#backups)), since the deploy also starts the backup service.
 2. Stop uploads, then copy the files out of the running container to a folder
    that does not exist yet (an existing one gets the copy nested inside it),
-   outside the checkout (anything inside it ends up in the next image build):
+   outside the checkout (inside it, the files could end up in a commit or
+   in an image you build):
 
    ```bash
    docker compose exec app php artisan down
@@ -170,12 +218,13 @@ the files over by hand, once:
    ```
 
    (PowerShell: `(Get-ChildItem -Recurse -File ..\attachments-before-volume).Count`.)
-3. Deploy. The new `app` container starts on the new, empty volume and out of
-   maintenance mode:
+3. Deploy. Set `SAGRA_TAG` in `.env` first (see
+   [Which image](#which-image-sagra_tag)). The new `app` container starts on
+   the new, empty volume and out of maintenance mode:
 
    ```bash
    git pull
-   docker compose up -d --build
+   docker compose up -d
    ```
 
 4. Copy the files into the volume and give them back to the web server's
@@ -311,15 +360,21 @@ docker compose up -d
 
 Then restore the uploaded files as above.
 
-## Auto-deploy on push
+## Automatic updates
 
 `scripts/deploy.ps1` (Windows) and `scripts/deploy.sh` (Linux/macOS) pull
-`origin/main` and, only if there are new commits, rebuild and restart the
-containers. Run them on a schedule for hands-off redeploys (poll interval =
-how quickly a push goes live).
+`origin/main` into the checkout, pull the image `SAGRA_TAG` names, and restart
+the containers that changed. Nothing is built: only an image that passed CI
+can go live. With a pinned sha they apply changes to the Compose file and
+the backup scripts only; with `SAGRA_TAG=main` they also follow `main`.
+Run them on a schedule for hands-off updates (poll interval = how quickly a
+new image goes live).
+
+Migrations still run when the `app` container starts: with `main`, a new
+migration goes live unattended too. During the days of an event, pin a sha.
 
 If you self-host with the tunnel, add `COMPOSE_PROFILES=tunnel` to `.env` so the
-rebuild keeps the tunnel running.
+update keeps the tunnel running.
 
 **Windows (Task Scheduler), every 5 minutes:**
 
@@ -340,8 +395,7 @@ Notes:
   `git clone`/login, or use an SSH deploy key).
 - Keep the checkout clean; the script uses `git pull --ff-only`, so only `.env`
   (git-ignored) should differ locally.
-- A rebuild spikes CPU for a couple of minutes while assets/deps compile —
-  harmless on a PC, slow on a Raspberry Pi.
+- Each run checks the registry for a new image: a few requests, no build.
 
 ## Notes
 

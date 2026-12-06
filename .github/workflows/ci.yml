@@ -1,7 +1,12 @@
-name: tests
+name: ci
 
 # Every branch: work is pushed straight to branches, without pull requests
 # (docs/review/03-roadmap.md, §4).
+#
+# Lint, tests and the image smoke run side by side; publish runs last, only
+# when all of them passed, and pushes the very image the smoke tested
+# (ADR-011, D37). One workflow because needs: only reaches jobs in the same
+# file. tests/Unit/ReleaseGateTest.php holds the gate in place.
 on:
   push:
     branches:
@@ -14,7 +19,46 @@ on:
 permissions:
   contents: read
 
+env:
+  SMOKE_IMAGE: sagra:smoke
+
 jobs:
+  # Check only, never fix: a file that needs fixing fails the job. Each check
+  # runs even when an earlier one failed, so one run reports all of them.
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install Dependencies
+        id: install
+        run: |
+          composer install -q --no-ansi --no-interaction --no-scripts --no-progress --prefer-dist
+          npm ci
+
+      - name: Pint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: vendor/bin/pint --test
+
+      - name: Prettier
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run format:check
+
+      - name: ESLint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run lint:check
+
   backend:
     name: backend (${{ matrix.database }})
     runs-on: ubuntu-latest
@@ -129,9 +173,6 @@ jobs:
   image-smoke:
     runs-on: ubuntu-latest
 
-    env:
-      SMOKE_IMAGE: sagra:smoke
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -143,8 +184,14 @@ jobs:
           echo "Compose $version"
           test "$(printf '%s\n' 2.24.4 "${version#v}" | sort -V | head -n 1)" = 2.24.4
 
+      # The labels link the package to the repository on GHCR and record the
+      # commit, which publish checks before pushing.
       - name: Build the image
-        run: docker build --tag "$SMOKE_IMAGE" .
+        run: >-
+          docker build --tag "$SMOKE_IMAGE"
+          --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          --label "org.opencontainers.image.revision=$GITHUB_SHA"
+          .
 
       - name: Boot (up --wait, /up, migrations, worker and scheduler)
         run: scripts/smoke/boot.sh
@@ -154,6 +201,21 @@ jobs:
 
       - name: Backup and restore
         run: scripts/smoke/backup-restore.sh
+
+      # Reached only when every check above passed. publish pushes this very
+      # image: never a rebuild, which could differ from what was tested.
+      - name: Save the image for publish
+        if: github.event_name == 'push'
+        run: docker save --output image.tar "$SMOKE_IMAGE"
+
+      - name: Upload the image
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: image.tar
+          retention-days: 1
+          if-no-files-found: error
 
   frontend:
     runs-on: ubuntu-latest
@@ -173,3 +235,61 @@ jobs:
 
       - name: Vitest
         run: npm run test
+
+  # ghcr.io/<owner>/<repo>:<sha>, only for a push whose lint, tests and image
+  # smoke all passed (ADR-011, D37). The only job that may write packages, and
+  # it runs no project code: it pushes the image image-smoke tested. On main
+  # it also moves :main, the tag self-hosting follows (DEPLOY.md).
+  publish:
+    needs: [quality, backend, frontend, image-smoke]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Download the tested image
+        uses: actions/download-artifact@v4
+        with:
+          name: image
+
+      - name: Load it, and check it is this commit's, for amd64
+        run: |
+          docker load --input image.tar
+          revision=$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$SMOKE_IMAGE")
+          architecture=$(docker image inspect --format '{{ .Architecture }}' "$SMOKE_IMAGE")
+          echo "revision $revision, architecture $architecture"
+          test "$revision" = "$GITHUB_SHA"
+          test "$architecture" = amd64
+
+      - name: Log in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Push :<sha>
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
+          docker tag "$SMOKE_IMAGE" "$image"
+          docker push --quiet "$image"
+          docker buildx imagetools inspect "$image"
+          echo "Published \`$image\`" >>"$GITHUB_STEP_SUMMARY"
+
+      # Only while this commit is still main's head: a slower run of an older
+      # commit must not move :main back.
+      - name: Move :main
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "main has moved on to $head: :main stays where it is"
+            exit 0
+          fi
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker tag "$SMOKE_IMAGE" "$image:main"
+          docker push --quiet "$image:main"
+          echo "Moved \`$image:main\` to $GITHUB_SHA" >>"$GITHUB_STEP_SUMMARY"

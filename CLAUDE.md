@@ -15,15 +15,16 @@ prevalentemente da smartphone. I dati dei volontari sono dati personali
 
 - PHP 8.4+, Laravel 12, Inertia 2, Vue 3 + TypeScript, Tailwind 3
 - PostgreSQL (test su SQLite in memoria)
-- Docker: un'immagine usata per il deploy SaaS e per il self-hosting
-  (vedi `DEPLOY.md`)
+- Docker: un'immagine usata per il deploy SaaS e per il self-hosting,
+  pubblicata dalla CI su GHCR (vedi `DEPLOY.md`)
 
 ## Convenzioni
 
 - Codice e commit in inglese; documentazione utente in italiano.
 - Formattazione: Pint (PHP), ESLint + Prettier (frontend). La CI
-  (`.github/workflows/`) esegue lint e test a ogni push, su qualunque branch,
-  con i test backend su SQLite e su PostgreSQL 16.
+  (`.github/workflows/ci.yml`) esegue lint e test a ogni push, su qualunque
+  branch, con i test backend su SQLite e su PostgreSQL 16. Se lint, test e
+  smoke dell'immagine sono verdi, pubblica `ghcr.io/antoniomuzzolini/sagra:<sha>`.
 
 ## Comandi
 

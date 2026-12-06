@@ -1,0 +1,127 @@
+<?php
+
+namespace Tests\Unit;
+
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\Yaml\Yaml;
+
+/**
+ * D37: an image ghcr.io/…:<sha> exists only for commits whose lint, tests and
+ * image smoke passed, and Compose runs that image instead of building one.
+ * These tests hold the shape of .github/workflows/ci.yml and
+ * docker-compose.yml that makes it so.
+ *
+ * @see docs/review/03-roadmap.md step 2.2a
+ */
+class ReleaseGateTest extends TestCase
+{
+    /** docker build or docker buildx build, not docker buildx imagetools. */
+    private const BUILD = '/docker (buildx )?build\b/';
+
+    /**
+     * Every other job gates publishing: a check added later must join
+     * publish's needs, or this test fails.
+     */
+    public function test_publish_waits_for_every_other_job()
+    {
+        $jobs = $this->workflow()['jobs'];
+        $gates = array_values(array_diff(array_keys($jobs), ['publish']));
+
+        $needs = (array) $jobs['publish']['needs'];
+        sort($needs);
+        sort($gates);
+
+        $this->assertSame($gates, $needs);
+        $this->assertContains('image-smoke', $needs);
+    }
+
+    /**
+     * Without a status function, if: implies success(): publish is skipped
+     * as soon as one of its needs fails or is cancelled. always(), failure()
+     * or !cancelled() here would publish a red commit.
+     */
+    public function test_publish_runs_only_for_a_push_and_only_on_success()
+    {
+        $this->assertSame("github.event_name == 'push'", $this->workflow()['jobs']['publish']['if']);
+    }
+
+    /**
+     * A failing step or job with continue-on-error still reads as success to
+     * the jobs that need it.
+     */
+    public function test_no_job_or_step_lets_a_failure_through()
+    {
+        foreach ($this->workflow()['jobs'] as $name => $job) {
+            $this->assertArrayNotHasKey('continue-on-error', $job, $name);
+
+            foreach ($job['steps'] ?? [] as $step) {
+                $this->assertArrayNotHasKey('continue-on-error', $step, $name.': '.($step['name'] ?? $step['uses'] ?? ''));
+            }
+        }
+    }
+
+    /**
+     * Only publish may write packages, and it runs no project code: it pushes
+     * the image image-smoke built and tested.
+     */
+    public function test_only_publish_writes_packages()
+    {
+        $workflow = $this->workflow();
+
+        $this->assertSame(['contents' => 'read'], $workflow['permissions']);
+
+        foreach ($workflow['jobs'] as $name => $job) {
+            $writes = ($job['permissions']['packages'] ?? null) === 'write';
+            $this->assertSame($name === 'publish', $writes, $name);
+        }
+
+        $steps = $workflow['jobs']['publish']['steps'];
+        $this->assertNotContains('actions/checkout@v4', array_column($steps, 'uses'));
+        $this->assertDoesNotMatchRegularExpression(self::BUILD, implode("\n", array_column($steps, 'run')));
+    }
+
+    /**
+     * The upload is image-smoke's last step: reached only once every smoke
+     * script passed.
+     */
+    public function test_the_image_published_is_the_one_the_smoke_tested()
+    {
+        $steps = $this->workflow()['jobs']['image-smoke']['steps'];
+        $last = end($steps);
+
+        $this->assertSame('actions/upload-artifact@v4', $last['uses']);
+        $this->assertSame('image', $last['with']['name']);
+        $this->assertMatchesRegularExpression(self::BUILD, implode("\n", array_column($steps, 'run')));
+        $this->assertStringContainsString('scripts/smoke/backup-restore.sh', implode("\n", array_column($steps, 'run')));
+    }
+
+    public function test_compose_runs_the_published_image_and_builds_nothing()
+    {
+        $compose = Yaml::parseFile($this->path('docker-compose.yml'));
+
+        foreach ($compose['services'] as $name => $service) {
+            $this->assertArrayNotHasKey('build', $service, $name);
+        }
+
+        foreach (['app', 'worker', 'scheduler'] as $name) {
+            $this->assertSame(
+                '${SAGRA_IMAGE:-ghcr.io/antoniomuzzolini/sagra}:${SAGRA_TAG:?set SAGRA_TAG in .env, see DEPLOY.md}',
+                $compose['services'][$name]['image'],
+                $name,
+            );
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function workflow(): array
+    {
+        return Yaml::parseFile($this->path('.github/workflows/ci.yml'));
+    }
+
+    private function path(string $file): string
+    {
+        return dirname(__DIR__, 2).'/'.$file;
+    }
+}

@@ -1,23 +1,23 @@
-# deploy.ps1 — pull the latest main and redeploy only when something changed.
-# Meant to run on a schedule (see DEPLOY.md → "Auto-deploy on push").
+# deploy.ps1 — bring the checkout and the app image up to date, and restart
+# what changed. Meant to run on a schedule (see DEPLOY.md → "Automatic updates").
+#
+# Nothing is built here: the image is the one SAGRA_TAG names in .env, which
+# CI published only after lint, tests and the image smoke passed. A pinned
+# sha never moves; main follows the latest such commit on main.
 $ErrorActionPreference = 'Stop'
 
 # Repo root (this script lives in scripts/).
 Set-Location (Join-Path $PSScriptRoot '..')
 
-git fetch origin main --quiet
-$local = git rev-parse HEAD
-$remote = git rev-parse origin/main
+# Compose and backup-script changes come with the checkout.
+git pull --ff-only --quiet origin main
 
-if ($local -eq $remote) {
-    Write-Host "Up to date ($local)."
-    exit 0
-}
+# Only the app image: db and backup keep the image they run until you update
+# them on purpose.
+docker compose pull --quiet app worker scheduler
 
-Write-Host "New commits $local -> $remote. Redeploying..."
-git pull --ff-only origin main
-
+# Recreates only the containers whose image or configuration changed.
 # COMPOSE_PROFILES (e.g. "tunnel") in .env is picked up automatically.
-docker compose up -d --build
+docker compose up -d
 docker image prune -f
 Write-Host "Done."

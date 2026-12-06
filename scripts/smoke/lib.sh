@@ -4,7 +4,7 @@
 #
 # The image under test is SMOKE_IMAGE (default sagra:latest): build it first,
 # the scripts never build. CI builds it and runs them all (job image-smoke in
-# .github/workflows/tests.yml).
+# .github/workflows/ci.yml).
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
