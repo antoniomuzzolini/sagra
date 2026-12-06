@@ -45,7 +45,9 @@ prevalentemente da smartphone. I dati dei volontari sono dati personali
   `deploy-rollback.sh` (`SMOKE_IMAGE=…` per un altro tag). In CI è il job
   `image-smoke`.
 - Deploy: `scripts/deploy.sh <sha>` (migrazioni come passo separato, rollback
-  automatico se `/up` non risponde); i container non migrano all'avvio. Vedi
+  automatico se `/up` o `/login` non rispondono); i container non migrano
+  all'avvio. Rifiuta durante le fasi di servizio delle associazioni, da ieri a
+  domani (`php artisan deploy:allowed`); `--force` per gli hotfix. Vedi
   `DEPLOY.md`.
 - Test frontend: `npm run test` (Vitest + Vue Test Utils, jsdom)
 - Lint/format PHP: `vendor/bin/pint` (`vendor/bin/pint --test` in CI)

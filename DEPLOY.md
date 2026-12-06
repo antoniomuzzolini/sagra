@@ -177,19 +177,45 @@ scripts/deploy.sh <sha>
 In order, it:
 
 1. pulls the image; a sha already on the machine is not downloaded again;
-2. runs the migrations with it, as a step of their own. If they fail,
+2. checks the **freeze** (below): during an event, it stops here;
+3. runs the migrations with it, as a step of their own. If they fail,
    nothing has restarted: the running version keeps running;
-3. starts `app`, `worker` and `scheduler` on the new image and waits until
+4. starts `app`, `worker` and `scheduler` on the new image and waits until
    the app is healthy, i.e. `/up` answers 200. Worker and scheduler start only
-   once it is;
-4. writes the sha in `SAGRA_TAG` in `.env`, starts the other services, and
+   once it is. Then the smoke test: the login page must answer 200 too, which
+   `/up` alone doesn't prove (views, built assets, sessions);
+5. writes the sha in `SAGRA_TAG` in `.env`, starts the other services, and
    removes the images older than the previous one.
 
-**If the app doesn't turn healthy, it goes back by itself** to the image that
-ran before, and exits with 1; with 2 if that one doesn't come back either
-(then look at `docker compose logs app`). The migrations stay: every
-migration must be backward compatible, so that the previous version runs on
-the new schema (add first; remove in a later release).
+**If the app doesn't turn healthy, or the login page doesn't answer, it goes
+back by itself** to the image that ran before, and exits with 1; with 2 if
+that one doesn't come back either (then look at `docker compose logs app`).
+The migrations stay: every migration must be backward compatible, so that
+the previous version runs on the new schema (add first; remove in a later
+release).
+
+**The freeze.** No deploy while an association is serving the public, nor
+the day before or after: `deploy.sh` refuses, exits with 1 and changes
+nothing, as long as any association on this installation has a service
+phase (*fruizione*) from yesterday to tomorrow. Preparation and teardown
+phases don't count, and the days are Italy's (`APP_TIMEZONE`). To see where
+you stand, without deploying:
+
+```bash
+docker compose exec app php artisan deploy:allowed
+```
+
+**A hotfix that cannot wait** goes past the freeze with `--force`. The
+freeze check still runs and prints what it would have said, then the deploy
+goes on, with its smoke test and its rollback as usual:
+
+```bash
+scripts/deploy.sh --force <sha>
+```
+
+Then open the app and try what the hotfix fixes. Keep it to fixes: the
+freeze is there because a release that goes wrong during the event costs
+the most.
 
 To go back by hand, deploy the previous sha: `scripts/deploy.sh <sha>`. The
 previous image stays on the machine for that.

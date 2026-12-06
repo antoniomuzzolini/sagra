@@ -1,19 +1,23 @@
 #!/bin/sh
-# deploy.sh <tag> — deploy the app image CI published for <tag>, a commit's
-# full sha, or main (pinned to the commit it points to). See DEPLOY.md →
-# "Deploying". Run it by hand: a release that fails would be tried again at
-# every run of a schedule, with the app down each time.
+# deploy.sh [--force] <tag> — deploy the app image CI published for <tag>, a
+# commit's full sha, or main (pinned to the commit it points to). See
+# DEPLOY.md → "Deploying". Run it by hand: a release that fails would be
+# tried again at every run of a schedule, with the app down each time.
 #
 #   1. pull the image; a sha already here is not downloaded again, since a
 #      sha names one image for good;
-#   2. migrate with the new image, as a step of its own: if it fails,
+#   2. the freeze: php artisan deploy:allowed, with the new image, refuses
+#      while an association has a service phase from yesterday to tomorrow.
+#      --force, for a hotfix, goes on all the same;
+#   3. migrate with the new image, as a step of its own: if it fails,
 #      nothing has restarted;
-#   3. start app, worker and scheduler on it and wait until the app is
-#      healthy, i.e. /up answers 200 (the image's healthcheck);
-#   4. pin SAGRA_TAG=<sha> in .env, start the other services, and keep only
+#   4. start app, worker and scheduler on it, wait until the app is healthy,
+#      i.e. /up answers 200 (the image's healthcheck), then the smoke: /login
+#      must answer 200 too;
+#   5. pin SAGRA_TAG=<sha> in .env, start the other services, and keep only
 #      this image and the previous one.
 #
-# If 3 fails, the image that ran before starts again. The migrations stay:
+# If 4 fails, the image that ran before starts again. The migrations stay:
 # they must be backward compatible, so that the previous release runs on the
 # new schema (roadmap §4).
 #
@@ -51,6 +55,13 @@ start() {
 	SAGRA_TAG=$1 compose up -d --wait --wait-timeout 180 app worker scheduler
 }
 
+# A page a person opens, through the views, the built assets and the
+# sessions in the database: /up only boots the framework. Asked on the
+# image's probe listener, plain HTTP on the loopback.
+smoke() {
+	SAGRA_TAG=$1 compose exec -T app curl -fsS -o /dev/null http://127.0.0.1:8081/login
+}
+
 # Writes SAGRA_TAG=$1 in the env file. Copied back with cat, not moved, so
 # that .env keeps its owner and mode; mktemp's file is readable by its owner
 # only, as .env holds secrets.
@@ -66,8 +77,13 @@ pin() {
 	fi
 }
 
+force=false
+if [ "${1:-}" = --force ]; then
+	force=true
+	shift
+fi
 if [ $# -ne 1 ]; then
-	echo "usage: $0 <tag>   (a commit's full sha, or main)" >&2
+	echo "usage: $0 [--force] <tag>   (a commit's full sha, or main)" >&2
 	exit 1
 fi
 tag=$1
@@ -112,6 +128,18 @@ if ! is_sha "$tag"; then
 	fi
 fi
 
+# Asked with the new image, before anything changes. With --force it still
+# answers, so that the output says what the hotfix went past.
+if SAGRA_TAG=$tag compose run --rm -T app php artisan deploy:allowed; then
+	:
+elif [ "$force" = true ]; then
+	say "--force: deploying all the same"
+else
+	say "FAILED: deploy:allowed refused, see above; nothing changed"
+	say "a hotfix that cannot wait: $0 --force $1"
+	exit 1
+fi
+
 say "migrating with $tag"
 if ! SAGRA_TAG=$tag compose run --rm -T app php artisan migrate --force; then
 	say "FAILED: the migrations did not complete; ${previous:-nothing} still runs"
@@ -119,7 +147,16 @@ if ! SAGRA_TAG=$tag compose run --rm -T app php artisan migrate --force; then
 fi
 
 say "starting $tag"
-if start "$tag"; then
+healthy=false
+if ! start "$tag"; then
+	say "$tag did not turn healthy"
+elif ! smoke "$tag"; then
+	say "$tag is up, but /login does not answer 200"
+else
+	healthy=true
+fi
+
+if [ "$healthy" = true ]; then
 	pin "$tag"
 	SAGRA_TAG=$tag compose up -d
 	keep=$(if [ -n "$previous" ]; then image_for "$previous"; fi)
@@ -130,7 +167,6 @@ if start "$tag"; then
 	exit 0
 fi
 
-say "$tag did not turn healthy"
 if [ -z "$previous" ]; then
 	say "FAILED: nothing ran before, nothing to go back to"
 	exit 2

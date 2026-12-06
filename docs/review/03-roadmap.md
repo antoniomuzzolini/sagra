@@ -3685,8 +3685,11 @@ nuovi (1321 in tutto).
   - in locale, con l'immagine vera, B e D tornano da soli ad A e `/up`
     risponde 200;
   - A gira sullo schema di D e ci scrive;
-  - in CI lo prova il job `image-smoke` di questo commit. Lo annoto dopo il
-    run.
+  - **in CI**, sul commit `8e59368` (annotato dal 2.3, dopo il run), sono
+    verdi tutti e 6 i job. `image-smoke` passa 64 controlli sull'immagine
+    FrankenPHP costruita lì: `boot.sh` 11, `storage-persistence.sh` 4,
+    `backup-restore.sh` 22 e `deploy-rollback.sh` 27, in 3 minuti. B e D
+    tornano ad A, come in locale, e `:8e59368…` è su GHCR.
 - **Da fare (maintainer):** il primo deploy in produzione con
   `scripts/deploy.sh <sha>`, poi `/up`.
 
@@ -3729,8 +3732,131 @@ nuovi (1321 in tutto).
 - *Completato quando:* `docker compose up` senza variabili non esegue
   migrazioni, e il rollback è stato provato.
 
-**2.3 — Freeze calcolato** · ADR-011 · Dipende da: 2.2b · Decisione: D37 ·
-Stima: 0,5 giorni
+**2.3 — Freeze calcolato ✔ fatto (6/12/2026)** · ADR-011 · Dipende da:
+2.2b · Decisione: D37 · Stima: 0,5 giorni
+
+**Esito.** `scripts/deploy.sh` non distribuisce niente mentre
+un'associazione è in servizio, né il giorno prima o dopo. Lo decide
+`php artisan deploy:allowed`, che fallisce se una qualunque associazione ha
+una fase di servizio che tocca l'intervallo da ieri a domani. Per un hotfix
+c'è `--force`: il controllo gira lo stesso e lascia traccia nel log, poi il
+deploy va avanti. Ogni deploy finisce con uno smoke: oltre a `/up`, anche
+`/login` deve rispondere 200, altrimenti lo script torna da solo
+all'immagine di prima. Test PHP: 10 nuovi (1331 in tutto).
+
+*Codice*
+- **`App\Console\Commands\CheckDeployAllowed`**, il comando
+  `deploy:allowed`:
+  - cerca le fasi di tipo `service` con `starts_on` fino a domani e
+    `ends_on` da ieri in poi, in tutte le associazioni. Un'installazione le
+    serve tutte, quindi ne basta una in servizio per bloccare;
+  - ieri e domani sono date nel fuso dell'app (`Europe/Rome`): il giorno
+    cambia a mezzanotte di Roma;
+  - le date vanno alla query come date, non come stringhe: su SQLite una
+    colonna `date` contiene anche l'ora, e `2027-06-11 00:00:00` viene dopo
+    `2027-06-11`;
+  - se trova fasi esce con 1 ed elenca associazione, evento e date. Se no,
+    esce con 0 e dice quale intervallo ha controllato;
+  - un database senza la tabella `phases` permette il deploy: è quello del
+    primo deploy, che controlla prima di migrare.
+- **`scripts/deploy.sh [--force] <tag>`:**
+  - il controllo gira dopo il pull e prima delle migrazioni, con
+    `compose run` sull'immagine nuova: decide il codice che si sta per
+    distribuire, quando ancora non è cambiato niente;
+  - se rifiuta, lo script esce con 1 («nothing changed») e suggerisce lo
+    stesso comando con `--force`;
+  - con `--force` il controllo gira lo stesso, la sua risposta resta nel
+    log, e il deploy prosegue;
+  - lo smoke dopo l'avvio è un `curl` di `/login` sul listener di prova,
+    dentro il container `app`. Se la risposta non è 200, il deploy conta
+    come «non sano»: si torna all'immagine di prima, come per `/up`.
+- **`deploy-rollback.sh`:** due scenari nuovi e uno cambiato (vedi i test).
+  Ho corretto anche il controllo «the other images are gone»: con
+  `! docker image inspect a b c`, bastava che ne mancasse una.
+- **`DEPLOY.md`:** il freeze, come vedere a che punto si è
+  (`deploy:allowed`), l'hotfix con `--force` e lo smoke nei passi del
+  deploy. Aggiornati anche **`CLAUDE.md`** e la nota su D37.
+
+*Test nuovi*
+- **`tests/Feature/Release/DeployAllowedCommandTest.php`**, 10 test. Nei
+  test oggi è giovedì 10 giugno 2027:
+  - nessuna fase: permesso, e il messaggio dice l'intervallo;
+  - una fase di servizio oggi: bloccato, con associazione, evento e date in
+    tabella;
+  - una che inizia domani, o che è finita ieri: bloccato;
+  - una che inizia dopodomani, o che è finita l'altroieri: permesso;
+  - preparazione e smontaggio oggi: permesso;
+  - due associazioni, una in servizio oggi e l'altra a luglio: bloccato, e
+    la tabella nomina solo quella in servizio;
+  - con una fase dall'11: alle 23:30 del 9 giugno permesso, alle 00:30 del
+    10 bloccato. A quell'ora, in UTC, è ancora il 9;
+  - senza la tabella `phases`: permesso.
+- **`deploy-rollback.sh`, 38 controlli** (erano 27):
+  - **F, un'immagine senza `public/build/manifest.json`:** `/up` risponde
+    200 e `/login` 500. Lo script esce con 1, dice che `/login` non
+    risponde e torna ad A, dove `/login` risponde 200;
+  - **`main` durante una fase di servizio**, inserita nel database da oggi
+    a dopodomani: esce con 1, nomina l'evento, non migra, gira ancora A e il
+    `.env` dice A;
+  - **`main` con `--force`:** esce con 0 e dice che è andato oltre il
+    freeze. Poi va come prima: fissato a C, gira C, A tenuta e le altre
+    tolte.
+
+*Verifiche (in locale)*
+- **L'immagine.** Qui la build vera non si fa: nel container di build
+  Composer non si fida della CA del proxy. L'immagine di prova è quella del
+  2.2b (`:682872e…`, più Caddyfile, entrypoint e `HEALTHCHECK`), con in più
+  il comando nuovo. `deploy-rollback.sh` passa tutti i 38 controlli.
+- **Lo smoke con un dominio:** con `APP_DOMAIN` impostato, `/login` sul
+  listener di prova risponde 200, mentre la porta 80 risponde 308.
+- **Mutazioni sul comando: 10 su 10 uccise su SQLite**:
+  - gli estremi dell'intervallo esclusi, o allargati di un giorno da una
+    parte o dall'altra;
+  - ogni tipo di fase;
+  - le date in UTC;
+  - senza il controllo sullo schema;
+  - le date passate come stringhe;
+  - esce con 0 anche quando blocca;
+  - guarda una sola associazione.
+
+  Su PostgreSQL sono 9 su 10: lì le date passate come stringhe funzionano,
+  perché PostgreSQL le confronta come date. La CI gira su entrambi.
+- **Mutazioni su `deploy.sh`: 4 su 4 uccise**, con `deploy-rollback.sh`
+  sull'immagine di prova:
+  - senza il controllo: il deploy durante la fase di servizio esce con 0;
+  - il controllo dopo le migrazioni: fallisce «it migrated nothing»;
+  - `--force` ignorato: il deploy forzato esce con 1;
+  - senza lo smoke: F risulta sano ed esce con 0.
+- Shellcheck pulito.
+- Le suite: SQLite e PostgreSQL 1331 test, concorrenza 5, Vitest 101;
+  Pint, ESLint e Prettier puliti.
+
+*Completato quando*
+- **Il comando ha i suoi test, con fase di servizio sì e no:** verdi su
+  SQLite e PostgreSQL in locale. In CI li annoto con il prossimo step.
+- **`deploy.sh` lo chiama**, con `--force` documentato in `DEPLOY.md` e lo
+  smoke dopo l'avvio. Lo prova `deploy-rollback.sh`, in locale e nel job
+  `image-smoke` di questo commit.
+- **Da fare (maintainer):** il deploy in produzione, poi `/up`.
+
+*Deviazioni dal piano*
+1. **Lo smoke gira a ogni deploy**, non solo dopo un `--force`, e se
+   fallisce si torna indietro. Il percorso è uno solo, e una release con
+   `/up` sano ma le pagine rotte (per esempio senza asset) non resta in
+   produzione.
+2. **Il controllo usa l'immagine nuova, non quella in esecuzione.** Decide
+   il codice che si distribuisce, e funziona anche al primo deploy, quando
+   non gira niente. Di conseguenza, per tornare a mano a un'immagine di
+   prima del 2.3, che non ha il comando, serve `--force`.
+3. **Un database senza schema permette il deploy:** senza questo, il primo
+   deploy si fermerebbe sulla tabella mancante.
+4. **I test sono feature e non unit,** perché il comando legge il
+   database. Stanno in una cartella nuova, `tests/Feature/Release`.
+5. **Corretto un controllo del 2.2b** in `deploy-rollback.sh`: quello sulle
+   immagini tolte.
+
+**Il piano originale**
+
 - *Cosa:*
   - comando `deploy:allowed`, che fallisce se un tenant ha una fase di
     servizio tra ieri e domani;

@@ -1,18 +1,21 @@
 #!/bin/sh
-# Smoke test (roadmap 2.2b): scripts/deploy.sh deploys by tag, with the
-# migrations as a step of their own, and goes back by itself to the image
-# that ran before when the new one does not turn healthy. Four images derived
-# from the one under test, each labelled with its own fake commit (and E,
-# a tag that doesn't exist):
+# Smoke test (roadmap 2.2b and 2.3): scripts/deploy.sh deploys by tag, with
+# the migrations as a step of their own, and goes back by itself to the image
+# that ran before when the new one does not turn healthy or fails the smoke.
+# It deploys nothing while an association is in service, unless forced. Five
+# images derived from the one under test, each labelled with its own fake
+# commit (and E, a tag that doesn't exist):
 #
 #   A  as it is;
 #   B  /up broken;
 #   C  an additive migration (a nullable column on sessions);
-#   D  C's migration, and /up broken.
+#   D  C's migration, and /up broken;
+#   F  no built assets: /up answers, /login does not.
 #
-# A first, then B and D, which must both come back to A, D leaving its
+# A first, then B, F and D, which must all come back to A, D leaving its
 # migration behind: A must still answer on the new schema, writing a session
-# row. Then main, pointing at C, which deploy.sh pins to C's commit.
+# row. Then main, pointing at C: refused while a service phase is on, then
+# deployed with --force, and pinned to C's commit.
 #
 #   scripts/smoke/deploy-rollback.sh           # SMOKE_IMAGE=… to pick the image
 #
@@ -31,6 +34,7 @@ A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 C=cccccccccccccccccccccccccccccccccccccccc
 D=dddddddddddddddddddddddddddddddddddddddd
+F=ffffffffffffffffffffffffffffffffffffffff
 
 mkdir "$WORK/build"
 cat >"$WORK/build/smoke_migration.php" <<'PHP'
@@ -51,15 +55,22 @@ return new class extends Migration
 };
 PHP
 
-# derive tag [migration] [broken]
+# derive tag [migration] [broken] [noassets]
 derive() {
+	tag=$1
+	shift
 	{
 		echo "FROM $SMOKE_IMAGE"
-		echo "LABEL org.opencontainers.image.revision=$1"
-		[ "${2:-}" != migration ] || echo "COPY smoke_migration.php database/migrations/2099_01_01_000000_smoke_additive.php"
-		[ "${3:-}" != broken ] || echo "RUN echo '<?php http_response_code(500);' > public/index.php"
+		echo "LABEL org.opencontainers.image.revision=$tag"
+		for change in "$@"; do
+			case $change in
+			migration) echo "COPY smoke_migration.php database/migrations/2099_01_01_000000_smoke_additive.php" ;;
+			broken) echo "RUN echo '<?php http_response_code(500);' > public/index.php" ;;
+			noassets) echo "RUN rm public/build/manifest.json" ;;
+			esac
+		done
 	} >"$WORK/build/Dockerfile"
-	quiet docker build --quiet --tag "$REPO:$1" "$WORK/build"
+	quiet docker build --quiet --tag "$REPO:$tag" "$WORK/build"
 }
 
 set_env SAGRA_IMAGE "$REPO"
@@ -98,10 +109,10 @@ check "/up answers 200" test "$(answers /up)" = 200
 
 # Built after A's deploy, which removes every other image of the repository
 # but the one before.
-if derive "$B" - broken && derive "$C" migration && derive "$D" migration broken; then
-	pass "images B, C and D build"
+if derive "$B" broken && derive "$C" migration && derive "$D" migration broken && derive "$F" noassets; then
+	pass "images B, C, D and F build"
 else
-	fail "images B, C and D build"
+	fail "images B, C, D and F build"
 	exit 1
 fi
 
@@ -117,6 +128,13 @@ check "the app runs A again" runs "$A"
 check "SAGRA_TAG still says A" test "$(pinned)" = "$A"
 check "/up answers 200" test "$(answers /up)" = 200
 
+echo "--- F, /up answers but /login does not (no built assets)"
+deploy_fails "$F"
+check "it says /login does not answer" grep -q "/login does not answer 200" "$WORK/deploy.log"
+check "it went back to A" grep -q "back on $A" "$WORK/deploy.log"
+check "the app runs A again" runs "$A"
+check "/login answers 200" test "$(answers /login)" = 200
+
 echo "--- D, an additive migration and /up broken"
 deploy_fails "$D"
 check "D's migration stays (sessions.smoke_note)" test "$(columns)" = 1
@@ -126,11 +144,32 @@ check "/login answers 200, its session written on D's schema" test "$(answers /l
 sessions=$(compose exec -T db sh -c 'psql -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select count(*) from sessions"')
 check "the session row is there ($sessions)" test "$sessions" -ge 1
 
-echo "--- main, pointing at C"
+echo "--- main, pointing at C, while an association is in service"
 docker tag "$REPO:$C" "$REPO:main"
-check "deploy.sh main exits 0" quiet deploy main
+compose exec -T db sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+with t as (
+    insert into tenants (name, slug, created_at, updated_at)
+    values ('Pro Loco Smoke', 'pro-loco-smoke', now(), now()) returning id
+), e as (
+    insert into events (tenant_id, name, created_at, updated_at)
+    select id, 'Sagra Smoke', now(), now() from t returning id, tenant_id
+)
+insert into phases (tenant_id, event_id, type, starts_on, ends_on, created_at, updated_at)
+select tenant_id, id, 'service', current_date, current_date + 2, now(), now() from e;
+SQL
+deploy_fails main
+check "it says deploys are frozen, naming the event" grep -q "Sagra Smoke" "$WORK/deploy.log"
+check "it migrated nothing" sh -c '! grep -q "^deploy: migrating" "$1"' sh "$WORK/deploy.log"
+check "the app still runs A" runs "$A"
+check "SAGRA_TAG still says A" test "$(pinned)" = "$A"
+
+echo "--- main again, with --force: a hotfix"
+deploy --force main >"$WORK/deploy.log" 2>&1 && status=0 || status=$?
+grep '^deploy:' "$WORK/deploy.log" | sed 's/^/    /'
+check "deploy.sh --force main exits 0 (got $status)" test "$status" = 0
+check "it says it went past the freeze" grep -q -- "--force: deploying all the same" "$WORK/deploy.log"
 check "SAGRA_TAG is pinned to C's commit, not to main" test "$(pinned)" = "$C"
 check "the app runs C" runs "$C"
 check "/up answers 200" test "$(answers /up)" = 200
 check "the image before it is kept, for a rollback" quiet docker image inspect "$REPO:$A"
-check "the other images are gone" sh -c '! docker image inspect "$1:$2" "$1:$3" "$1:main" >/dev/null 2>&1' sh "$REPO" "$B" "$D"
+check "the other images are gone" sh -c 'for image; do ! docker image inspect "$image" >/dev/null 2>&1 || exit 1; done' sh "$REPO:$B" "$REPO:$D" "$REPO:$F" "$REPO:main"
