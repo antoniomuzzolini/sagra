@@ -3368,9 +3368,8 @@ nello smoke.
   --version` esce con 0. L'immagine runtime non contiene composer: il
   controllo si fa con l'autoload stesso.
 
-**2.2a — Immagine pubblicata in CI ✔ codice (6/12/2026), primo push su GHCR
-da sbloccare (maintainer)** · ADR-011 · Dipende da: 2.1 · Decisione: D37 ·
-Stima: 0,5 giorni
+**2.2a — Immagine pubblicata in CI ✔ fatto (6/12/2026)** · ADR-011 ·
+Dipende da: 2.1 · Decisione: D37 · Stima: 0,5 giorni
 
 **Esito.** Dopo ogni push con lint, test e smoke verdi, la CI pubblica
 `ghcr.io/antoniomuzzolini/sagra:<sha>` (sha completo, amd64). È l'immagine
@@ -3380,19 +3379,17 @@ più niente: usa l'immagine scelta da `SAGRA_TAG` nel `.env`. Senza
 build, e il self-hosting usa la stessa immagine. Test PHP: 6 nuovi (1319 in
 tutto).
 
-**Stato: il primo push su GHCR è stato rifiutato.** Sul commit `01b13a7`
-lint, test e smoke sono verdi. Il job `publish` ha caricato l'immagine e
-verificato sha e amd64, poi il registry ha risposto `denied`. Il motivo:
-- il pacchetto `ghcr.io/antoniomuzzolini/sagra` **esiste già**, pubblico e
-  senza tag (verificato con una richiesta anonima al registry);
-- è stato creato fuori da questo workflow, e a giudicare dal rifiuto non dà
-  accesso in scrittura a questo repository;
-- il `GITHUB_TOKEN` del repository quindi non può scriverci, anche con
-  `packages: write`, che il log del job conferma concesso.
+**Il primo push è stato rifiutato, il secondo no.**
+- **`01b13a7`:** lint, test e smoke verdi. `publish` ha caricato l'immagine
+  e verificato sha e amd64, poi GHCR ha risposto `denied`: `:01b13a7…` non
+  esiste;
+- **`63132c9`**, il commit dopo, che cambia solo la roadmap: tutti e 6 i job
+  verdi, e `:63132c9…` è su GHCR.
 
-Si sblocca dalle impostazioni del pacchetto, vedi *Da fare (maintainer)*.
-Fino ad allora `publish` resta rosso su ogni push, e il cancello fa il suo
-lavoro: nessuna immagine esce.
+La causa del primo rifiuto non è accertata. Subito dopo, il pacchetto
+risultava già esistente, pubblico e senza tag, e il codice non è cambiato
+tra i due tentativi. Se si ripresenta: Package settings → Manage Actions
+access → `antoniomuzzolini/sagra` con ruolo Write.
 
 *Codice*
 - **Un solo workflow, `.github/workflows/ci.yml`** (era `tests.yml`). Il job
@@ -3485,21 +3482,13 @@ lavoro: nessuna immagine esce.
 - **`:<sha>` esiste solo per i commit verdi:**
   - è garantito da `needs` e dalla condizione di `publish`, che il test
     tiene fermi;
-  - **la prova sul registry manca ancora:** il push è stato rifiutato (vedi
-    *Stato*). Si fa rilanciando il job `publish` dopo aver dato l'accesso;
+  - **sul registry**, con richieste anonime: `:63132c9…` c'è, con un
+    manifest amd64 (più quello di attestazione che Docker aggiunge da sé),
+    e si scarica senza login, quindi è pubblico come vuole D37.
+    `:01b13a7…` non c'è, perché il suo push è stato rifiutato;
   - una prova con un commit rosso non l'ho fatta: avrebbe richiesto un
     push rosso sul branch.
 - **Da fare (maintainer):**
-  - **dare al repository l'accesso in scrittura al pacchetto:**
-    1. su GitHub: profilo → Packages → `sagra` → Package settings;
-    2. Manage Actions access → Add repository → `antoniomuzzolini/sagra`,
-       ruolo **Write**;
-    3. rilanciare il job `publish` del commit `01b13a7` (Re-run failed
-       jobs).
-
-    Il pacchetto è già pubblico, come vuole D37. Se non serve ad altro, lo
-    si può anche cancellare: il primo push lo ricrea collegato al
-    repository, ma poi va controllato che sia pubblico;
   - `:main` esiste dal primo commit verde su `main` che contiene questo
     step;
   - il primo deploy con l'immagine pubblicata: aggiungere `SAGRA_TAG` al
@@ -3519,6 +3508,9 @@ lavoro: nessuna immagine esce.
    Il 2.2b li riscrive (`deploy.sh <tag>`, rollback).
 5. **Un test PHPUnit sul workflow**, che il piano non chiedeva: senza, un
    job aggiunto dopo potrebbe restare fuori dal cancello.
+6. **Tre commit invece di uno.** Il secondo ha corretto la roadmap dopo il
+   rifiuto di GHCR, il terzo dopo che il push successivo è riuscito. Il
+   codice è tutto nel primo.
 
 **Il piano originale**
 
