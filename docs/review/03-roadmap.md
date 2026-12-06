@@ -3368,8 +3368,9 @@ nello smoke.
   --version` esce con 0. L'immagine runtime non contiene composer: il
   controllo si fa con l'autoload stesso.
 
-**2.2a — Immagine pubblicata in CI ✔ fatto (6/12/2026)** · ADR-011 ·
-Dipende da: 2.1 · Decisione: D37 · Stima: 0,5 giorni
+**2.2a — Immagine pubblicata in CI ✔ codice (6/12/2026), primo push su GHCR
+da sbloccare (maintainer)** · ADR-011 · Dipende da: 2.1 · Decisione: D37 ·
+Stima: 0,5 giorni
 
 **Esito.** Dopo ogni push con lint, test e smoke verdi, la CI pubblica
 `ghcr.io/antoniomuzzolini/sagra:<sha>` (sha completo, amd64). È l'immagine
@@ -3378,6 +3379,20 @@ più niente: usa l'immagine scelta da `SAGRA_TAG` nel `.env`. Senza
 `SAGRA_TAG`, Compose si rifiuta di partire. Sul server non gira più nessuna
 build, e il self-hosting usa la stessa immagine. Test PHP: 6 nuovi (1319 in
 tutto).
+
+**Stato: il primo push su GHCR è stato rifiutato.** Sul commit `01b13a7`
+lint, test e smoke sono verdi. Il job `publish` ha caricato l'immagine e
+verificato sha e amd64, poi il registry ha risposto `denied`. Il motivo:
+- il pacchetto `ghcr.io/antoniomuzzolini/sagra` **esiste già**, pubblico e
+  senza tag (verificato con una richiesta anonima al registry);
+- è stato creato fuori da questo workflow, e a giudicare dal rifiuto non dà
+  accesso in scrittura a questo repository;
+- il `GITHUB_TOKEN` del repository quindi non può scriverci, anche con
+  `packages: write`, che il log del job conferma concesso.
+
+Si sblocca dalle impostazioni del pacchetto, vedi *Da fare (maintainer)*.
+Fino ad allora `publish` resta rosso su ogni push, e il cancello fa il suo
+lavoro: nessuna immagine esce.
 
 *Codice*
 - **Un solo workflow, `.github/workflows/ci.yml`** (era `tests.yml`). Il job
@@ -3470,14 +3485,21 @@ tutto).
 - **`:<sha>` esiste solo per i commit verdi:**
   - è garantito da `needs` e dalla condizione di `publish`, che il test
     tiene fermi;
-  - per la prova sul registry, vedi il job `publish` del commit;
+  - **la prova sul registry manca ancora:** il push è stato rifiutato (vedi
+    *Stato*). Si fa rilanciando il job `publish` dopo aver dato l'accesso;
   - una prova con un commit rosso non l'ho fatta: avrebbe richiesto un
     push rosso sul branch.
 - **Da fare (maintainer):**
-  - GitHub crea privati i pacchetti nuovi di un account personale. D37 lo
-    vuole pubblico: su GitHub, Packages → `sagra` → Package settings →
-    Change visibility → Public, una volta sola. Finché è privato, il pull
-    chiede `docker login ghcr.io`;
+  - **dare al repository l'accesso in scrittura al pacchetto:**
+    1. su GitHub: profilo → Packages → `sagra` → Package settings;
+    2. Manage Actions access → Add repository → `antoniomuzzolini/sagra`,
+       ruolo **Write**;
+    3. rilanciare il job `publish` del commit `01b13a7` (Re-run failed
+       jobs).
+
+    Il pacchetto è già pubblico, come vuole D37. Se non serve ad altro, lo
+    si può anche cancellare: il primo push lo ricrea collegato al
+    repository, ma poi va controllato che sia pubblico;
   - `:main` esiste dal primo commit verde su `main` che contiene questo
     step;
   - il primo deploy con l'immagine pubblicata: aggiungere `SAGRA_TAG` al
