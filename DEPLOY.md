@@ -229,6 +229,40 @@ tried again at every run, and the app would go down at each attempt. On
 Windows, run it from Git Bash or WSL. Uploaded files survive deploys: they
 live in the `app_storage` volume.
 
+## Departments: the backfill (once)
+
+From the release that brings them (roadmap step 5.2), every new area gets its
+**department**: the association's department of the same name, spaces and
+capitals aside, or a new one. The areas made before need the backfill, once,
+after that deploy. The app keeps running meanwhile: new areas get their
+department from the form, and the old ones join it.
+
+First the dry run. It does all the work in a transaction and rolls it back:
+it prints what the real run would do, and writes nothing.
+
+```bash
+docker compose exec app php artisan departments:backfill --dry-run
+```
+
+It prints one row per department, with the areas that would join it. If it
+lists **ambiguous groups**, one name in more departments, an edition has
+two areas with the same name (two "Bar"), and the backfill can't tell which
+is which across the editions. Rename them in the app, in every edition
+listed, so that each name says which one it is ("Bar Nord", "Bar Sud"), and
+run the dry run again. Do it before the real run: renaming an area later
+keeps its department.
+
+Then the real run, and a dry run to check that it says
+`0 areas without a department`:
+
+```bash
+docker compose exec app php artisan departments:backfill
+docker compose exec app php artisan departments:backfill --dry-run
+```
+
+After going back to an older release, the areas it made have no
+department: run the backfill again once the newer one is back.
+
 ## Uploaded files (the `app_storage` volume)
 
 Attachments (supply invoices and notes) are stored under

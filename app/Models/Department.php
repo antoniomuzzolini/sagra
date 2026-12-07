@@ -33,6 +33,25 @@ class Department extends Model
         ];
     }
 
+    /**
+     * The name as people meant it: no space at the ends, one space between
+     * words. With /u, \s also takes the non-breaking spaces phone keyboards
+     * type.
+     */
+    public static function tidy(string $name): string
+    {
+        return trim(preg_replace('/\s+/u', ' ', $name));
+    }
+
+    /**
+     * What two names must share to be the same department: tidied and in
+     * lower case. "Cucina", " cucina " and "CUCINA" are one.
+     */
+    public static function normalize(string $name): string
+    {
+        return mb_strtolower(self::tidy($name));
+    }
+
     public function tenant(): BelongsTo
     {
         return $this->belongsTo(Tenant::class);

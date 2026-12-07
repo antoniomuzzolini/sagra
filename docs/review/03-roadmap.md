@@ -4185,10 +4185,13 @@ la transazione (§4).
     identici.
 - Le suite: SQLite e PostgreSQL 1338 test, concorrenza 5. Pint, ESLint e
   Prettier puliti.
+- **In CI**, sul commit `bd853e3` (annotato dal 5.2, dopo il run), sono
+  verdi tutti e 6 i job, compresa la concorrenza su PostgreSQL. `:bd853e3…`
+  è su GHCR.
 
 *Completato quando*
-- **La suite è verde:** in locale su SQLite e PostgreSQL. In CI la annoto
-  con il prossimo step.
+- **La suite è verde:** in locale su SQLite e PostgreSQL, e in CI
+  (bd853e3): i sei job verdi, e l'immagine `:bd853e3…` è su GHCR.
 - **Nessun comportamento è cambiato:** vedi le verifiche.
 - **Migrazione compatibile all'indietro:** la versione N-1 ignora la
   colonna nuova, e le sue aree nascono senza reparto.
@@ -4217,8 +4220,170 @@ la transazione (§4).
     dichiarano in modo esplicito.
 - *Completato quando* la suite è verde e nessun comportamento è cambiato.
 
-**5.2 — Backfill con report e reparto alla creazione** · Dipende da: 5.1 ·
-Decisione: D41 · Stima: 1 giorno
+**5.2 — Backfill con report e reparto alla creazione ✔ fatto (7/12/2026)**
+· Dipende da: 5.1 · Decisione: D41 · Stima: 1 giorno
+
+**Esito.** Ogni area nuova nasce con il suo reparto, e
+`departments:backfill` lo dà alle aree che c'erano già. Lo fa con la stessa
+regola, in una sola Action. Prima del backfill reale c'è il dry-run, che
+elenca i gruppi ambigui. La rinomina conserva il reparto e la replica lo
+copia. Il test di concorrenza ha trovato un deadlock nel primo lock, ora
+corretto. Test PHP: 14 nuovi (1352 in tutto); concorrenza: 2 nuovi (7).
+
+*Codice*
+- **`App\Actions\AssignDepartment` (D23), la regola unica.** L'area prende
+  il reparto dell'associazione con lo stesso nome normalizzato, se la sua
+  edizione non lo usa già. Tra più candidati vince il più vecchio. Se non
+  ne resta nessuno, crea un reparto nuovo con il nome e la famiglia
+  dell'area. Due aree omonime della stessa edizione diventano quindi due
+  reparti.
+  - **Normalizzazione:** `Department::normalize()` toglie gli spazi in
+    testa e in coda, comprime quelli interni e passa in minuscolo.
+    Contano anche gli spazi non separabili che scrivono le tastiere dei
+    telefoni: con `/u`, `\s` li comprende. Il nome di un reparto nuovo è
+    quello dell'area con gli spazi sistemati (`Department::tidy()`).
+  - **Concorrenza:** l'Action blocca la riga dell'associazione con
+    `FOR NO KEY UPDATE`. Così due aree omonime create insieme non fanno
+    due reparti, e nella stessa edizione non prendono lo stesso.
+    `FOR UPDATE` andava in deadlock: vedi le verifiche.
+- **`AreaController::store`:** crea l'area e le assegna il reparto nella
+  stessa transazione, quindi un'area non resta mai senza. `update` non
+  tocca `department_id`.
+- **`EventController::replicate`:** l'area copiata porta il reparto
+  dell'originale. In una edizione ogni reparto compare una volta sola,
+  quindi la copia non viola l'unicità.
+- **Comando `departments:backfill [--dry-run]` (D41):**
+  - applica l'Action a ogni area senza reparto, dalla più vecchia, in tutte
+    le associazioni;
+  - stampa una riga per reparto con le aree che lo prendono, i gruppi
+    ambigui (più reparti con lo stesso nome normalizzato nella stessa
+    associazione) e il conteggio finale delle aree rimaste senza reparto;
+  - `--dry-run` fa tutto in una transazione e la annulla: il report è
+    quello del run reale, prodotto dallo stesso codice;
+  - il report mostra i nomi dei reparti, non gli id: quelli di un dry-run
+    non durano, perché PostgreSQL consuma la sequenza anche annullando.
+- **Documentazione:**
+  - `DEPLOY.md`, la sezione «Departments: the backfill (once)»: dry-run,
+    gruppi ambigui da rinominare in ogni edizione prima del run reale, run
+    reale e controllo;
+  - `docs/dominio-e-decisioni.md`: la regola nella nota su D28 e nel
+    glossario.
+
+*Test nuovi*
+- **`tests/Feature/Core/DepartmentBackfillTest.php`, 7 test:**
+  - lo stesso nome in due edizioni fa un reparto;
+  - maiuscole, spazi in più e spazi non separabili fanno un reparto, con il
+    nome dell'area più vecchia;
+  - due omonimi nella stessa edizione fanno due reparti e l'avviso, nel
+    dry-run e nel run reale; l'edizione dopo si unisce al più vecchio dei
+    due;
+  - il dry-run stampa il report e non scrive niente;
+  - le aree vecchie si uniscono ai reparti che il form ha già creato dopo
+    il deploy;
+  - due associazioni non condividono mai un reparto;
+  - un secondo run non trova niente da fare.
+
+  I casi senza ambiguità controllano anche che l'avviso non compaia.
+- **`tests/Feature/Manage/AreaDepartmentOnCreateTest.php`, 6 test:**
+  - un nome già noto (« cucina ») prende quel reparto;
+  - un nome nuovo crea un reparto, con il nome sistemato («Griglia
+    mobile») e la famiglia dell'area;
+  - il secondo omonimo nella stessa edizione prende un reparto diverso;
+  - il reparto omonimo di un'altra associazione non viene mai preso;
+  - `PUT /areas/{id}` con un nome nuovo lascia `department_id` com'è;
+  - se l'assegnazione fallisce, l'area non viene creata.
+- **`EventReplicationTest`:** le aree replicate tengono il reparto.
+- **`tests/Feature/Concurrency/AreaDepartmentRaceTest.php`** (gruppo
+  `pgsql`), 2 test:
+  - due edizioni aggiungono insieme lo stesso nome nuovo: un solo reparto,
+    due 302;
+  - un'edizione aggiunge insieme due volte un nome già noto: due reparti
+    diversi, di cui uno è quello noto, due 302.
+
+  Ogni figlio dorme due volte: dopo aver inserito l'area e dopo aver
+  scelto il reparto. Così la corsa si ripete a ogni run.
+
+*Verifiche (in locale)*
+- **Il deadlock.** La prima versione bloccava l'associazione con
+  `FOR UPDATE`. Il test di concorrenza falliva in 4 run su 6 con un 500:
+  `40P01 deadlock detected`. L'insert dell'area prende già `FOR KEY SHARE`
+  sull'associazione, per la chiave esterna. `FOR UPDATE` aspetta quel
+  lock, e due richieste aspettavano ciascuna quello dell'altra.
+  `FOR NO KEY UPDATE` non è in conflitto con `FOR KEY SHARE` e serializza
+  lo stesso le assegnazioni: 13 run di fila verdi. In più, a differenza
+  di `FOR UPDATE`, non ferma per tutta l'assegnazione gli insert delle
+  altre righe dell'associazione.
+- **Mutazioni: 18 su 18 uccise, su SQLite e su PostgreSQL** (quelle sui
+  lock nel gruppo `pgsql`):
+  - ogni parte della normalizzazione: minuscole, trim, compressione, `/u`
+    per lo spazio non separabile;
+  - il controllo dei reparti già usati nell'edizione;
+  - il filtro per associazione;
+  - l'ordine dal più vecchio, nell'Action e nel comando;
+  - il nome grezzo e la famiglia mancante del reparto nuovo;
+  - niente lock, e `FOR UPDATE` al posto di `FOR NO KEY UPDATE` (il
+    deadlock, ora deterministico);
+  - il dry-run che salva;
+  - ogni reparto contato come nuovo;
+  - ogni reparto segnalato come ambiguo;
+  - la replica che perde il reparto;
+  - `store` senza transazione, e senza reparto;
+  - la rinomina che riassegna il reparto.
+
+  Una prima mutazione, l'area esclusa da sé stessa tra i reparti già usati,
+  sopravviveva: l'Action lavora solo su aree senza reparto, quindi era
+  codice morto. L'ho tolta.
+- **Il comando su un PostgreSQL vero** (`sagra_probe`, poi cancellato), con
+  due associazioni, due edizioni, nomi con spazi e maiuscole diversi e due
+  «Bar» per edizione:
+  - il dry-run ha mostrato 6 reparti e il gruppo ambiguo dei «Bar», e non
+    ha scritto niente;
+  - rinominati i «Bar» in «Bar Nord» e «Bar Sud», il nuovo dry-run era
+    pulito;
+  - il run reale: `select count(*) from areas where department_id is null`
+    → 0;
+  - un secondo run: 0 aree senza reparto, 0 reparti nuovi.
+- Le suite: SQLite e PostgreSQL 1352 test, concorrenza 7. Pint, ESLint e
+  Prettier puliti.
+
+*Completato quando*
+- **La regola, alla creazione e nel backfill:** vedi i test e le
+  mutazioni. La suite è verde in locale; in CI la annoto con il prossimo
+  step.
+- **Il dry-run è stato eseguito in produzione, i gruppi ambigui sono stati
+  risolti, e il backfill reale ha lasciato zero aree con `department_id`
+  null:** da fare (maintainer), dopo il deploy, come dice `DEPLOY.md`. La
+  produzione oggi è vuota (S.1): il dry-run dirà `0 areas without a
+  department`. La query da annotare è
+  `select count(*) from areas where department_id is null;`, oppure il
+  dry-run dopo il run reale. D41 chiede anche la prova su un dump: quello
+  di produzione oggi non ha aree, quindi l'ho provata sul database di prova
+  descritto nelle verifiche.
+- **Nessuna migrazione:** il 5.2 non cambia lo schema. Tornando alla
+  versione del 5.1, le aree create nel frattempo nascono senza reparto, e
+  il backfill si può rieseguire.
+
+*Deviazioni dal piano*
+1. **La replica copia già il reparto.** Il piano lo lasciava al 5.4. Senza,
+   ogni replica di febbraio-aprile creerebbe aree senza reparto, e «zero
+   null» smetterebbe di valere subito dopo il backfill. Il resto della
+   replica completa resta al 5.4.
+2. **Il lock sull'associazione e il test di concorrenza**, che il piano non
+   chiedeva. Senza lock, due aree omonime create insieme facevano due
+   reparti con lo stesso nome, oppure un 500 per l'unicità nell'edizione.
+   Il test ha trovato anche il deadlock di `FOR UPDATE`.
+3. **Il dry-run è una transazione annullata,** non un percorso a parte che
+   simula: così stampa esattamente ciò che farà il run reale.
+4. **L'avviso sui gruppi ambigui dice di rinominare prima del run reale,
+   in ogni edizione elencata.** Il piano diceva solo di elencarli. Dopo il
+   run reale rinominare non serve più, perché la rinomina conserva il
+   reparto.
+5. **Il nome del reparto nuovo è quello dell'area con gli spazi
+   sistemati,** non quello normalizzato: «Griglia mobile», non «griglia
+   mobile».
+
+**Il piano originale**
+
 - *Cosa:*
   - comando `departments:backfill --dry-run`: nome normalizzato (trim,
     minuscole, spazi compressi) per tenant; due aree della stessa edizione

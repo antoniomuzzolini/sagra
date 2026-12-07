@@ -226,8 +226,11 @@ class EventController extends Controller
             }
 
             foreach ($event->areas as $area) {
-                $newArea = $new->areas()->create([
+                // The same department, in the new edition (step 5.2): within
+                // one edition each area has its own, so none repeats here.
+                $newArea = $new->areas()->forceCreate([
                     'tenant_id' => $event->tenant_id,
+                    'department_id' => $area->department_id,
                     'name' => $area->name,
                     'family' => $area->family,
                 ]);

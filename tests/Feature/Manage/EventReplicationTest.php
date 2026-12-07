@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Manage;
 
+use App\Actions\AssignDepartment;
 use App\Enums\Role;
 use App\Enums\SignupStatus;
 use App\Models\Area;
@@ -87,6 +88,20 @@ class EventReplicationTest extends TestCase
         $this->assertSame('2027-07-04 22:00', $newShift->ends_at->format('Y-m-d H:i'));
         $this->assertSame(6, $newShift->needed_people);
         $this->assertSame('Portare i coltelli', $newShift->notes);
+    }
+
+    /**
+     * @see docs/review/03-roadmap.md step 5.2
+     */
+    public function test_replicated_areas_keep_their_department()
+    {
+        $department = (new AssignDepartment)($this->area);
+
+        $this->replicate()->assertRedirect();
+
+        $newArea = Event::where('name', 'Sagra 2027')->firstOrFail()->areas()->sole();
+        $this->assertNotSame($this->area->id, $newArea->id);
+        $this->assertSame($department->id, $newArea->department_id);
     }
 
     public function test_availabilities_and_assignments_never_travel()
