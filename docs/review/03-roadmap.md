@@ -3833,10 +3833,15 @@ all'immagine di prima. Test PHP: 10 nuovi (1331 in tutto).
 
 *Completato quando*
 - **Il comando ha i suoi test, con fase di servizio sì e no:** verdi su
-  SQLite e PostgreSQL in locale. In CI li annoto con il prossimo step.
+  SQLite e PostgreSQL, in locale e in CI.
 - **`deploy.sh` lo chiama**, con `--force` documentato in `DEPLOY.md` e lo
-  smoke dopo l'avvio. Lo prova `deploy-rollback.sh`, in locale e nel job
-  `image-smoke` di questo commit.
+  smoke dopo l'avvio. Lo prova `deploy-rollback.sh`, in locale e in CI.
+- **In CI**, sul commit `5eb8287` (annotato dal 5.1, dopo il run), sono
+  verdi tutti e 6 i job. `image-smoke` passa 75 controlli sull'immagine
+  costruita lì: `boot.sh` 11, `storage-persistence.sh` 4,
+  `backup-restore.sh` 22 e `deploy-rollback.sh` 38, in 4 minuti. F torna ad
+  A, il deploy durante la fase di servizio è rifiutato e `--force` passa.
+  `:5eb8287…` è su GHCR.
 - **Da fare (maintainer):** il deploy in produzione, poi `/up`.
 
 *Deviazioni dal piano*
@@ -4091,7 +4096,119 @@ D29 · Stima: 0,5-1 giorno
 
 Dipende da: 0.8 · Decisione: D28.
 
-**5.1 — Schema e fixture, senza cambi di comportamento** · Stima: 0,5 giorni
+**5.1 — Schema e fixture, senza cambi di comportamento ✔ fatto
+(7/12/2026)** · Stima: 0,5 giorni
+
+**Esito.** Il reparto stabile esiste nello schema: la tabella `departments`
+e `areas.department_id`, facoltativa e unica per edizione. Nessun
+comportamento lo usa ancora: nessun controller, nessuna query e nessuna
+pagina cambiano, e nessuna props lo espone. `AreaFactory` dà a ogni area un
+nome suo. Test PHP: 7 nuovi (1338 in tutto).
+
+*Codice*
+- **Migrazione `create_departments_table`:**
+  - `tenant_id`, cancellato insieme all'associazione;
+  - `name`, senza vincolo di unicità: due aree omonime della stessa
+    edizione diventano due reparti (5.2);
+  - `family`, facoltativa;
+  - un indice unico `(id, tenant_id)`, il bersaglio della chiave composta
+    qui sotto.
+- **Migrazione `add_department_id_to_areas_table`:**
+  - `department_id`, facoltativa;
+  - unicità `(event_id, department_id)`. I null non si scontrano in un
+    indice unico, né su PostgreSQL né su SQLite, quindi la regola vale solo
+    per le aree che hanno un reparto, come chiede il piano;
+  - **una chiave esterna composta** `(department_id, tenant_id)` →
+    `departments(id, tenant_id)`: un'area punta solo a un reparto della sua
+    associazione, anche con un update in blocco che non passa dai modelli;
+  - la chiave è `NO ACTION`: un reparto in uso non si cancella, e la
+    cancellazione dell'associazione passa qualunque sia l'ordine della
+    cascata.
+- **Modelli:**
+  - `App\Models\Department`, con `family` come `AreaFamily` e le relazioni
+    `tenant()` e `areas()`;
+  - `Area::department()`;
+  - `DepartmentFactory`.
+
+  `department_id` non è fillable: fino al 5.2 non lo scrive nessuno.
+- **`AreaFactory`:** il nome di default passa da «Cucina» ad «Area N», con
+  un contatore.
+- **`docs/dominio-e-decisioni.md`:** «Reparto» nel glossario e nelle
+  relazioni, e la nota su D28.
+
+*Test nuovi.* `tests/Feature/Core/DepartmentSchemaTest.php`, 7 test:
+- lo stesso reparto attraversa due edizioni, in entrambe le direzioni
+  delle relazioni;
+- un reparto compare una sola volta per edizione;
+- più aree senza reparto nella stessa edizione convivono;
+- un'area non può puntare al reparto di un'altra associazione, neanche
+  con un update in blocco;
+- un reparto mai usato si cancella; uno in uso no;
+- cancellare l'associazione si porta via i suoi reparti e le sue aree, e
+  lascia quelli delle altre.
+
+Ogni violazione è l'ultima istruzione del suo test: su PostgreSQL abortisce
+la transazione (§4).
+
+*Verifiche (in locale)*
+- **La chiave composta,** provata prima a mano su un database vero di
+  ciascun motore: rifiuta il reparto di un'altra associazione e la
+  cancellazione di un reparto in uso, e lascia passare la cancellazione
+  dell'associazione. `migrate:rollback --step=2` e un nuovo `migrate`
+  funzionano su entrambi.
+- **Mutazioni sulle migrazioni: 6 su 7 uccise, su SQLite e su
+  PostgreSQL:**
+  - senza l'unicità per edizione;
+  - la chiave senza `tenant_id`;
+  - nessuna chiave;
+  - la chiave che cancella a cascata;
+  - una chiave semplice che azzera `department_id`;
+  - i reparti che sopravvivono alla loro associazione.
+
+  Sopravvive `RESTRICT` al posto di `NO ACTION`. Con l'ordine in cui oggi
+  i due motori eseguono la cascata dell'associazione, anche `RESTRICT` la
+  lascia passare: nessun test può distinguere le due scelte. `NO ACTION`
+  non dipende da quell'ordine.
+- **Nessun comportamento cambiato:**
+  - in `app/` cambiano solo `Area::department()` e il modello nuovo;
+  - tutte le pagine `GET` senza parametri, aperte da organizzatore,
+    responsabile e volontario, non contengono «department» (prova
+    temporanea, non nel repository).
+- **I nomi univoci nella factory:** la suite passa senza toccare altri
+  test.
+  - Gli scenari tra edizioni (`CrossEditionMembershipTest`,
+    `EventReplicationTest`) dichiaravano già «Cucina» in modo esplicito.
+  - Nessun test voleva due aree omonime nella stessa edizione.
+  - Il numero di asserzioni di `ListingIsolationTest` cambia da una run
+    all'altra già prima di questo step, perché dipende dai telefoni casuali
+    delle factory. Confrontati test per test, gli altri numeri sono
+    identici.
+- Le suite: SQLite e PostgreSQL 1338 test, concorrenza 5. Pint, ESLint e
+  Prettier puliti.
+
+*Completato quando*
+- **La suite è verde:** in locale su SQLite e PostgreSQL. In CI la annoto
+  con il prossimo step.
+- **Nessun comportamento è cambiato:** vedi le verifiche.
+- **Migrazione compatibile all'indietro:** la versione N-1 ignora la
+  colonna nuova, e le sue aree nascono senza reparto.
+- **Da fare (maintainer):** il deploy (`scripts/deploy.sh <sha>`), poi
+  `/up`. La migrazione aggiunge solo una colonna vuota, quindi niente
+  `--dry-run` (D41 riguarda le migrazioni di dati, il 5.2).
+
+*Deviazioni dal piano*
+1. **La chiave esterna composta con `tenant_id`.** Il piano chiedeva solo la
+   colonna. Il backfill del 5.2 può scrivere `department_id` con un update
+   in blocco, e un errore lì collegherebbe aree e reparti di associazioni
+   diverse: così lo impedisce il database.
+2. **Un reparto in uso non si cancella** (`NO ACTION`), invece di azzerare
+   `department_id`. Oggi nessun codice cancella reparti. Quando servirà,
+   sarà una scelta esplicita.
+3. **Nessun test da modificare per i nomi:** quelli che contano su
+   «Cucina» lo dichiaravano già.
+
+**Il piano originale**
+
 - *Cosa:*
   - tabella `departments` (`tenant_id`, `name`, `family` nullable);
   - colonna `areas.department_id` nullable, con unicità

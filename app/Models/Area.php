@@ -40,6 +40,15 @@ class Area extends Model
         return $this->belongsTo(Event::class);
     }
 
+    /**
+     * The association's department this area is the edition's instance of
+     * (ADR-007). Null until step 5.2 fills it.
+     */
+    public function department(): BelongsTo
+    {
+        return $this->belongsTo(Department::class);
+    }
+
     public function shifts(): HasMany
     {
         return $this->hasMany(Shift::class);
