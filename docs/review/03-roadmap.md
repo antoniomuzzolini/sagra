@@ -4484,11 +4484,18 @@ codice di prima fallisce.
   mai null, e l'ho tolto.
 - Le suite: SQLite e PostgreSQL 1358 test, concorrenza 7, frontend 101.
   Pint, ESLint e Prettier puliti.
+- **Un fallimento non riprodotto su PostgreSQL.** La prima run completa in
+  locale ha dato un fallimento, e non ne ho tenuto l'output: non so quale
+  test fosse. Non si è più ripetuto: altre 5 run complete verdi, 12 run dei
+  test toccati da questo step, 25 di `ListingIsolationTest`, che dipende da
+  dati casuali, e la CI. Se ricompare, l'output va salvato.
+- **In CI**, sul commit `8e37dc6` (annotato dal 5.4, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1358 test e i 7 di
+  concorrenza. `:8e37dc6…` è su GHCR.
 
 *Completato quando*
 - **Tre dei quattro bug invertiti e il test di 1.4 aggiornato per
-  reparto:** vedi sopra. La suite è verde in locale; in CI la annoto con
-  il prossimo step.
+  reparto:** vedi sopra. La suite è verde in locale e in CI.
 - **Da fare (maintainer):** il deploy. In produzione l'effetto si vede
   dopo il backfill del 5.2; fino ad allora le aree senza reparto contano
   per sé sole, come prima.
@@ -4507,8 +4514,126 @@ codice di prima fallisce.
 - *Test:* si invertono tre dei quattro bug di `CrossEditionMembershipTest`;
   il test sul posto liberato di 1.4 si aggiorna per reparto.
 
-**5.4 — Replica completa** · Dipende da: 5.2, 1.2, 1.3 · Decisione: D23, D42 ·
-Stima: 2 giorni
+**5.4 — Replica completa ✔ fatto (8/12/2026)** · Dipende da: 5.2, 1.2, 1.3
+· Decisione: D23, D42 · Stima: 2 giorni
+
+**Esito.** La replica dell'edizione passa da una sola Action e porta con sé
+anche i sotto-reparti, i turni sul loro sotto-reparto, il listino e le casse
+con i loro menu. Tutto punta alle copie della nuova edizione. Listino e
+casse li copia il modulo Ordini, ascoltando un evento del core: il core
+continua a non nominare le classi del modulo. La copia è una sola
+transazione: se un modulo fallisce, non resta niente. Test PHP: 10 nuovi
+(1368 in tutto), tra cui il test bug del P1, scritto e invertito in questo
+commit.
+
+*Codice*
+- **`App\Actions\ReplicateEdition` (D23).**
+  - Controlla l'attore in ingresso: deve essere un organizzatore
+    dell'associazione dell'edizione.
+  - Rifiuta una sorgente senza fasi con l'errore su `starts_on` di prima.
+  - In una transazione copia l'evento con i suoi moduli, le fasi con il
+    loro tipo, le aree con il loro reparto, i responsabili (tranne quelli
+    cancellati), i sotto-reparti e i turni. I turni si spostano con
+    `ShiftSchedule::moveByDays` (1.2) e vanno sul sotto-reparto nuovo.
+  - Alla fine lancia `EditionReplicated`, dentro la transazione.
+- **`App\Events\EditionReplicated`:** l'edizione di partenza, la copia, e
+  le mappe vecchia → nuova area e vecchio → nuovo sotto-reparto. È l'unico
+  aggancio che serve alla replica: il contratto completo di ADR-006 resta
+  rinviato (D42).
+- **`OrdersServiceProvider`:** ascolta l'evento e, in un metodo privato,
+  copia i prodotti dell'edizione e poi le casse.
+  - Ogni prodotto porta prezzo, stato attivo e area e sotto-reparto
+    rimappati.
+  - Ogni cassa porta l'area rimappata e il menu rimappato sui prodotti
+    nuovi. Una cassa senza menu resta senza menu, quindi vende tutto il
+    listino.
+  - Gli ordini restano all'edizione di partenza.
+- **`EventController::replicate`:** valida il form e chiama l'Action. Il
+  controllo `authorizeTenant` resta prima, per il 404 a chi viene da
+  un'altra associazione.
+- **`Events/Index.vue`:** il dialogo «Duplica evento» dice cosa copia
+  adesso, e che forniture e ordini non viaggiano.
+- **`docs/dominio-e-decisioni.md`:** la nota sulla replica e il glossario.
+
+*Prima del cambio* (in `EventReplicationTest`, verdi sul codice di prima,
+su SQLite e su PostgreSQL):
+- `test_bug_adr007_replication_drops_sub_areas_listino_and_tills`: 0
+  sotto-reparti, `sub_area_id` null, 0 prodotti, 0 casse;
+- `test_supplies_and_orders_never_travel`;
+- `test_phase_types_are_kept`, con una fase di smaltimento in più;
+- `test_a_source_without_phases_is_refused_and_nothing_is_made`;
+- `test_a_legacy_edition_copies_as_shifts_only`;
+- `test_it_replicates_into_the_past`, che non avvisa nessuno.
+
+Più, in `DomainErrorsTest`,
+`test_replicating_an_edition_across_the_dst_change_keeps_the_clock_times`:
+il turno delle 18:00-22:00 di un'edizione copiata a cavallo del cambio
+d'ora resta 18:00-22:00. Era già vero dal 1.2.
+
+*Test invertiti.* `test_bug_adr007_replication_drops_sub_areas_listino_and_tills`
+→ `test_replication_copies_sub_areas_listino_and_tills`. La copia ha la sua
+Griglia, il turno sta sulla Griglia nuova, il panino ha prezzo, area e
+sotto-reparto nuovi, la cassa ha l'area nuova e il panino nuovo nel menu.
+L'edizione di partenza resta com'era.
+
+*Test nuovi* (in `EventReplicationTest`, oltre ai sei di prima):
+- una cassa senza menu, un prodotto senza area e un prodotto spento si
+  copiano come sono; listino e casse di un'altra edizione restano fuori;
+- un modulo che fallisce annulla tutta la copia, anche la parte del core;
+- l'Action rifiuta un volontario e l'organizzatore di un'altra
+  associazione.
+
+I tre test nuovi e quello invertito falliscono sul codice di prima
+(verificato).
+
+*Verifiche (in locale)*
+- **Mutazioni: 21 su 21 uccise, su SQLite e su PostgreSQL:**
+  - nei turni il sotto-reparto vecchio, o nessuno; nessun sotto-reparto
+    copiato;
+  - il tipo di fase perso; i moduli grezzi (null per l'evento legacy);
+    lo scarto in giorni preso in valore assoluto; il reparto perso;
+  - nessun controllo d'ingresso, o senza l'associazione;
+  - nessun evento, nessun listener, e i listener dopo il commit
+    (`ShouldDispatchAfterCommit`): lo prende solo il test del modulo che
+    fallisce;
+  - nei prodotti l'area o il sotto-reparto vecchi, il prezzo perso, lo
+    stato sempre attivo, i prodotti di ogni edizione;
+  - nelle casse l'area vecchia, le casse di ogni edizione, il menu sui
+    prodotti vecchi, o nessun menu.
+
+  Una prima versione della mutazione «evento dopo il commit» spostava il
+  dispatch fuori dalla transazione: moriva per una variabile mancante, non
+  per la transazione. L'ho sostituita con `ShouldDispatchAfterCommit`.
+- **`CoreModuleBoundaryTest` è com'era:** la lista delle violazioni note
+  non cambia. L'Action e l'evento non nominano classi del modulo Ordini.
+- Le suite: SQLite e PostgreSQL 1368 test, concorrenza 7, frontend 101.
+  Pint, ESLint e Prettier puliti.
+
+*Completato quando*
+- **Il test bug è invertito, la replica copia tutto ciò che il piano
+  elenca:** vedi sopra. La suite è verde in locale; in CI la annoto con il
+  prossimo step.
+- **Da fare (maintainer):** il deploy. Nessuna migrazione.
+
+*Deviazioni dal piano*
+1. **Le copie del modulo stanno nel modulo, non nell'Action.** Il piano
+   voleva metodi privati per modulo dentro `ReplicateEdition`, ma il core
+   non può nominare `Product` e `Till` (`CoreModuleBoundaryTest`, D42).
+   Ho usato lo stesso aggancio del 1.3: il modulo ascolta un evento del
+   core, e il metodo privato sta in `OrdersServiceProvider`. È anche ciò
+   che chiede ADR-007: «il core passa ai moduli la mappa vecchia area →
+   nuova area».
+2. **L'ora legale.** Il piano diceva che il caso dell'ora legale sarebbe
+   passato da errore di dominio a replica riuscita. Ma il turno delle 02:30
+   copiato sul giorno del cambio d'ora non ha un'ora in cui esistere, e il
+   1.2 ha deciso di rifiutarlo per intero, con un messaggio chiaro. Quel
+   test resta com'è. La replica riuscita è quella dei turni a orari normali
+   attraverso il cambio d'ora: era già vera dal 1.2, e ora la fissa un test
+   sulla replica dell'edizione.
+3. **Il dialogo «Duplica evento»** dice cosa copia adesso.
+
+**Il piano originale**
+
 - *Prima del cambio (P1 dell'audit):*
   - in `EventReplicationTest`, `test_bug_adr007_replication_drops_sub_areas_listino_and_tills`
     (stato attuale: 0 sotto-reparti, `sub_area_id` null, 0 prodotti, 0

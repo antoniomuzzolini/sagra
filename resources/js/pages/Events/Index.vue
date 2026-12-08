@@ -167,9 +167,9 @@ function submitReplicate() {
                 <DialogHeader>
                     <DialogTitle>Duplica evento</DialogTitle>
                     <DialogDescription>
-                        Crea una nuova edizione copiando fasi, aree, responsabili e turni di
+                        Crea una nuova edizione copiando fasi, aree e sotto-reparti, responsabili, turni e, se ci sono, listino e casse di
                         <b>{{ replicateSource?.name }}</b
-                        >, spostati sulle nuove date. Le disponibilità e le assegnazioni non vengono copiate.
+                        >, spostati sulle nuove date. Disponibilità, assegnazioni, forniture e ordini non vengono copiati.
                     </DialogDescription>
                 </DialogHeader>
                 <form class="grid gap-4" @submit.prevent="submitReplicate">

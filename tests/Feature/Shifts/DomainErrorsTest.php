@@ -191,6 +191,31 @@ class DomainErrorsTest extends TestCase
     }
 
     /**
+     * An edition copied across the change of time: its evening shift keeps
+     * 18:00-22:00, though the clocks went forward in between. Only a time
+     * that doesn't exist on the new day stops the copy (above).
+     *
+     * @see docs/review/03-roadmap.md step 5.4
+     */
+    public function test_replicating_an_edition_across_the_dst_change_keeps_the_clock_times()
+    {
+        Phase::factory()->create(['event_id' => $this->event->id, 'starts_on' => self::PLAIN_DAY, 'ends_on' => self::PLAIN_DAY]);
+        Shift::factory()->for($this->area)->create([
+            'tenant_id' => $this->area->tenant_id,
+            'starts_at' => self::PLAIN_DAY.' 18:00',
+            'ends_at' => self::PLAIN_DAY.' 22:00',
+        ]);
+
+        $this->actingAs($this->organizer)->post("/events/{$this->event->id}/replicate", [
+            'name' => 'Sagra di primavera',
+            'starts_on' => self::DST_DAY,
+        ])->assertSessionHasNoErrors();
+
+        $copy = Shift::query()->whereDate('starts_at', self::DST_DAY)->sole();
+        $this->assertSame(['18:00', '22:00'], [$copy->starts_at->format('H:i'), $copy->ends_at->format('H:i')]);
+    }
+
+    /**
      * Any rule of the models goes the same way: here one thrown by a route
      * of the test.
      *

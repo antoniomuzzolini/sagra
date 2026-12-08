@@ -196,7 +196,8 @@ al massimo una volta per edizione (D28). Due aree omonime della stessa
 edizione sono due reparti. *(Lo schema esiste dallo step 5.1. Dal 5.2
 ogni area prende il suo reparto alla creazione e alla replica, e il
 backfill lo dà alle aree che c'erano già. Dal 5.3 l'appartenenza e le
-notifiche confrontano il reparto; la replica completa arriva con il 5.4.)*
+notifiche confrontano il reparto; dal 5.4 la replica copia anche
+sotto-reparti, listino e casse.)*
 
 **Turno** — Fascia oraria su una specifica area, con un fabbisogno di
 persone (es. "cucina, sabato 18–22, servono 6 persone"). I turni
@@ -311,9 +312,11 @@ precedenti ("replica la sagra dell'anno scorso": copia aree e responsabili,
 rimappa i turni sulle nuove date in modo relativo, mai le disponibilità).
 
 *(L'MVP è completato. Dopo sono arrivati i moduli Forniture e Ordini/Cassa
-(§8) e la replica delle edizioni, che oggi copia fasi, aree, responsabili,
-turni e moduli attivi, ma non sotto-reparti, listino e casse: la completa lo
-step 5.4 della roadmap.)*
+(§8) e la replica delle edizioni. Dallo step 5.4 copia fasi, aree con il
+loro reparto, sotto-reparti, responsabili, turni (con il loro sotto-reparto)
+e moduli attivi; il modulo Ordini/Cassa copia da sé listino e casse, con i
+loro menu, ascoltando l'evento `EditionReplicated` del core. Disponibilità,
+assegnazioni, forniture e ordini restano all'edizione di partenza.)*
 
 ## 6. Domande aperte
 

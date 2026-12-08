@@ -2,14 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\ReplicateEdition;
 use App\Enums\Module;
 use App\Enums\PhaseType;
-use App\Enums\Role;
 use App\Models\Event;
 use App\Models\PersonRole;
 use App\Models\Shift;
 use App\Models\ShiftSignup;
-use App\Support\ShiftSchedule;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -182,7 +181,10 @@ class EventController extends Controller
      * Availabilities and assignments are personal to that year and never
      * travel.
      */
-    public function replicate(Request $request, Event $event): RedirectResponse
+    /**
+     * The organizer's form for ReplicateEdition (step 5.4).
+     */
+    public function replicate(Request $request, Event $event, ReplicateEdition $replicateEdition): RedirectResponse
     {
         $this->authorizeTenant($request, $event);
 
@@ -194,75 +196,7 @@ class EventController extends Controller
             'starts_on.required' => 'Indica la data di inizio della nuova edizione.',
         ]);
 
-        $event->load(['phases', 'areas.shifts', 'areas.managerRoles.person']);
-
-        $sourceStart = $event->startsOn();
-
-        if ($sourceStart === null) {
-            throw ValidationException::withMessages([
-                'starts_on' => 'Questo evento non ha fasi da replicare.',
-            ]);
-        }
-
-        // Whole-day shift from the source's first day to the chosen new start.
-        $offset = (int) $sourceStart->copy()->startOfDay()
-            ->diffInDays(Carbon::parse($data['starts_on'])->startOfDay(), false);
-
-        $new = DB::transaction(function () use ($event, $data, $offset) {
-            $new = Event::create([
-                'tenant_id' => $event->tenant_id,
-                'name' => $data['name'],
-                // The new edition runs the same modules as the one it copies.
-                'enabled_modules' => $event->enabledModules(),
-            ]);
-
-            foreach ($event->phases as $phase) {
-                $new->phases()->create([
-                    'tenant_id' => $event->tenant_id,
-                    'type' => $phase->type,
-                    'starts_on' => $phase->starts_on->copy()->addDays($offset),
-                    'ends_on' => $phase->ends_on->copy()->addDays($offset),
-                ]);
-            }
-
-            foreach ($event->areas as $area) {
-                // The same department, in the new edition (step 5.2): within
-                // one edition each area has its own, so none repeats here.
-                $newArea = $new->areas()->forceCreate([
-                    'tenant_id' => $event->tenant_id,
-                    'department_id' => $area->department_id,
-                    'name' => $area->name,
-                    'family' => $area->family,
-                ]);
-
-                // Responsabili travel; a role whose person is gone (soft
-                // deleted) is skipped rather than resurrected.
-                foreach ($area->managerRoles as $role) {
-                    if ($role->person === null) {
-                        continue;
-                    }
-
-                    PersonRole::create([
-                        'tenant_id' => $event->tenant_id,
-                        'person_id' => $role->person_id,
-                        'event_id' => $new->id,
-                        'role' => Role::AreaManager,
-                        'area_id' => $newArea->id,
-                    ]);
-                }
-
-                foreach ($area->shifts as $shift) {
-                    $newArea->shifts()->create([
-                        'tenant_id' => $event->tenant_id,
-                        ...ShiftSchedule::moveByDays($shift, $offset),
-                        'needed_people' => $shift->needed_people,
-                        'notes' => $shift->notes,
-                    ]);
-                }
-            }
-
-            return $new;
-        });
+        $new = $replicateEdition($request->user(), $event, $data['name'], Carbon::parse($data['starts_on']));
 
         return redirect()->route('events.show', $new);
     }
