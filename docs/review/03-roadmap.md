@@ -4488,7 +4488,9 @@ codice di prima fallisce.
   locale ha dato un fallimento, e non ne ho tenuto l'output: non so quale
   test fosse. Non si è più ripetuto: altre 5 run complete verdi, 12 run dei
   test toccati da questo step, 25 di `ListingIsolationTest`, che dipende da
-  dati casuali, e la CI. Se ricompare, l'output va salvato.
+  dati casuali, e la CI. Se ricompare, l'output va salvato. *(Ricomparso
+  nella CI dell'8.0, con l'output: era probabilmente l'ordine di due turni
+  alla stessa ora in `/me`. Vedi l'8.0.)*
 - **In CI**, sul commit `8e37dc6` (annotato dal 5.4, dopo il run), sono
   verdi tutti e 6 i job. Il job PostgreSQL ha passato 1358 test e i 7 di
   concorrenza. `:8e37dc6…` è su GHCR.
@@ -4843,6 +4845,23 @@ l'associazione, e quello di concorrenza. I test del 404 passano anche lì:
     compilata, l'email modificabile.
 - Le suite: SQLite e PostgreSQL 1379 test, concorrenza 8, frontend 103.
   Pint, ESLint e Prettier puliti.
+- **La CI del commit `3f2c903` era rossa per un test che l'8.0 non tocca.**
+  Il job PostgreSQL ha fallito
+  `AreaLifecycleTest::test_renaming_an_area_changes_its_name_and_family_only`
+  (`shifts.0.id`: 1427 invece di 1426). Il test ha due turni alla stessa
+  ora, in Cucina e al Bar, e `/me` ordinava solo per `starts_at`.
+  PostgreSQL non dà un ordine fisso alle righe a pari merito: dipende dal
+  piano e da dove stanno le righe nella tabella, e una riga aggiornata va
+  in fondo. Era probabilmente anche il fallimento non riprodotto del 5.3.
+  - **La correzione**, nel commit successivo: `/me` ordina per
+    `starts_at` e poi per id.
+  - **Il test** `SignupFlowTest::test_shifts_at_the_same_time_keep_a_stable_order`
+    lo riproduce sempre su PostgreSQL. Due turni alla stessa ora; il primo
+    viene aggiornato, e senza correzione esce per secondo (3 run su 3).
+    Con la correzione passa (3 run su 3), anche il test della CI.
+  - **Ancora aperto:** il calendario, la gestione turni e `ManagerScope`
+    ordinano solo per `starts_at` e hanno lo stesso difetto. Restano fuori
+    da questa correzione: li ho proposti come lavoro separato.
 
 *Completato quando*
 - **Senza invito → 404; invito valido → tenant creato; invito usato o

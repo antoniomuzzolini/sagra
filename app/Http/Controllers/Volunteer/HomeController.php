@@ -35,7 +35,10 @@ class HomeController extends Controller
             // Only my own signup on each shift — enough to show my status; no
             // one else's details reach the participative page.
             ->with(['signups' => fn ($query) => $query->where('person_id', $person->id)])
+            // The id breaks ties: PostgreSQL returns rows of the same time in
+            // no fixed order, and the list would reshuffle between visits.
             ->orderBy('starts_at')
+            ->orderBy('id')
             ->get();
 
         // "Your areas" (D18: soft membership): where you've worked before, plus

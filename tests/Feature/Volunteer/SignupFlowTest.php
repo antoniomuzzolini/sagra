@@ -108,6 +108,26 @@ class SignupFlowTest extends TestCase
         );
     }
 
+    /**
+     * Shifts at the same time come in the order they were made, whatever the
+     * database returns: on PostgreSQL an updated row moves to the end of the
+     * table, and ties used to follow it, so the list reshuffled.
+     */
+    public function test_shifts_at_the_same_time_keep_a_stable_order()
+    {
+        $second = Shift::factory()->for($this->shift->area)->create([
+            'tenant_id' => $this->shift->tenant_id,
+            'starts_at' => $this->shift->starts_at,
+            'ends_at' => $this->shift->ends_at,
+        ]);
+        $this->shift->update(['notes' => 'Portare il grembiule']);
+
+        $this->actingAsVolunteer()->get('/me')->assertInertia(fn ($page) => $page
+            ->where('shifts.0.id', $this->shift->id)
+            ->where('shifts.1.id', $second->id)
+        );
+    }
+
     public function test_a_volunteer_can_declare_availability()
     {
         $this->actingAsVolunteer()
