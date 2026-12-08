@@ -39,7 +39,7 @@ final class InviteToAccount
         // Login is by email across tenants: the email must not already hold
         // an account, here or in another association.
         if ($person->emailHeldByAnotherAccount()) {
-            throw ValidationException::withMessages(['email' => 'Questa email è già usata da un altro account.']);
+            throw ValidationException::withMessages(['email' => Person::ACCOUNT_EMAIL_TAKEN]);
         }
 
         $person->save();

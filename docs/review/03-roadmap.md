@@ -187,7 +187,7 @@ usa: cambiarne uno tocca solo gli step indicati. Lo step **D** le trascrive in
 | D22 | **Il 2027 è una stagione pilota** con 1-5 associazioni accompagnate. Registrazione pubblica **chiusa** (flag `REGISTRATION_ENABLED`, spento di default); le associazioni entrano con un invito monouso. **✔ confermata** (16/10/2026). Oggi non ci sono associazioni esterne. | ADR-003, ADR-006, ADR-010 (perimetro) | S.2a, 8.0, 8, §9 |
 | D23 | **Use-case-first** al posto di API-first. Ogni mutazione con effetti collaterali o con più ingressi passa da una Action, che riceve l'attore e verifica l'autorizzazione d'ingresso. D12 (MCP in Python) sospesa. | Regola 4, D5 (parte API), D12 | 1.4, 1.7, 4.1, 5.4, 9, 11 |
 | D24 | **I Turni sono un modulo di base.** Il flag per evento nasconde l'interfaccia **e** silenzia le notifiche automatiche. | D21 (parte Turni) | 1.6 |
-| D25 | **Credenziali globali.** Un'email appartiene al massimo a **un account** (persona con password) su tutta l'istanza: lo garantisce l'indice parziale `people_account_email_unique`. L'anagrafica resta per tenant, e i volontari senza password possono avere la stessa email in più associazioni. I token di set-password e di reset sono legati alla **persona** (tabella `password_tokens`, con hash), non all'email. **Login, password dimenticata e conferma password** considerano solo gli account. Un'email che appartiene già a un altro account viene rifiutata in tre casi: dall'invito account, dal cambio d'email di chi ha una password e da un link di set-password che la reclama dopo che un altro account l'ha presa. **Limite noto:** la stessa email non può avere un account in due associazioni (fino ad ADR-004 C). | ADR-004 D, corretta | S.2b, 6 |
+| D25 | **Credenziali globali.** Un'email appartiene al massimo a **un account** (persona con password) su tutta l'istanza, comunque sia scritta: lo garantisce l'indice parziale `people_account_email_unique` su `lower(email)`, e le verifiche confrontano anche loro `lower(email)`. L'anagrafica resta per tenant, e i volontari senza password possono avere la stessa email in più associazioni. I token di set-password e di reset sono legati alla **persona** (tabella `password_tokens`, con hash), non all'email. **Login, password dimenticata e conferma password** considerano solo gli account. Un'email che appartiene già a un altro account viene rifiutata in tre casi: dall'invito account, dal cambio d'email di chi ha una password e da un link di set-password che la reclama dopo che un altro account l'ha presa. **Limite noto:** la stessa email non può avere un account in due associazioni (fino ad ADR-004 C). | ADR-004 D, corretta | S.2b, 6 |
 | D26 | **Accesso per ruolo** (✔ confermato il 16/10/2026). **Responsabili e organizzatori** entrano con invito, completano la registrazione con una password e poi fanno login (il D19 originale; l'invito account esiste già). **I volontari** restano con il link magico. Per nominare un responsabile serve l'email; chi ha un ruolo o una password non riceve link magici. | D19 | 1.9, 7, 9.4 |
 | D27 | **Ruolo per edizione.** Dà accesso operativo finché l'edizione non è conclusa, più **30 giorni** (per le fatture che arrivano dopo la sagra). Dopo, l'edizione resta in **sola lettura** per chi vi ha avuto un ruolo: Panoramica, Calendario, Volontari dell'edizione (contatti mascherati), Gestione turni senza azioni, senza elenco di tutte le persone e senza link d'invito, Forniture senza scrittura. Cassa e Comande rispondono 403. `auth.role` resta `manager`. Le Policy controllano l'evento del **record**, non quello della sessione. Tabella completa in 9.4. | ADR-005, domanda 9 | 0.3, 9.4 |
 | D28 | **Reparto stabile per tenant** (`departments`) per appartenenza, notifiche e replica. Ruoli e roster restano per edizione. Il roster del responsabile mostra anche i **veterani del reparto delle ultime 3 edizioni**, con i contatti mascherati. | ADR-007, domanda 10 | 5 |
@@ -4152,11 +4152,14 @@ I sei test PHP falliscono sul codice di prima (verificato).
     - «N su M» con il solo push.
 - Le suite: SQLite e PostgreSQL 1405 test, concorrenza 8, frontend 106.
   Pint, ESLint e Prettier puliti.
+- **In CI**, sul commit `90c2698` (annotato dal 6, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1405 test e gli 8 di
+  concorrenza; lo smoke dell'immagine e la pubblicazione su GHCR sono
+  passati.
 
 *Completato quando*
 - **Il calcolo è testato con un caso per canale ed è visibile in
-  Panoramica:** vedi sopra. La suite è verde in locale; in CI la annoto
-  con il prossimo step.
+  Panoramica:** vedi sopra. La suite è verde in locale e in CI.
 - **Da fare (maintainer):** il deploy. Nessuna migrazione. Poi guardare il
   numero durante la stagione: se resta basso, decide lo step 23 (canali a
   pagamento).
@@ -4931,9 +4934,157 @@ giorni
 - *Test:* si inverte `…_roster_forgets_last_years_volunteers`; i contatti
   sono mascherati.
 
-### 6 — Credenziali globali complete (ADR-004 D, corretta)
+### 6 — Credenziali globali complete (ADR-004 D, corretta) ✔ fatto (8/12/2026, controllo e deploy da fare)
 
 Dipende da: S.2b, 0.1, 0.4, 1.4 · Decisione: D25, D41 · Stima: 1,5 giorni
+
+**Esito.** Un'email ha al massimo un account, comunque sia scritta.
+L'indice `people_account_email_unique` è ora su `lower(email)`, e anche le
+verifiche dell'app confrontano `lower(email)`. Così un account salvato con
+maiuscole diverse dà un errore di validazione, non un 500 sull'indice. Il
+comando `people:credential-conflicts` dice cosa impedirebbe la
+migrazione: va eseguito in produzione prima del deploy. Test: 20 PHP nuovi
+(1425 in tutto), di cui 4 di copertura prima del cambio.
+
+*Prima del cambio*
+- I quattro test P1 non esistevano. Li ho scritti per primi, e sono verdi
+  sul codice di prima:
+  - `AuthenticationTest::test_login_is_throttled_after_five_failures`, con
+    il tempo fermo, perché il messaggio conta i secondi;
+  - `test_a_soft_deleted_account_cannot_log_in`;
+  - `test_a_manager_lands_on_the_overview`;
+  - `PasswordResetTest::test_an_invalid_token_is_rejected`: password e
+    token valido restano com'erano.
+
+*Codice*
+- **`people:credential-conflicts`** (`ListCredentialConflicts`). Legge e
+  basta, su tutte le associazioni. Elenca, con associazione e persona:
+  - gli account attivi che condividono `lower(email)`: su questi la
+    migrazione si fermerebbe;
+  - le persone attive di una stessa associazione con la stessa email in
+    maiuscole diverse: normalizzarle collide con
+    `people_tenant_id_email_unique`;
+  - le email con maiuscole o spazi, cancellate comprese. È la query 2 di
+    S.1.
+
+  Esce con 1 se una lista non è vuota, altrimenti con 0 («No credential
+  conflicts.»).
+- **Migrazione `2026_12_08_000003`.** Ricrea `people_account_email_unique`
+  su `lower(email)`, con la stessa condizione
+  (`password IS NOT NULL AND deleted_at IS NULL`):
+  - **prima conta gli account che condividono un'email.** Se ce ne sono si
+    ferma senza cambiare niente e rimanda al comando. Il messaggio non
+    nomina email, perché finisce nel log del deploy;
+  - **il `down` torna all'email esatta.** PostgreSQL e SQLite accettano
+    l'indice parziale su un'espressione;
+  - **è retrocompatibile:** il codice di prima scrive email minuscole, e
+    l'indice nuovo non gliene rifiuta nessuna.
+- **`Person`:**
+  - lo scope `holdingAccountEmail($email)` trova gli account (con password,
+    non cancellati) con quell'email, confrontando `lower(email)`;
+  - `uniqueAccountEmailRule()` diventa una regola sullo scope, al posto di
+    `Rule::unique`, che confronta l'email esatta. Il messaggio è
+    «Questa email è già usata da un altro account.», lo stesso
+    dell'invito account e del link di set-password
+    (`Person::ACCOUNT_EMAIL_TAKEN`);
+  - anche `emailHeldByAnotherAccount()` usa lo scope.
+- **Registrazione.** Aggiunge `uniqueAccountEmailRule()`.
+  `unique:people,email` confronta l'email esatta: con l'indice nuovo, un
+  account salvato con maiuscole diverse finiva in 500.
+- **Documentazione:**
+  - DEPLOY.md: «Account emails: the check before step 6»;
+  - D25 e `schema-core.md`: l'indice e le verifiche su `lower(email)`.
+
+*Test nuovi*
+- **`CaseInsensitiveAccountEmailTest`** (9). Il caso di partenza è un
+  account di un'altra associazione salvato come `Mario.Rossi@Example.com`,
+  scritto aggirando il modello come prima della normalizzazione. Con
+  `mario.rossi@example.com`, ottengono il messaggio di D25:
+  - il link di set-password di un omonimo senza password;
+  - l'invito all'account;
+  - il cambio d'email di chi ha una password, dalle tre pagine
+    (impostazioni, recapiti, modifica dell'organizzatore);
+  - la registrazione con invito, che resta non usato.
+
+  L'account stesso, invece, dalle tre pagine salva la sua email in
+  minuscolo.
+- **`AccountEmailIndexTest`** (3):
+  - l'indice rifiuta due account che differiscono solo per le maiuscole;
+  - un account cancellato e una persona senza password non contano;
+  - la migrazione, sopra l'indice di S.2b, si ferma con il messaggio che
+    rimanda al comando, e non conta un account cancellato con la stessa
+    email. Risolto il conflitto, gira.
+- **`CredentialConflictsCommandTest`** (4):
+  - le tre liste, ognuna con codice 1, insieme ai casi che non contano
+    (senza password, cancellati, un'altra associazione);
+  - nessun conflitto → 0.
+
+Sei casi di `CaseInsensitiveAccountEmailTest` falliscono sul codice di
+prima (verificato): set-password, invito, i tre cambi d'email e la
+registrazione passavano, perché l'indice confrontava l'email esatta. Gli
+altri test nuovi richiedono il comando e la migrazione, che prima non
+esistevano.
+
+*Verifiche (in locale)*
+- **Mutazioni: 22 su 22 uccise**, ognuna su SQLite e su PostgreSQL:
+  - nelle verifiche:
+    - lo scope sull'email esatta, o senza la condizione sulla password;
+    - la regola che non esclude la persona stessa, o che non fallisce mai;
+    - `emailHeldByAnotherAccount` sull'email esatta;
+    - la registrazione senza la regola;
+    - il link di set-password senza la verifica;
+  - nella migrazione:
+    - l'indice sull'email esatta;
+    - nessun controllo prima;
+    - il controllo che conta i cancellati, o le persone senza password;
+  - nel comando:
+    - un account che conflitta con una persona senza password, o con una
+      cancellata;
+    - le collisioni contate tra associazioni diverse;
+    - le righe cancellate tra le collisioni;
+    - le email non normalizzate senza `trim`, o solo tra le attive;
+    - il comando che esce sempre con 0;
+    - il conteggio delle righe al posto delle email;
+  - nei test P1: il blocco dopo 6 tentativi; il responsabile mandato ai
+    suoi turni; un token non valido accettato.
+- Le suite: SQLite e PostgreSQL 1425 test, concorrenza 8. Il frontend non
+  cambia (106). Pint pulito.
+
+*Completato quando*
+- **Il comando restituisce 0 in produzione prima del deploy della
+  migrazione dell'indice. Da fare (maintainer):**
+  `SAGRA_TAG=<sha> docker compose run --rm app php artisan people:credential-conflicts`
+  con l'immagine nuova, poi `scripts/deploy.sh <sha>`. Se il comando non
+  restituisce 0, la migrazione si ferma comunque, e resta la versione in
+  esecuzione.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+
+*Deviazioni dal piano*
+1. **Nessuna migrazione correttiva delle email.** La query 2 di S.1 va
+   ripetuta in produzione, e la ripete il comando: è la sua terza lista.
+   La produzione era vuota il 3/12/2026. Da luglio ogni scrittura passa dal
+   mutator che normalizza: non c'è nessun `DB::table` né `update` grezzo
+   sulle email. Se il comando trova righe, la migrazione va scritta prima
+   del deploy, dopo aver risolto le collisioni nello stesso tenant (la
+   seconda lista).
+2. **Niente `--dry-run`.** Il comando non scrive niente: è già lui il
+   controllo che D41 chiede. Si chiama `people:credential-conflicts`, senza
+   opzioni.
+3. **La regola degli account vale per tutte le verifiche**, non solo per
+   `NewPasswordController`, nominato dal piano. Con l'indice nuovo, ogni
+   verifica che confronta l'email esatta finisce in 500: invito account,
+   cambio d'email, registrazione.
+4. **La migrazione controlla da sé i conflitti**, oltre al comando. Se il
+   comando viene saltato, il deploy si ferma con un messaggio chiaro, e
+   non sull'errore dell'indice, che stamperebbe l'email nel log.
+5. **Il login non cambia:** cerca l'email esatta, già minuscola. Una riga
+   con maiuscole (la terza lista) non accede finché non viene normalizzata.
+6. **Il messaggio cambia.** Nel cambio d'email, un'email che è già di un
+   altro account dà ora «Questa email è già usata da un altro account.».
+   Prima dava i messaggi di `unique` («Questa email è già registrata.» e
+   simili), che facevano pensare alla stessa associazione.
+
+**Il piano originale**
 
 *Prima del cambio (P1 dell'audit)*
 - `AuthenticationTest::test_login_is_throttled_after_five_failures`;

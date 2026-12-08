@@ -70,4 +70,22 @@ class PasswordResetTest extends TestCase
             return true;
         });
     }
+
+    // Covered before step 6 (P1 of the audit, docs/review/03-roadmap.md).
+
+    public function test_an_invalid_token_is_rejected()
+    {
+        $user = Person::factory()->organizer()->create();
+        $user->createPasswordToken();
+        $before = $user->password;
+
+        $this->post('/reset-password', [
+            'token' => 'not-a-token',
+            'password' => 'new-password',
+            'password_confirmation' => 'new-password',
+        ])->assertSessionHasErrors(['email' => 'Questo link non è più valido. Chiedine uno nuovo.']);
+
+        $this->assertSame($before, $user->fresh()->password);
+        $this->assertDatabaseHas('password_tokens', ['person_id' => $user->id]);
+    }
 }

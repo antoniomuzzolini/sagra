@@ -285,6 +285,34 @@ docker compose exec app php artisan departments:backfill --dry-run
 After going back to an older release, the areas it made have no
 department: run the backfill again once the newer one is back.
 
+## Account emails: the check before step 6 (once)
+
+The release that brings roadmap step 6 makes an email hold at most one
+account (a person with a password) whatever its capitals: its migration
+moves the index on account emails to `lower(email)`. Before deploying it,
+check with the new image that nothing stands in the way:
+
+```bash
+SAGRA_TAG=<sha> docker compose run --rm app php artisan people:credential-conflicts
+```
+
+It writes nothing. If it prints `No credential conflicts.` (exit code 0),
+deploy. Otherwise it exits with 1 and lists, with association and person:
+
+- **accounts sharing an email** in different capitals: the migration stops
+  on them. Leave one account per email: the others get another email, or
+  lose their password;
+- **one email twice in an association**, in different capitals: keep one
+  of the two people;
+- **emails stored with capitals or spaces**: their people can't sign in as
+  they type them. Every write normalises emails, so none is expected; if
+  some show up, they need a corrective migration first (roadmap step 6).
+
+Settle them with the associations involved, then run the check again. If
+you deploy anyway, the migration stops on shared accounts, without naming
+the emails, and the running version keeps running (see
+[Deploying](#deploying-scriptsdeploysh)).
+
 ## Uploaded files (the `app_storage` volume)
 
 Attachments (supply invoices and notes) are stored under

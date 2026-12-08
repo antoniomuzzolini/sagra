@@ -51,6 +51,8 @@ class RegisteredUserController extends Controller
             'association' => 'required|string|max:255',
             'email' => [
                 'required', 'string', 'lowercase', 'email', 'max:255', 'unique:people,email',
+                // Another association's account, stored in other capitals.
+                Person::uniqueAccountEmailRule(),
                 ...($invite ? [Rule::in([$invite->email])] : []),
             ],
             'password' => ['required', 'confirmed', Rules\Password::defaults()],

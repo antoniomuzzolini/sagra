@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Models\PasswordToken;
+use App\Models\Person;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -55,7 +56,7 @@ class NewPasswordController extends Controller
         // password gets the account, since login is by email (see Person).
         if ($person->emailHeldByAnotherAccount()) {
             throw ValidationException::withMessages([
-                'email' => 'Questa email è già usata da un altro account.',
+                'email' => Person::ACCOUNT_EMAIL_TAKEN,
             ]);
         }
 

@@ -79,16 +79,23 @@ occupa più un contatto, e due valori nulli non collidono. Il contatto è richie
 (validazione) solo per le persone create dall'organizzatore, che deve
 recapitare il link d'accesso; chi si auto-registra via invito (D16) può non
 lasciarne e aggiungerlo poi.
-Un'email con password è unica su tutta l'istanza (D25). Lo garantiscono:
-- l'indice unico parziale `people_account_email_unique` su `email`, con
-  `WHERE password IS NOT NULL AND deleted_at IS NULL`;
-- la validazione: `Person::uniqueAccountEmailRule` nel cambio d'email di chi
-  ha una password, `Person::emailHeldByAnotherAccount` nell'invito account e
-  nel link di set-password.
+Un'email con password è unica su tutta l'istanza, comunque sia scritta
+(D25). Lo garantiscono:
+- l'indice unico parziale `people_account_email_unique` su `lower(email)`,
+  con `WHERE password IS NOT NULL AND deleted_at IS NULL` (step 6; prima era
+  sull'email esatta);
+- la validazione, che confronta anche lei `lower(email)` (lo scope
+  `Person::holdingAccountEmail`): `Person::uniqueAccountEmailRule` nel cambio
+  d'email di chi ha una password e nella registrazione,
+  `Person::emailHeldByAnotherAccount` nell'invito account e nel link di
+  set-password.
 
-Login, recupero e conferma password considerano solo gli account. Lo step 6
-della roadmap aggiunge il comando di controllo e il confronto senza
-distinzione di maiuscole.
+Ogni scrittura salva le email in minuscolo e senza spazi. Il confronto senza
+maiuscole serve per le righe scritte prima, o aggirando il modello:
+`people:credential-conflicts` le elenca, insieme agli account che
+condividono un'email.
+
+Login, recupero e conferma password considerano solo gli account.
 
 ### password_tokens — link di set-password
 

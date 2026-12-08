@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Casts\LocalDateTime;
 use App\Enums\Role;
+use Closure;
 use Database\Factories\PersonFactory;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -15,8 +16,6 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
-use Illuminate\Validation\Rules\Unique;
 use NotificationChannels\WebPush\HasPushSubscriptions;
 
 class Person extends Authenticatable
@@ -27,6 +26,11 @@ class Person extends Authenticatable
     use HasPushSubscriptions;
     use Notifiable;
     use SoftDeletes;
+
+    /**
+     * What the account checks say when an email already holds an account.
+     */
+    public const ACCOUNT_EMAIL_TAKEN = 'Questa email è già usata da un altro account.';
 
     protected $table = 'people';
 
@@ -290,17 +294,36 @@ class Person extends Authenticatable
     }
 
     /**
-     * Login is by email across all tenants, so an email may belong to at most
-     * one account (a person with a password) system-wide — backed by the
-     * `people_account_email_unique` partial index. Passwordless volunteers
-     * may still share an email across tenants.
+     * The accounts (people with a password) holding $email. Login is by
+     * email across all tenants, so an email may belong to at most one
+     * account system-wide, whatever its capitals: the
+     * `people_account_email_unique` partial index is on lower(email), and so
+     * is this. Passwordless volunteers may still share an email across
+     * tenants. Deleted people are left out, as by every query.
+     *
+     * @param  Builder<self>  $query
      */
-    public static function uniqueAccountEmailRule(?self $ignore = null): Unique
+    public function scopeHoldingAccountEmail(Builder $query, string $email): void
     {
-        return Rule::unique('people', 'email')
-            ->whereNotNull('password')
-            ->withoutTrashed()
-            ->ignore($ignore);
+        $query->whereNotNull('password')
+            ->whereRaw('lower(email) = ?', [mb_strtolower(trim($email))]);
+    }
+
+    /**
+     * Validation rule: the email holds no account but $ignore's.
+     */
+    public static function uniqueAccountEmailRule(?self $ignore = null): Closure
+    {
+        return function (string $attribute, mixed $value, Closure $fail) use ($ignore): void {
+            $taken = is_string($value) && static::query()
+                ->holdingAccountEmail($value)
+                ->when($ignore, fn (Builder $query) => $query->whereKeyNot($ignore->getKey()))
+                ->exists();
+
+            if ($taken) {
+                $fail(self::ACCOUNT_EMAIL_TAKEN);
+            }
+        };
     }
 
     /**
@@ -310,8 +333,7 @@ class Person extends Authenticatable
     {
         return $this->email !== null
             && static::query()
-                ->where('email', $this->email)
-                ->whereNotNull('password')
+                ->holdingAccountEmail($this->email)
                 ->whereKeyNot($this->id)
                 ->exists();
     }
