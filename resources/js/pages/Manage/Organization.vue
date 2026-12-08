@@ -12,7 +12,7 @@ import { Bell, Check, Send } from 'lucide-vue-next';
 import { ref } from 'vue';
 
 const props = defineProps<{
-    organization: { name: string; notifySeatFreed: boolean; notifyNewShifts: boolean };
+    organization: { name: string; notifySeatFreed: boolean; notifyNewShifts: boolean; privacyContact: string | null };
     channels: { push: boolean; email: boolean };
     vapidConfigured: boolean;
     vapidPublicKey: string | null;
@@ -24,6 +24,7 @@ const form = useForm({
     name: props.organization.name,
     notify_seat_freed: props.organization.notifySeatFreed,
     notify_new_shifts: props.organization.notifyNewShifts,
+    privacy_contact: props.organization.privacyContact ?? '',
 });
 
 const saved = ref(false);
@@ -69,6 +70,18 @@ function sendTest() {
                     <Label for="org-name">Nome dell'organizzazione</Label>
                     <Input id="org-name" v-model="form.name" required />
                     <InputError :message="form.errors.name" />
+                </div>
+
+                <div class="grid gap-2">
+                    <Label for="org-privacy-contact"
+                        >Contatto per la privacy <span class="font-normal text-muted-foreground">(facoltativo)</span></Label
+                    >
+                    <Input id="org-privacy-contact" v-model="form.privacy_contact" placeholder="privacy@prolocoesempio.it" />
+                    <p class="text-sm text-muted-foreground">
+                        Lo trova nell'<a :href="route('privacy.show')" target="_blank" class="underline underline-offset-2">informativa</a> chi vuole
+                        sapere cosa fate dei suoi dati, o farli cancellare.
+                    </p>
+                    <InputError :message="form.errors.privacy_contact" />
                 </div>
 
                 <div class="grid gap-3 rounded-xl border p-4">

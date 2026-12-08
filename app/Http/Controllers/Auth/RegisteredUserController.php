@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Auth;
 use App\Http\Controllers\Controller;
 use App\Models\Person;
 use App\Models\Tenant;
+use App\Support\Legal;
 use App\Support\Registration;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
@@ -32,6 +33,8 @@ class RegisteredUserController extends Controller
         return Inertia::render('auth/Register', [
             'invite' => $invite ? $request->input('invite') : null,
             'email' => $invite?->email,
+            // Fieste SaaS: the association accepts the terms and the DPA.
+            'termsVersion' => Legal::saas() ? Legal::TERMS_VERSION : null,
         ]);
     }
 
@@ -56,9 +59,11 @@ class RegisteredUserController extends Controller
                 ...($invite ? [Rule::in([$invite->email])] : []),
             ],
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
+            'terms' => Legal::saas() ? ['accepted'] : [],
         ], [
             'association.required' => 'Il nome dell\'associazione è obbligatorio.',
             'email.in' => 'Usa l\'email a cui è arrivato l\'invito.',
+            'terms.accepted' => 'Per continuare accetta i termini e l\'accordo sul trattamento dei dati.',
         ]);
 
         // Registering creates the association (tenant) and its organizer —
@@ -75,13 +80,23 @@ class RegisteredUserController extends Controller
 
             $invite?->tenant()->associate($tenant)->save();
 
-            return Person::create([
+            $person = Person::create([
                 'tenant_id' => $tenant->id,
                 'name' => $request->name,
                 'email' => $request->email,
                 'password' => Hash::make($request->password),
                 'is_organizer' => true,
             ]);
+
+            if (Legal::saas()) {
+                $tenant->forceFill([
+                    'terms_version' => Legal::TERMS_VERSION,
+                    'terms_accepted_at' => now(),
+                    'terms_accepted_by' => $person->id,
+                ])->save();
+            }
+
+            return $person;
         });
 
         event(new Registered($person));

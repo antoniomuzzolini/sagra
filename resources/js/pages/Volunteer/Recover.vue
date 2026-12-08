@@ -40,5 +40,9 @@ function submit() {
             </div>
             <Button type="submit" size="lg" :disabled="form.processing">Mandami un nuovo link</Button>
         </form>
+
+        <p class="text-center text-xs text-muted-foreground">
+            <a :href="route('privacy.show')" class="underline underline-offset-2">Informativa sulla privacy</a>
+        </p>
     </div>
 </template>

@@ -4,6 +4,7 @@ use App\Http\Controllers\CalendarController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\EventContextController;
 use App\Http\Controllers\KitchenController;
+use App\Http\Controllers\LegalController;
 use App\Http\Controllers\Manage\AreaManagementController;
 use App\Http\Controllers\Manage\ManagerAreaController;
 use App\Http\Controllers\Manage\ShiftManagementController;
@@ -41,6 +42,18 @@ Route::get('manifest.webmanifest', function () {
         ],
     ], 200, ['Content-Type' => 'application/manifest+json']);
 })->name('pwa.manifest');
+
+// Legal pages (ADR-010, step 8): the privacy notice for volunteers, and on
+// Fieste SaaS the terms and the data processing agreement, which an
+// organizer accepts for the association.
+Route::get('informativa', [LegalController::class, 'privacy'])->name('privacy.show');
+Route::get('join/{token}/informativa', [LegalController::class, 'joinPrivacy'])->name('privacy.join');
+Route::get('termini', [LegalController::class, 'terms'])->name('legal.terms');
+Route::get('accordo-trattamento', [LegalController::class, 'dataProcessing'])->name('legal.dpa');
+Route::middleware(['auth', 'organizer'])->group(function () {
+    Route::get('termini/accetta', [LegalController::class, 'acceptance'])->name('legal.accept');
+    Route::post('termini/accetta', [LegalController::class, 'accept'])->name('legal.accept.store');
+});
 
 Route::get('dashboard', DashboardController::class)
     ->middleware(['auth', 'verified', 'organizer'])->name('dashboard');

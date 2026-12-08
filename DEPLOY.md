@@ -251,6 +251,38 @@ already belongs to a person, as the sign-up form would. Invites keep no
 personal data longer than they need: a used one drops its email, and
 expired ones are deleted the next time the command runs.
 
+## Fieste SaaS: terms, DPA and the privacy notice
+
+Every instance shows its volunteers a privacy notice (`/informativa`,
+linked from `/join`, the link recovery, `/me` and the sign-up form). The
+association is the controller: the notice names it, and the contact its
+organizer sets under *Impostazioni organizzazione*. The text is
+`resources/legal/informativa.md`.
+
+On **Fieste SaaS**, where you host associations other than your own, set
+in `.env`:
+
+```bash
+LEGAL_SAAS=true
+```
+
+Every association then accepts the terms (`/termini`) and the data
+processing agreement (`/accordo-trattamento`, art. 28 GDPR, with the list
+of sub-processors): at sign-up, or, for one that existed before, at the
+next request of one of its organizers, who is sent to `/termini/accetta`
+until someone accepts. Managers and volunteers carry on meanwhile. The
+version, the date and who accepted stay on the association
+(`tenants.terms_version`, `terms_accepted_at`, `terms_accepted_by`). When
+the terms change in substance, bump `App\Support\Legal::TERMS_VERSION`:
+every association accepts again.
+
+**Before setting `LEGAL_SAAS=true`**, fill in every `[da completare: …]` in
+`resources/legal/termini.md` and `resources/legal/accordo-trattamento.md`
+(who you are, costs, the court, the server and mail providers), have the
+texts reviewed, and release them. A self-hosted instance leaves
+`LEGAL_SAAS` unset: whoever runs it is the controller, and there are no
+terms to accept or to show (`/termini` answers 404).
+
 ## Departments: the backfill (once)
 
 From the release that brings them (roadmap step 5.2), every new area gets its

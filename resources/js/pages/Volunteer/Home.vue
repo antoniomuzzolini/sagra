@@ -361,8 +361,9 @@ function cancelSubstitution(shift: VolunteerShift) {
                         </Label>
                     </div>
 
-                    <!-- GDPR: erase my data -->
-                    <div class="mt-2 border-t pt-4">
+                    <!-- GDPR: how the data is used, and erase my data -->
+                    <div class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+                        <a :href="route('privacy.show')" class="text-sm underline underline-offset-2">Informativa sulla privacy</a>
                         <Button variant="ghost" size="sm" class="text-red-600 hover:text-red-700" @click="eraseMe"> Elimina i miei dati </Button>
                     </div>
                 </DialogContent>

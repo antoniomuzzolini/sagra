@@ -60,7 +60,7 @@ maintainer.
 
 | # | Decisione | Sostituisce / precisa | Stato | Step |
 |---|-----------|-----------------------|-------|------|
-| D22 | **Il 2027 è una stagione pilota** con 1-5 associazioni accompagnate. Registrazione pubblica **chiusa** (flag `REGISTRATION_ENABLED`, spento di default); le associazioni entrano con un invito monouso. Oggi non ci sono associazioni esterne. | ADR-003, ADR-006, ADR-010 (perimetro) | ✔ confermata (16/10/2026); registrazione chiusa fatta (S.2a); ingresso su invito fatto (8.0, comando `tenants:invite`) | S.2a, 8.0, 8, §9 |
+| D22 | **Il 2027 è una stagione pilota** con 1-5 associazioni accompagnate. Registrazione pubblica **chiusa** (flag `REGISTRATION_ENABLED`, spento di default); le associazioni entrano con un invito monouso. Oggi non ci sono associazioni esterne. | ADR-003, ADR-006, ADR-010 (perimetro) | ✔ confermata (16/10/2026); registrazione chiusa fatta (S.2a); ingresso su invito fatto (8.0, comando `tenants:invite`); informativa, termini e accettazione fatti (8, con `LEGAL_SAAS`; i testi sono bozze da completare) | S.2a, 8.0, 8, §9 |
 | D23 | **Use-case-first** al posto di API-first. Ogni mutazione con effetti collaterali o con più ingressi passa da una Action, che riceve l'attore e verifica l'autorizzazione d'ingresso. D12 (MCP in Python) sospesa. *(Le prime Action, in `app/Actions/`: `ErasePerson` dallo step 1.4 e `CancelShifts` dallo step 1.7. Le notifiche partono dopo il commit.)* | Regola 4 «API-first» del `CLAUDE.md` originale (`docs/review/CLAUDE.original.md`), D5 (parte API), D12 | default | 1.4, 1.7, 4.1, 5.4, 9, 11 |
 | D24 | **I Turni sono un modulo di base.** Il flag per evento nasconde l'interfaccia **e** silenzia le notifiche automatiche. *(Implementata per le notifiche dallo step 1.6: con il modulo spento non partono né i promemoria né i «nuovi turni». Un'edizione senza scelta di moduli ha i default, quindi i turni.)* | D21 (parte Turni) | default | 1.6 |
 | D25 | **Credenziali globali.** Un'email appartiene al massimo a **un account** (persona con password) su tutta l'istanza, comunque sia scritta: lo garantisce l'indice parziale `people_account_email_unique` su `lower(email)`, e le verifiche confrontano anche loro `lower(email)`. L'anagrafica resta per tenant, e i volontari senza password possono avere la stessa email in più associazioni. I token di set-password e di reset sono legati alla **persona** (tabella `password_tokens`, con hash), non all'email. **Login, password dimenticata e conferma password** considerano solo gli account. Un'email che appartiene già a un altro account viene rifiutata in tre casi: dall'invito account, dal cambio d'email di chi ha una password e da un link di set-password che la reclama dopo che un altro account l'ha presa. **Limite noto:** la stessa email non può avere un account in due associazioni (fino ad ADR-004 C). | ADR-004 D, corretta | default; codice fatto (S.2b, 3/12/2026; senza maiuscole con lo step 6, 8/12/2026), deploy da fare | S.2b, 6 |
@@ -145,6 +145,22 @@ Realizzato come da piano, con questi affinamenti (fonte di verità = codice):
   - il roster dell'organizzatore (`/people`) li mostra in chiaro, e la
     Gestione turni del responsabile mostra quelli di chi è iscritto, per
     contattarlo.
+- **Informativa e termini (step 8, ADR-010 punto 5):**
+  - ogni istanza mostra ai volontari un'informativa (`/informativa`,
+    `resources/legal/informativa.md`): il titolare è l'associazione, con il
+    nome e il contatto per la privacy che l'organizzatore mette nelle
+    impostazioni. È linkata da `/join` (`/join/{token}/informativa`, con
+    l'associazione dell'invito), dal recupero dell'accesso, da «I tuoi
+    dati» su `/me` e dalla registrazione;
+  - su Fieste SaaS (`LEGAL_SAAS=true`) l'associazione accetta termini e
+    accordo art. 28 (`/termini`, `/accordo-trattamento`, con l'elenco dei
+    sub-responsabili): alla registrazione, oppure dalla pagina a cui ogni
+    richiesta di un suo organizzatore porta finché nessuno accetta la
+    versione corrente (`Legal::TERMS_VERSION`). Versione, data e autore
+    stanno sul tenant. Su un'istanza self-hosted non c'è niente da
+    accettare né da mostrare;
+  - i font sono serviti dall'app (`@fontsource/instrument-sans`): le pagine
+    non caricano niente da altri host.
 - **Responsabili con password: chiuso dallo step 1.9.** Il codice non
   permette più la delega di D18:
   - per nominare un responsabile (`AreaManagerController::store`) serve

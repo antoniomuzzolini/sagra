@@ -117,4 +117,48 @@ class RegistrationTest extends TestCase
         $this->get('/')->assertInertia(fn ($page) => $page->where('canRegister', false));
         $this->get('/login')->assertInertia(fn ($page) => $page->where('canRegister', false));
     }
+
+    /**
+     * Pinned before step 8 touches the controller: the slug of a taken name
+     * gets the first free suffix.
+     *
+     * @see docs/review/03-roadmap.md step 8
+     */
+    public function test_slug_collision_gets_a_suffix()
+    {
+        Tenant::factory()->create(['name' => 'Pro Loco Test', 'slug' => 'pro-loco-test']);
+        Tenant::factory()->create(['name' => 'Pro Loco Test', 'slug' => 'pro-loco-test-2']);
+        config(['fieste.registration_enabled' => true]);
+
+        $this->post('/register', [
+            'name' => 'Test User',
+            'association' => 'Pro Loco Test',
+            'email' => 'test@example.com',
+            'password' => 'password',
+            'password_confirmation' => 'password',
+        ])->assertRedirect(route('dashboard', absolute: false));
+
+        $this->assertSame('pro-loco-test-3', auth()->user()->tenant->slug);
+    }
+
+    /**
+     * Pinned before step 8 touches the controller: an email in capitals is
+     * an error on the form, not written down in lower case.
+     *
+     * @see docs/review/03-roadmap.md step 8
+     */
+    public function test_uppercase_email_is_rejected_not_normalized()
+    {
+        $this->post('/register', [
+            'name' => 'Test User',
+            'association' => 'Pro Loco Test',
+            'email' => 'Test@Example.com',
+            'password' => 'password',
+            'password_confirmation' => 'password',
+        ])->assertSessionHasErrors('email');
+
+        $this->assertGuest();
+        $this->assertSame(0, Tenant::count());
+        $this->assertSame(0, Person::count());
+    }
 }

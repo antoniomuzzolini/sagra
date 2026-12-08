@@ -143,7 +143,7 @@ class CrossTenantMatrixTest extends TestCase
             ->filter(fn ($route) => str_contains($route->uri(), '{'))
             // Addressed by a token or a path, not by a record id.
             ->reject(fn ($route) => in_array($route->getName(), [
-                'join.show', 'join.store', 'magic-link.consume', 'magic-link.switch', 'password.reset',
+                'join.show', 'join.store', 'privacy.join', 'magic-link.consume', 'magic-link.switch', 'password.reset',
                 'verification.verify', 'storage.local', 'storage.local.upload',
             ], true))
             ->flatMap(fn ($route) => collect($route->methods())

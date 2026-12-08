@@ -48,6 +48,10 @@ function submit() {
                 <InputError :message="form.errors.phone" />
             </div>
             <Button type="submit" size="lg" :disabled="form.processing">Entra</Button>
+            <p class="text-center text-xs text-muted-foreground">
+                Cosa fa {{ props.tenantName }} dei tuoi dati:
+                <a :href="route('privacy.join', props.token)" class="underline underline-offset-2">informativa sulla privacy</a>.
+            </p>
         </form>
     </div>
 </template>

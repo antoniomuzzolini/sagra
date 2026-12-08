@@ -1,3 +1,8 @@
+// Served by the app itself, not by a font CDN (ADR-010): no third party
+// learns who opens the pages.
+import '@fontsource/instrument-sans/400.css';
+import '@fontsource/instrument-sans/500.css';
+import '@fontsource/instrument-sans/600.css';
 import '../css/app.css';
 
 import { createInertiaApp } from '@inertiajs/vue3';

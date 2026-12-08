@@ -48,4 +48,20 @@ return [
         'token' => env('HEALTH_TOKEN'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Fieste SaaS
+    |--------------------------------------------------------------------------
+    |
+    | On: this instance is Fieste SaaS, and every association accepts its
+    | terms and the data processing agreement (art. 28 GDPR) before using
+    | it. Off, the default: a self-hosted instance, whose operator is the
+    | controller and signs nothing with Fieste. See App\Support\Legal.
+    |
+    */
+
+    'legal' => [
+        'saas' => (bool) env('LEGAL_SAAS', false),
+    ],
+
 ];

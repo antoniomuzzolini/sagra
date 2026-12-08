@@ -7,6 +7,7 @@ use App\Http\Middleware\EnsureModuleEnabled;
 use App\Http\Middleware\EnsureOrganizer;
 use App\Http\Middleware\EnsureRegistrationOpen;
 use App\Http\Middleware\EnsureStaff;
+use App\Http\Middleware\EnsureTermsAccepted;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Support\ExceptionAlerts;
 use Illuminate\Foundation\Application;
@@ -40,6 +41,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->web(append: [
             HandleInertiaRequests::class,
             AddLinkHeadersForPreloadedAssets::class,
+            // Fieste SaaS: an organizer accepts the terms first (step 8).
+            EnsureTermsAccepted::class,
         ]);
 
         $middleware->alias([

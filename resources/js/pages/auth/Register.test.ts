@@ -60,6 +60,33 @@ describe('Register', () => {
         expect(forms[0].post).toHaveBeenCalledWith('/register', expect.anything());
     });
 
+    /**
+     * On Fieste SaaS the association accepts the terms and the DPA (ADR-010).
+     *
+     * @see docs/review/03-roadmap.md step 8
+     */
+    it('asks to accept the terms on Fieste SaaS, and sends the answer', async () => {
+        const wrapper = show({ invite: 'tok3n', email: 'anna@proloco.it', termsVersion: '2027-01' });
+
+        expect(wrapper.find('a[href="/legal.terms"]').exists()).toBe(true);
+        expect(wrapper.find('a[href="/legal.dpa"]').exists()).toBe(true);
+        expect(forms[0].terms).toBe(false);
+
+        await wrapper.get('button[role="checkbox"]').trigger('click');
+        await wrapper.get('form').trigger('submit');
+
+        expect(forms[0].terms).toBe(true);
+        expect(forms[0].post).toHaveBeenCalledWith('/register', expect.anything());
+    });
+
+    it('asks nothing of a self-hosted instance, and links the privacy notice', () => {
+        const wrapper = show();
+
+        expect(wrapper.find('button[role="checkbox"]').exists()).toBe(false);
+        expect(wrapper.find('a[href="/legal.terms"]').exists()).toBe(false);
+        expect(wrapper.find('a[href="/privacy.show"]').exists()).toBe(true);
+    });
+
     it('leaves the email free without an invite', () => {
         const wrapper = show();
 

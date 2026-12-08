@@ -23,6 +23,7 @@ class OrganizationController extends Controller
                 'name' => $tenant->name,
                 'notifySeatFreed' => (bool) $tenant->setting('notify_seat_freed', true),
                 'notifyNewShifts' => (bool) $tenant->setting('notify_new_shifts', true),
+                'privacyContact' => $tenant->setting('privacy_contact'),
             ],
             // For the self-test button: what would actually be delivered.
             'channels' => [
@@ -51,6 +52,9 @@ class OrganizationController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'notify_seat_freed' => ['required', 'boolean'],
             'notify_new_shifts' => ['required', 'boolean'],
+            // How volunteers reach the association about their data: the
+            // privacy notice names it (art. 13 GDPR).
+            'privacy_contact' => ['nullable', 'string', 'max:255'],
         ], [
             'name.required' => 'Il nome dell\'organizzazione è obbligatorio.',
         ]);
@@ -62,6 +66,7 @@ class OrganizationController extends Controller
             'settings' => array_merge($tenant->settings ?? [], [
                 'notify_seat_freed' => $data['notify_seat_freed'],
                 'notify_new_shifts' => $data['notify_new_shifts'],
+                'privacy_contact' => $data['privacy_contact'] ?? null,
             ]),
         ]);
 

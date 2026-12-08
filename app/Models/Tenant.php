@@ -5,6 +5,7 @@ namespace App\Models;
 use Database\Factories\TenantFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
@@ -23,6 +24,7 @@ class Tenant extends Model
     {
         return [
             'settings' => 'array',
+            'terms_accepted_at' => 'datetime',
         ];
     }
 
@@ -51,6 +53,15 @@ class Tenant extends Model
     public function regenerateInviteToken(): void
     {
         $this->forceFill(['invite_token' => Str::random(40)])->save();
+    }
+
+    /**
+     * The organizer who accepted the terms and the DPA for the association
+     * (ADR-010): the version and the date are on the tenant too.
+     */
+    public function termsAcceptedBy(): BelongsTo
+    {
+        return $this->belongsTo(Person::class, 'terms_accepted_by')->withTrashed();
     }
 
     public function people(): HasMany

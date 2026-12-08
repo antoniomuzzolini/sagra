@@ -5015,11 +5015,13 @@ componente di prima.
   PostgreSQL, ma toglierlo non cambia nulla che un test possa vedere.
 - Le suite: SQLite e PostgreSQL 1440 test, concorrenza 8, frontend 112.
   Pint, ESLint e Prettier puliti; `npm run build` passa.
+- **In CI**, sul commit `7229496` (annotato dall'8, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1440 test e gli 8 di
+  concorrenza; `:7229496…` è su GHCR.
 
 *Completato quando*
 - **Il test bug è invertito e i contatti dei veterani sono mascherati:**
-  vedi sopra. La suite è verde in locale; in CI la annoto con il prossimo
-  step.
+  vedi sopra. La suite è verde in locale e in CI.
 - **Da fare (maintainer):** il deploy. Nessuna migrazione. In produzione i
   veterani si vedono per le aree che hanno un reparto, cioè dopo il
   backfill del 5.2.
@@ -5565,8 +5567,261 @@ l'associazione, e quello di concorrenza. I test del 404 passano anche lì:
 - *Test:* senza invito → 404; invito valido → tenant creato; invito usato o
   scaduto → 404.
 
-**8 — Informativa, accettazione, font** · ADR-010 · Dipende da: 8.0 ·
-Decisione: D22 · Stima: 1,5 giorni di codice, più la parte non tecnica
+**8 — Informativa, accettazione, font ✔ fatto (8/12/2026, testi e deploy
+da fare)** · ADR-010 · Dipende da: 8.0 · Decisione: D22 · Stima: 1,5 giorni
+di codice, più la parte non tecnica
+
+**Esito.**
+- **L'informativa.** Ogni istanza mostra ai volontari un'informativa sulla
+  privacy. La linkano `/join`, il recupero dell'accesso, «I tuoi dati» su
+  `/me` e la registrazione. Il titolare è l'associazione, con il contatto
+  che l'organizzatore mette nelle impostazioni.
+- **L'accettazione.** Su Fieste SaaS (`LEGAL_SAAS=true`) l'associazione
+  accetta termini e accordo art. 28. Lo fa alla registrazione, oppure dalla
+  pagina a cui viene mandato ogni organizzatore finché nessuno ha accettato.
+  Versione, data e autore stanno sul tenant.
+- **I font.** Li serve l'app: le pagine non caricano niente da altri host.
+- **I testi.** Sono bozze: termini e accordo hanno ancora dei
+  `[da completare: …]`.
+- **Test.** PHP: 2 prima del cambio e 16 nuovi (1458 in tutto). Vitest: 8
+  nuovi (120).
+
+*Codice*
+- **Font:** `@fontsource/instrument-sans` alla versione esatta 5.3.0,
+  pesi 400, 500 e 600, importato in `app.ts`: Vite lo mette nella build.
+  Da `app.blade.php` tolti i due link a `fonts.bunny.net`. Il pacchetto è
+  autentico: stesso repository e stessi maintainer di tutti i pacchetti
+  Fontsource. Ho scelto la 5.3.0, di luglio, invece della 5.3.1, uscita da
+  due giorni.
+- **I documenti, in `resources/legal/`**, in Markdown:
+  - `informativa.md`: il modello per i volontari, artt. 13-14. Descrive i
+    dati che l'app tratta davvero, comprese le regole di visibilità dei
+    responsabili (step 7 e 5.5) e i backup di 30 giorni;
+  - `termini.md`: i termini del servizio;
+  - `accordo-trattamento.md`: l'accordo art. 28, con le misure di
+    sicurezza (allegato A) e i sub-responsabili (allegato B).
+- **`App\Support\Legal`:**
+  - `saas()` legge `fieste.legal.saas`, cioè `LEGAL_SAAS`, spento di
+    default;
+  - `TERMS_VERSION` vale `2027-01`. Va cambiata quando cambia la sostanza
+    dei termini, e allora ogni associazione accetta di nuovo;
+  - `mustAccept()` è vero per un organizzatore su SaaS la cui associazione
+    non ha accettato la versione corrente;
+  - `render()` trasforma il Markdown in HTML togliendo l'HTML, e solo dopo
+    riempie `{associazione}` e `{contatto}`, con i valori escapati. Il nome
+    di un'associazione non diventa mai markup, nemmeno un link Markdown;
+  - `privacyNotice()` usa il nome e il contatto dell'associazione, oppure
+    dei testi generici.
+- **`LegalController` e le rotte:**
+  - `/informativa` mostra l'informativa dell'associazione di chi è dentro,
+    e quella generica a tutti gli altri;
+  - `/join/{token}/informativa` mostra quella dell'associazione
+    dell'invito, e risponde 404 a un token sconosciuto;
+  - `/termini` e `/accordo-trattamento` rispondono 404 se SaaS è spento;
+  - `/termini/accetta` (GET e POST) è solo per gli organizzatori. Se non
+    c'è niente da accettare porta alla dashboard; altrimenti salva
+    versione, data e autore.
+- **`EnsureTermsAccepted`**, in coda al gruppo web: manda a
+  `/termini/accetta` l'organizzatore per cui vale `mustAccept()`, su
+  qualunque rotta tranne `legal.*`, `privacy.*` e `logout`.
+- **Migrazione `tenants`:** `terms_version`, `terms_accepted_at` e
+  `terms_accepted_by` (verso `people`, a null se la riga sparisce). Sono
+  colonne nuove e facoltative: niente backfill.
+- **Registrazione:** con SaaS, la casella `terms` è obbligatoria, e la
+  transazione salva l'accettazione sul tenant nuovo.
+- **Impostazioni dell'organizzazione:** il campo facoltativo «Contatto per
+  la privacy», salvato in `settings.privacy_contact`.
+- **Frontend:**
+  - le pagine `Legal/Document` (l'HTML del server, con stili propri) e
+    `Legal/Accept`;
+  - la casella con i link in `auth/Register`;
+  - i link all'informativa in `Volunteer/Join`, `Volunteer/Recover`,
+    `Volunteer/Home` e `auth/Register`.
+- **Documentazione:**
+  - `docs/legale/registro-dei-trattamenti.md`, la bozza del registro del
+    responsabile (art. 30.2);
+  - `DEPLOY.md`, la sezione «Fieste SaaS: terms, DPA and the privacy
+    notice»;
+  - `LEGAL_SAAS` in `.env.example` e in `.env.docker.example`;
+  - la nota su D22 e la voce «Informativa e termini» in
+    `docs/dominio-e-decisioni.md`.
+
+*Prima del cambio* (`RegistrationTest`, scritti e verdi sul codice di
+prima):
+- `test_slug_collision_gets_a_suffix`: con `pro-loco-test` e
+  `pro-loco-test-2` già presi, lo slug nuovo è `pro-loco-test-3`;
+- `test_uppercase_email_is_rejected_not_normalized`: un'email con le
+  maiuscole è un errore del form. Non nascono né associazione né persona.
+
+Restano verdi dopo il cambio.
+
+*Test nuovi*
+- **`tests/Feature/Legal/PrivacyNoticeTest.php`, 5 test:**
+  - `/join` passa il token, e l'informativa dell'invito nomina
+    l'associazione e il suo contatto;
+  - un invito sconosciuto non ha informativa;
+  - un volontario legge quella della sua associazione, un ospite quella
+    generica, senza segnaposto rimasti;
+  - un nome con `<img onerror>` e un link `javascript:`, e un contatto con
+    `<script>`, arrivano escapati;
+  - l'organizzatore imposta il contatto, che si ritrova nelle impostazioni
+    e nell'informativa.
+- **`tests/Feature/Legal/TermsAcceptanceTest.php`, 8 test, con SaaS
+  acceso:**
+  - un organizzatore senza accettazione viene mandato alla pagina da
+    `/dashboard`, `/people`, `/organization` e `/me`, e anche da una POST,
+    che non crea niente. La pagina, i due documenti, l'informativa e il
+    logout restano aperti;
+  - l'accettazione salva versione, data e autore. Dopo, la dashboard si
+    apre, e una seconda POST non cambia la data;
+  - senza la casella c'è l'errore, e non si salva niente;
+  - una versione nuova chiede di accettare di nuovo, con il titolo «I
+    termini sono cambiati»;
+  - responsabili e volontari non vengono fermati, e un responsabile non
+    può accettare (403);
+  - senza SaaS: niente termini (404), niente richiesta, l'accettazione
+    porta alla dashboard senza salvare;
+  - la registrazione con invito chiede la casella, poi salva versione,
+    data e autore;
+  - senza SaaS, la registrazione non chiede niente e non salva niente.
+- **`tests/Feature/Architecture/NoExternalHostsTest.php`, 3 test:**
+  - `app.blade.php` non nomina host;
+  - gli script e i fogli di stile di `/login` vengono dall'app;
+  - il CSS della build ha il `@font-face` di Instrument Sans, e non
+    carica niente da altri host.
+
+  Gli ultimi due leggono la build, come ogni test che apre una pagina: la
+  CI la fa prima dei test backend.
+- **Vitest (8):**
+  - `Register.test.ts`, 2 test: con SaaS, la casella e i link, e la
+    risposta inviata; senza SaaS, nessuna casella, ma il link
+    all'informativa;
+  - `Join.test.ts`: il link all'informativa con il token;
+  - `Recover.test.ts`: il link all'informativa;
+  - `Legal/Accept.test.ts`, 2 test: i due link e la casella inviata; il
+    titolo del rinnovo;
+  - `Legal/Document.test.ts`, 2 test: il documento con la versione; e
+    senza la versione per l'informativa.
+
+*Test aggiornati*
+- `CrossTenantMatrixTest`: `privacy.join` va tra le rotte con un token
+  invece di un id, come `join.show`.
+- `AccessMatrixTest::test_organizer_routes_refuse_every_other_role` non è
+  cambiato. Ha deciso il comportamento di `/termini/accetta` senza SaaS:
+  porta alla dashboard invece di rispondere 404, perché nessuna rotta da
+  organizzatore risponde 404 a un organizzatore.
+
+Sul codice di prima falliscono 15 dei 16 test PHP nuovi e tutti gli 8
+Vitest (verificato). I tre test architetturali falliscono sul layout e
+sulla build di prima. Passa solo `test_an_unknown_invite_has_no_notice`,
+perché la rotta non esisteva e rispondeva comunque 404: ora protegge la
+rotta.
+
+*Verifiche (in locale)*
+- **Mutazioni: 35 su 35 uccise.** Quelle PHP su SQLite e su PostgreSQL,
+  quelle del frontend con Vitest:
+  - `mustAccept`: anche senza SaaS; anche per i responsabili; con
+    qualunque versione accettata;
+  - il middleware: senza le pagine legali o senza il logout tra le
+    eccezioni; il middleware tolto;
+  - l'accettazione:
+    - senza autore;
+    - con una versione vecchia;
+    - senza la casella obbligatoria;
+    - di nuovo anche se già accettata;
+    - il rinnovo sempre falso;
+  - le pagine: termini e accordo anche senza SaaS; l'informativa dell'invito
+    di un'associazione qualunque; quella di chi è dentro sempre generica;
+    il nome dell'associazione mai usato; nessun contatto di riserva; i
+    valori non escapati; i segnaposto non riempiti;
+  - le impostazioni: il contatto non salvato, o non mostrato;
+  - la registrazione:
+    - senza casella;
+    - con la casella anche senza SaaS;
+    - l'accettazione non salvata, o salvata anche senza SaaS;
+    - la pagina senza la versione;
+  - il link a `fonts.bunny.net` di nuovo nel layout;
+  - Vitest:
+    - il link di `/join` senza token;
+    - la casella sempre presente, o non collegata al form, in
+      registrazione e in accettazione;
+    - la registrazione senza il link all'informativa;
+    - l'accettazione senza il link all'accordo, o senza il titolo del
+      rinnovo;
+    - la versione sempre mostrata.
+
+  I link all'informativa in `/me` e il campo nelle impostazioni non hanno
+  un Vitest: il backend del contatto è coperto, il link è una riga.
+- **Le suite:** SQLite e PostgreSQL 1458 test, concorrenza 8, frontend
+  120. Pint, ESLint e Prettier puliti, compreso il Markdown dei documenti;
+  `npm run build` passa.
+- **Un errore mio, trovato da PostgreSQL.** Al primo giro
+  `terms_accepted_at` era `timestampTz`, e la run su PostgreSQL ha dato 3
+  fallimenti:
+  - `TimezoneConventionTest` vuole ogni colonna `timestampTz` letta con il
+    cast `LocalDateTime` (step 1.8);
+  - i due test sulla data letta in UTC.
+
+  L'ho reso `timestamp`, come gli istanti delle migrazioni recenti
+  (`registration_invites`, `heartbeats`). Poi ho ripetuto le suite e tutte
+  le mutazioni PHP.
+
+*Completato quando*
+- **I test sono verdi:** vedi sopra. La suite è verde in locale; in CI la
+  annoto con il prossimo step.
+- **Da fare (maintainer):**
+  - il deploy con la migrazione (`tenants`, tre colonne nuove e
+    facoltative). Senza `LEGAL_SAAS` cambiano solo l'informativa, i link e
+    i font;
+  - mettere il contatto per la privacy nelle impostazioni della propria
+    associazione;
+  - i documenti: completare i `[da completare: …]` di `termini.md` e
+    `accordo-trattamento.md` (fornitore, costi, foro, fornitori di server
+    ed email) e la base del trasferimento nel registro. Poi farli rivedere
+    da un consulente, prima di accendere `LEGAL_SAAS`. Le bozze non sono
+    una consulenza legale.
+- **Condizione per il primo tenant esterno**, come da piano: i documenti
+  firmati, cioè accettati, e la produzione sulla VPS UE (8.1).
+
+*Deviazioni dal piano*
+1. **I documenti sono bozze nel repository, non documenti pronti.**
+   L'informativa, i termini e l'accordo sono in `resources/legal`, perché
+   l'app li mostra; il registro è in `docs/legale`. L'elenco dei
+   sub-responsabili è l'allegato B dell'accordo, non un documento a parte:
+   l'art. 28 lo vuole comunicato all'associazione, e così sta nel testo che
+   accetta. Senza le parti da completare non sono pronti, e lo step lo dice
+   nel suo stato.
+2. **`LEGAL_SAAS`, spento di default.** Il piano chiedeva l'accettazione
+   per ogni tenant. Ma l'immagine è la stessa per il self-hosting, dove chi
+   la gestisce è titolare e non firma niente con Fieste. Il flag decide
+   anche se `/termini` e `/accordo-trattamento` esistono. Con il flag
+   acceso, l'accettazione vale per ogni registrazione, non solo per quelle
+   su invito.
+3. **Le informative sono due, dell'associazione e generica.** Il titolare
+   è l'associazione, quindi l'informativa ne porta il nome. Da `/join` lo
+   prende dall'invito, e per chi è dentro dalla sessione. Il recupero
+   dell'accesso, dove l'associazione non si sa, mostra quella generica. Non
+   ho usato lo slug nell'URL per non rendere enumerabili le associazioni.
+4. **Il contatto per la privacy nelle impostazioni**, non chiesto dal
+   piano. L'art. 13 vuole i dati di contatto del titolare, e un'informativa
+   ospitata da Fieste non li avrebbe. Senza il contatto, l'informativa
+   rimanda ai referenti dell'associazione.
+5. **«La pagina del magic link» è il recupero dell'accesso**, dove si
+   chiede il link. Ho messo il link anche in «I tuoi dati» su `/me`, dove
+   arriva chi entra con il link, perché il link magico non ha una pagina
+   sua.
+6. **L'autore è l'id della persona**, senza copia del nome o dell'email.
+   Se l'organizzatore si cancella, l'anonimizzazione (1.4) toglie anche il
+   suo nome dall'accettazione. Resta l'associazione, che è la parte del
+   contratto. Se serve una prova più forte, la soluzione va decisa con il
+   consulente.
+7. **Senza SaaS, `/termini/accetta` porta alla dashboard** invece di
+   rispondere 404, come quando l'associazione ha già accettato. Lo chiede
+   la matrice degli accessi: nessuna rotta da organizzatore risponde 404 a
+   un organizzatore.
+
+**Il piano originale**
+
 - *Prima del cambio:* `RegistrationTest::test_slug_collision_gets_a_suffix` e
   `test_uppercase_email_is_rejected_not_normalized`.
 - *Fuori dal codice:*

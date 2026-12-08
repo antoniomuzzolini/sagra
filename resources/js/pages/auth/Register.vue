@@ -3,6 +3,7 @@ import InputError from '@/components/InputError.vue';
 import PasswordInput from '@/components/PasswordInput.vue';
 import TextLink from '@/components/TextLink.vue';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AuthBase from '@/layouts/AuthLayout.vue';
@@ -10,10 +11,12 @@ import { Head, useForm } from '@inertiajs/vue3';
 import { LoaderCircle } from 'lucide-vue-next';
 
 // With registration closed, an association signs up through an invite
-// (D22): the form sends its token, and the email is the invited one.
+// (D22): the form sends its token, and the email is the invited one. On
+// Fieste SaaS the association accepts the terms and the DPA (ADR-010).
 const props = defineProps<{
     invite?: string | null;
     email?: string | null;
+    termsVersion?: string | null;
 }>();
 
 const form = useForm({
@@ -23,6 +26,7 @@ const form = useForm({
     email: props.email ?? '',
     password: '',
     password_confirmation: '',
+    terms: false,
 });
 
 const submit = () => {
@@ -98,15 +102,36 @@ const submit = () => {
                     <InputError :message="form.errors.password_confirmation" />
                 </div>
 
-                <Button type="submit" class="mt-2 w-full" tabindex="5" :disabled="form.processing">
+                <div v-if="termsVersion" class="grid gap-2">
+                    <Label class="flex items-start gap-3 font-normal">
+                        <Checkbox v-model:checked="form.terms" class="mt-0.5" tabindex="5" />
+                        <span>
+                            Accetto, a nome dell'associazione, i
+                            <a :href="route('legal.terms')" target="_blank" class="underline underline-offset-2">termini del servizio</a> e l'<a
+                                :href="route('legal.dpa')"
+                                target="_blank"
+                                class="underline underline-offset-2"
+                                >accordo sul trattamento dei dati</a
+                            >
+                            (art. 28 GDPR).
+                        </span>
+                    </Label>
+                    <InputError :message="form.errors.terms" />
+                </div>
+
+                <Button type="submit" class="mt-2 w-full" tabindex="6" :disabled="form.processing">
                     <LoaderCircle v-if="form.processing" class="h-4 w-4 animate-spin" />
                     Create account
                 </Button>
             </div>
 
+            <p class="text-center text-xs text-muted-foreground">
+                <a :href="route('privacy.show')" target="_blank" class="underline underline-offset-2">Informativa sulla privacy</a>
+            </p>
+
             <div class="text-center text-sm text-muted-foreground">
                 Already have an account?
-                <TextLink :href="route('login')" class="underline underline-offset-4" tabindex="6">Log in</TextLink>
+                <TextLink :href="route('login')" class="underline underline-offset-4" tabindex="7">Log in</TextLink>
             </div>
         </form>
     </AuthBase>
