@@ -4345,11 +4345,13 @@ corretto. Test PHP: 14 nuovi (1352 in tutto); concorrenza: 2 nuovi (7).
   - un secondo run: 0 aree senza reparto, 0 reparti nuovi.
 - Le suite: SQLite e PostgreSQL 1352 test, concorrenza 7. Pint, ESLint e
   Prettier puliti.
+- **In CI**, sul commit `3ede5af` (annotato dal 5.3, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1352 test e i 7 di
+  concorrenza, compreso `AreaDepartmentRaceTest`. `:3ede5af…` è su GHCR.
 
 *Completato quando*
 - **La regola, alla creazione e nel backfill:** vedi i test e le
-  mutazioni. La suite è verde in locale; in CI la annoto con il prossimo
-  step.
+  mutazioni. La suite è verde in locale e in CI.
 - **Il dry-run è stato eseguito in produzione, i gruppi ambigui sono stati
   risolti, e il backfill reale ha lasciato zero aree con `department_id`
   null:** da fare (maintainer), dopo il deploy, come dice `DEPLOY.md`. La
@@ -4404,8 +4406,102 @@ corretto. Test PHP: 14 nuovi (1352 in tutto); concorrenza: 2 nuovi (7).
   ambigui sono stati risolti, e il backfill reale ha lasciato zero aree con
   `department_id` null (query annotata).
 
-**5.3 — Appartenenza e notifiche per reparto** · Dipende da: 5.2, 1.4, 1.6 ·
-Stima: 1 giorno
+**5.3 — Appartenenza e notifiche per reparto ✔ fatto (8/12/2026)** ·
+Dipende da: 5.2, 1.4, 1.6 · Stima: 1 giorno
+
+**Esito.** L'appartenenza morbida (D18) segue il reparto. Chi ha lavorato
+nella Cucina 2026 ritrova la Cucina 2027 tra le sue aree su /me, e riceve
+«nuovi turni» e «si è liberato un posto». Conta il reparto, non il nome:
+dei due «Bar» di un'edizione, è tuo solo quello del reparto in cui hai
+lavorato. Un'area senza reparto conta per sé sola, come prima. Test PHP: 3
+invertiti, 6 nuovi (1358 in tutto).
+
+*Codice*
+- **`Area::acrossEditions()`:** le aree che sono questa nelle varie
+  edizioni, cioè quelle del suo reparto, oppure l'area da sola se non ha
+  reparto. È l'unico punto che decide cosa vuol dire «stessa area» per
+  l'appartenenza. Un reparto nullo non unisce mai due aree.
+- **`NewShiftsNotifier` e `SeatFreedNotifier`:** i destinatari sono chi ha
+  storia in una delle aree di `acrossEditions()`. Le altre regole restano
+  com'erano: niente organizzatori nei «nuovi turni», i nuovi volontari
+  senza turni sì, e il throttle resta per area.
+- **`Volunteer\HomeController` (`isMyArea`):** «le tue aree» sono quelle
+  dove hai lavorato o che gestisci, più ogni area dei loro reparti, in
+  qualunque edizione.
+- **`Manage/Organization.vue`:** le due spiegazioni delle notifiche dicono
+  «anche nelle edizioni passate».
+- **Fuori dal 5.3:** il roster del responsabile (`ManagerScope`) resta per
+  area fino al 5.5. I ruoli restano per edizione (D28).
+- **`docs/dominio-e-decisioni.md`:** la nota su D28 e il glossario.
+
+*Test invertiti* (`CrossEditionMembershipTest`):
+- `test_bug_adr007_veteran_misses_new_shifts_of_the_next_edition` →
+  `test_the_veteran_hears_of_new_shifts_of_the_next_edition`;
+- `test_bug_adr007_veteran_misses_seat_freed_of_the_next_edition` →
+  `test_the_veteran_hears_of_a_seat_freed_in_the_next_edition`;
+- `test_bug_adr007_new_edition_area_is_not_my_area` →
+  `test_the_next_editions_kitchen_is_the_veterans_area`, con in più una
+  persona senza storia, per cui l'area non è sua.
+
+Prima dell'inversione il setup creava la Cucina 2026 con la factory, senza
+reparto. Ora la crea dal form, come fa l'organizzatore, e la replica le
+porta il reparto. Il quarto bug, il roster, resta per il 5.5. I tre test
+invertiti falliscono sul codice di prima (verificato).
+
+*Test aggiornati.* `ErasureSideEffectsTest`, il posto liberato di 1.4:
+il collega che riceve l'avviso ha lavorato nella stessa area
+dell'edizione dell'anno scorso, non nello stesso turno di quest'anno. Sul
+codice di prima fallisce.
+
+*Test nuovi*
+- **`CrossEditionMembershipTest::test_the_replica_keeps_the_kitchens_department`:**
+  le due Cucine hanno lo stesso reparto, e non nullo.
+- **`tests/Feature/Membership/DepartmentMembershipTest.php`, 5 test.** Lo
+  scenario: due edizioni, ciascuna con una Cucina e due «Bar», e i reparti
+  assegnati dalla regola del 5.2.
+  - Su /me la Cucina 2027 è del cuoco del 2026, il primo Bar del barista
+    del primo Bar, e il secondo Bar di nessuno dei due.
+  - Chi ha gestito la Cucina 2026 e gestisce il Bar 2027 vede la Cucina
+    2027 tra le sue aree.
+  - «Nuovi turni» arriva al reparto e non all'omonimo, e così «si è
+    liberato un posto».
+  - Un'area senza reparto conta per sé sola: un'altra area senza reparto,
+    anche con lo stesso nome, non è la stessa.
+
+*Verifiche (in locale)*
+- **Mutazioni: 8 su 8 uccise, su SQLite e su PostgreSQL:**
+  - `acrossEditions()` che restituisce sempre l'area sola;
+  - `acrossEditions()` che confronta il reparto anche quando è nullo, e
+    unisce così le aree senza reparto;
+  - ciascun notificatore tornato al confronto per area;
+  - `isMyArea` solo per area, e solo per reparto;
+  - `isMyArea` con i reparti nulli tra i propri;
+  - `isMyArea` senza i reparti delle aree gestite.
+
+  L'ultima sopravviveva al primo giro, e il test sul responsabile nasce da
+  lì. Al primo giro c'era anche un controllo esplicito sul reparto nullo
+  in `isMyArea`. Era ridondante, perché l'elenco dei reparti non contiene
+  mai null, e l'ho tolto.
+- Le suite: SQLite e PostgreSQL 1358 test, concorrenza 7, frontend 101.
+  Pint, ESLint e Prettier puliti.
+
+*Completato quando*
+- **Tre dei quattro bug invertiti e il test di 1.4 aggiornato per
+  reparto:** vedi sopra. La suite è verde in locale; in CI la annoto con
+  il prossimo step.
+- **Da fare (maintainer):** il deploy. In produzione l'effetto si vede
+  dopo il backfill del 5.2; fino ad allora le aree senza reparto contano
+  per sé sole, come prima.
+
+*Deviazioni dal piano*
+1. **Le aree gestite contano per reparto come quelle dove hai lavorato.**
+   Il piano parlava solo di `isMyArea`. Con i ruoli per edizione, l'effetto
+   si vede solo per chi ha ruoli in più edizioni.
+2. **I due testi delle impostazioni** («Avvisa i volontari…») dicono
+   «anche nelle edizioni passate», perché ora è vero.
+
+**Il piano originale**
+
 - *Cosa:* `isMyArea`, `NewShiftsNotifier` e `SeatFreedNotifier` confrontano
   per `department_id`, e per `area_id` solo se il reparto manca.
 - *Test:* si invertono tre dei quattro bug di `CrossEditionMembershipTest`;

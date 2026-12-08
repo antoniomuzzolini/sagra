@@ -19,16 +19,19 @@ use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 /**
- * Soft membership across editions (ADR-007, D18, D28). "Your areas" are
- * compared by area id, and every edition has its own areas: once the
- * organizer replicates the edition, last year's volunteer of "Cucina" is a
- * stranger to the new "Cucina". The scenario of ADR-007, on the real flow.
+ * Soft membership across editions (ADR-007, D18, D28). Every edition has
+ * its own areas: until step 5.3 "your areas" were compared by area id, and
+ * once the organizer replicated the edition, last year's volunteer of
+ * "Cucina" was a stranger to the new "Cucina". Now they are compared by
+ * department, which the replica carries. The scenario of ADR-007, on the
+ * real flow: the organizer makes the Cucina from the form, so it has its
+ * department.
  *
- * Each bug test has a control in the same scenario: someone with history in
- * the new area gets what the veteran misses. Steps 5.3 and 5.5 (departments)
- * invert them.
+ * Each test has a control in the same scenario: someone with history in
+ * the new area. The roster is still by area until step 5.5.
  *
  * @see docs/review/03-roadmap.md step 0.8
+ * @see docs/review/03-roadmap.md step 5.3
  */
 class CrossEditionMembershipTest extends TestCase
 {
@@ -61,7 +64,10 @@ class CrossEditionMembershipTest extends TestCase
 
         $lastYear = Event::factory()->for($this->tenant)->create(['name' => 'Sagra 2026']);
         $lastYear->phases()->create(['tenant_id' => $this->tenant->id, 'type' => 'service', 'starts_on' => '2026-07-03', 'ends_on' => '2026-07-05']);
-        $oldKitchen = Area::factory()->for($lastYear)->create(['tenant_id' => $this->tenant->id, 'name' => 'Cucina']);
+        $this->actingAs($this->organizer)
+            ->post("/events/{$lastYear->id}/areas", ['name' => 'Cucina', 'family' => 'food_service'])
+            ->assertSessionHasNoErrors();
+        $oldKitchen = $lastYear->areas()->where('name', 'Cucina')->sole();
         $oldShift = Shift::factory()->for($oldKitchen)->create([
             'tenant_id' => $this->tenant->id,
             'starts_at' => '2026-07-04 18:00',
@@ -89,10 +95,22 @@ class CrossEditionMembershipTest extends TestCase
         $this->copiedShift = $this->kitchen->shifts()->firstOrFail();
     }
 
+    public function test_the_replica_keeps_the_kitchens_department()
+    {
+        $this->assertNotNull($this->kitchen->department_id);
+        $this->assertSame(
+            [$this->kitchen->department_id],
+            Area::query()->where('name', 'Cucina')->distinct()->pluck('department_id')->all(),
+        );
+    }
+
     /**
+     * Was test_bug_adr007_veteran_misses_new_shifts_of_the_next_edition:
+     * only the newcomer heard of the new Cucina's shifts.
+     *
      * @see docs/review/03-roadmap.md step 5.3
      */
-    public function test_bug_adr007_veteran_misses_new_shifts_of_the_next_edition()
+    public function test_the_veteran_hears_of_new_shifts_of_the_next_edition()
     {
         Notification::fake();
         $newcomer = Person::factory()->create(['tenant_id' => $this->tenant->id, 'email' => 'nuova@example.com']);
@@ -105,13 +123,16 @@ class CrossEditionMembershipTest extends TestCase
         ])->assertSessionHasNoErrors();
 
         Notification::assertSentTo($newcomer, NewShiftsAvailable::class);
-        Notification::assertNotSentTo($this->veteran, NewShiftsAvailable::class);
+        Notification::assertSentTo($this->veteran, NewShiftsAvailable::class);
     }
 
     /**
+     * Was test_bug_adr007_veteran_misses_seat_freed_of_the_next_edition:
+     * only who had worked in the new Cucina heard of the free seat.
+     *
      * @see docs/review/03-roadmap.md step 5.3
      */
-    public function test_bug_adr007_veteran_misses_seat_freed_of_the_next_edition()
+    public function test_the_veteran_hears_of_a_seat_freed_in_the_next_edition()
     {
         $leaving = $this->signUp($this->copiedShift, SignupStatus::Assigned);
         $colleague = $this->withHistoryInTheNewKitchen();
@@ -122,18 +143,23 @@ class CrossEditionMembershipTest extends TestCase
             ->assertSessionHasNoErrors();
 
         Notification::assertSentTo($colleague, SeatFreed::class);
-        Notification::assertNotSentTo($this->veteran, SeatFreed::class);
+        Notification::assertSentTo($this->veteran, SeatFreed::class);
     }
 
     /**
+     * Was test_bug_adr007_new_edition_area_is_not_my_area: the new Cucina
+     * was the veteran's area no more.
+     *
      * @see docs/review/03-roadmap.md step 5.3
      */
-    public function test_bug_adr007_new_edition_area_is_not_my_area()
+    public function test_the_next_editions_kitchen_is_the_veterans_area()
     {
         $colleague = $this->withHistoryInTheNewKitchen();
+        $stranger = Person::factory()->create(['tenant_id' => $this->tenant->id, 'email' => 'estranea@example.com']);
 
-        $this->assertSame(false, $this->isMyArea($this->veteran));
+        $this->assertSame(true, $this->isMyArea($this->veteran));
         $this->assertSame(true, $this->isMyArea($colleague));
+        $this->assertSame(false, $this->isMyArea($stranger));
     }
 
     /**

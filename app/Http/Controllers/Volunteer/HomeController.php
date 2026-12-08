@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Volunteer;
 
 use App\Enums\SignupStatus;
 use App\Http\Controllers\Controller;
+use App\Models\Area;
 use App\Models\Shift;
 use App\Support\CurrentEvent;
 use Illuminate\Http\Request;
@@ -38,13 +39,16 @@ class HomeController extends Controller
             ->get();
 
         // "Your areas" (D18: soft membership): where you've worked before, plus
-        // the areas you run. Yours float to the top.
+        // the areas you run, and their departments in every edition (D28).
+        // Yours float to the top.
         $myAreaIds = $person->signups()->with('shift')->get()
             ->toBase()
             ->map(fn ($signup) => $signup->shift?->area_id)
             ->filter()
             ->merge($person->managedAreaIds())
             ->unique();
+        $myDepartmentIds = Area::query()->whereIn('id', $myAreaIds)->whereNotNull('department_id')->pluck('department_id');
+        $isMine = fn (Area $area) => $myAreaIds->contains($area->id) || $myDepartmentIds->contains($area->department_id);
 
         // My own commitments, for overlap warnings (D18: allowed, but flagged).
         $myCommitments = $shifts->filter(fn (Shift $shift) => $shift->signups->contains(
@@ -78,7 +82,7 @@ class HomeController extends Controller
             ],
             'vapidPublicKey' => config('webpush.vapid.public_key'),
             'tenant' => ['name' => $person->tenant->name],
-            'shifts' => $shifts->map(function (Shift $shift) use ($myAreaIds, $overlapFor) {
+            'shifts' => $shifts->map(function (Shift $shift) use ($isMine, $overlapFor) {
                 $mine = $shift->signups->first();
 
                 return [
@@ -95,7 +99,7 @@ class HomeController extends Controller
                     'notes' => $shift->notes,
                     'myStatus' => $mine?->status?->value,
                     'mySubstitutionRequested' => $mine?->substitution_requested_at !== null,
-                    'isMyArea' => $myAreaIds->contains($shift->area_id),
+                    'isMyArea' => $isMine($shift->area),
                     'myOverlap' => $overlapFor($shift),
                 ];
             }),

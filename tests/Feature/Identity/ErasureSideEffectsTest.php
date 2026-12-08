@@ -4,6 +4,7 @@ namespace Tests\Feature\Identity;
 
 use App\Enums\SignupStatus;
 use App\Models\Area;
+use App\Models\Department;
 use App\Models\Event;
 use App\Models\Person;
 use App\Models\Shift;
@@ -35,13 +36,16 @@ class ErasureSideEffectsTest extends TestCase
         Notification::fake();
 
         $this->tenant = Tenant::factory()->create();
-        $this->area = Area::factory()->for(Event::factory()->for($this->tenant))->create();
+        $this->area = Area::factory()->for(Event::factory()->for($this->tenant))->create([
+            'department_id' => Department::factory()->for($this->tenant)->create()->id,
+        ]);
     }
 
     /**
      * Was test_bug_adr010_self_erasure_frees_the_seat_silently: the seat
      * went and the shift was short of one, but nobody heard it. Now the
-     * area hears it, as when someone withdraws.
+     * area's department hears it, as when someone withdraws: since step 5.3
+     * that includes who worked there in an earlier edition.
      */
     public function test_self_erasure_tells_the_area_a_seat_is_free()
     {
@@ -150,11 +154,17 @@ class ErasureSideEffectsTest extends TestCase
     }
 
     /**
-     * Someone who has worked in the area before: the seat-freed broadcast
-     * goes to them (D18). With an email, so the notification has a channel.
+     * Someone who has worked in the area's department, in last year's
+     * edition: the seat-freed broadcast goes to them (D18, D28). With an
+     * email, so the notification has a channel.
+     *
+     * @see docs/review/03-roadmap.md step 5.3
      */
     private function volunteerOfTheArea(): Person
     {
-        return $this->assignedTo($this->shift(now()->subDays(30), needed: 1), ['email' => 'collega@example.com']);
+        $lastYear = Area::factory()->for(Event::factory()->for($this->tenant))->create(['department_id' => $this->area->department_id]);
+        $shift = Shift::factory()->for($lastYear)->create(['starts_at' => now()->subYear(), 'ends_at' => now()->subYear()->addHours(4)]);
+
+        return $this->assignedTo($shift, ['email' => 'collega@example.com']);
     }
 }

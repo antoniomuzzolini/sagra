@@ -78,8 +78,8 @@ function sendTest() {
                         <span>
                             Avvisa i volontari quando si libera un posto
                             <span class="block text-sm text-muted-foreground">
-                                Se qualcuno rinuncia a un turno futuro, chi ha già lavorato o si è offerto in quell'area riceve una notifica (push o
-                                email) per potersi prenotare.
+                                Se qualcuno rinuncia a un turno futuro, chi ha già lavorato o si è offerto in quell'area, anche nelle edizioni
+                                passate, riceve una notifica (push o email) per potersi prenotare.
                             </span>
                         </span>
                     </Label>
@@ -90,8 +90,8 @@ function sendTest() {
                         <span>
                             Avvisa i volontari quando esce il tabellone
                             <span class="block text-sm text-muted-foreground">
-                                Quando apri nuovi turni in un'area, chi ci ha già lavorato — e i nuovi volontari senza turni — riceve una notifica per
-                                prenotarsi.
+                                Quando apri nuovi turni in un'area, chi ci ha già lavorato, anche nelle edizioni passate, e i nuovi volontari senza
+                                turni ricevono una notifica per prenotarsi.
                             </span>
                         </span>
                     </Label>

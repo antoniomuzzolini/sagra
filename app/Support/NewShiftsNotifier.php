@@ -12,9 +12,10 @@ use Illuminate\Support\Facades\Notification;
 /**
  * Fires the "nuovi turni" nudge when shifts open in an area. Off by a
  * tenant setting. Recipients: the area's volunteers by soft membership
- * (D18) — plus the newcomers with no signup history anywhere, who haven't
- * picked an area yet and would otherwise never hear the board is out.
- * Throttled per person/area so a batch of shifts reads as one nudge.
+ * (D18), in any edition of its department (D28) — plus the newcomers with
+ * no signup history anywhere, who haven't picked an area yet and would
+ * otherwise never hear the board is out. Throttled per person/area so a
+ * batch of shifts reads as one nudge.
  */
 class NewShiftsNotifier
 {
@@ -34,7 +35,7 @@ class NewShiftsNotifier
             ->where('is_organizer', false)
             ->whereKeyNot($actor->id)
             ->where(fn ($query) => $query
-                ->whereHas('signups.shift', fn ($q) => $q->where('area_id', $area->id))
+                ->whereHas('signups.shift', fn ($q) => $q->whereIn('area_id', $area->acrossEditions()->select('id')))
                 ->orWhereDoesntHave('signups'))
             ->get()
             // One nudge per person/area every 12 hours, however many shifts

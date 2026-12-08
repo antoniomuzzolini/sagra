@@ -12,8 +12,9 @@ use Illuminate\Support\Facades\Notification;
  * Fires the "si è liberato un posto" broadcast when an assigned person
  * leaves a future shift and it drops below its headcount. Off by a tenant
  * setting; recipients are the area's volunteers by soft membership (D18:
- * people who have worked or offered there), excluding whoever is already
- * on the shift and the person who acted.
+ * people who have worked or offered there, in any edition of its
+ * department, D28), excluding whoever is already on the shift and the
+ * person who acted.
  */
 class SeatFreedNotifier
 {
@@ -41,7 +42,7 @@ class SeatFreedNotifier
             ->where('tenant_id', $shift->tenant_id)
             ->whereKeyNot($actor->id)
             ->whereNotIn('id', $onShiftIds)
-            ->whereHas('signups.shift', fn ($query) => $query->where('area_id', $shift->area_id))
+            ->whereHas('signups.shift', fn ($query) => $query->whereIn('area_id', $shift->area->acrossEditions()->select('id')))
             ->get();
 
         Notification::send($recipients, new SeatFreed($shift));
