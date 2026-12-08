@@ -17,10 +17,20 @@
 
 x-app-image: &app-image '${SAGRA_IMAGE:-ghcr.io/antoniomuzzolini/sagra}:${SAGRA_TAG:?set SAGRA_TAG in .env, see DEPLOY.md}'
 
+# Docker keeps every container's output forever unless told otherwise: on a
+# small disk, months of logs fill it. Each container keeps at most 3 files
+# of 10 MB; `docker compose logs` still reads them.
+x-logging: &logging
+    driver: json-file
+    options:
+        max-size: '10m'
+        max-file: '3'
+
 services:
     app:
         image: *app-image
         restart: unless-stopped
+        logging: *logging
         env_file: .env
         environment:
             # Your domain → automatic HTTPS. Unset → plain HTTP on :80.
@@ -42,6 +52,7 @@ services:
     worker:
         image: *app-image
         restart: unless-stopped
+        logging: *logging
         env_file: .env
         command: php artisan queue:work --tries=3 --max-time=3600 --sleep=3
         # The image healthchecks /up through the web server, which this
@@ -65,6 +76,7 @@ services:
     scheduler:
         image: *app-image
         restart: unless-stopped
+        logging: *logging
         env_file: .env
         command: php artisan schedule:work
         healthcheck:
@@ -85,6 +97,7 @@ services:
     cloudflared:
         image: cloudflare/cloudflared:latest
         restart: unless-stopped
+        logging: *logging
         command: tunnel --no-autoupdate run
         environment:
             TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
@@ -101,6 +114,7 @@ services:
     cloudflared-quick:
         image: cloudflare/cloudflared:latest
         restart: unless-stopped
+        logging: *logging
         command: tunnel --no-autoupdate --url http://app:80
         depends_on:
             - app
@@ -113,6 +127,7 @@ services:
     backup:
         image: postgres:16-alpine # pg_dump of the same major version as db
         restart: unless-stopped
+        logging: *logging
         init: true
         command: ['sh', '/opt/backup/cron.sh']
         environment:
@@ -154,6 +169,7 @@ services:
     db:
         image: postgres:16-alpine
         restart: unless-stopped
+        logging: *logging
         environment:
             POSTGRES_DB: ${DB_DATABASE:-sagra}
             POSTGRES_USER: ${DB_USERNAME:-sagra}

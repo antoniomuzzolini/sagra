@@ -472,6 +472,56 @@ docker compose up -d
 
 Then restore the uploaded files as above.
 
+## Monitoring
+
+Three things tell you something is wrong before a volunteer does: a mail
+for every error, a health endpoint for an external monitor, and logs that
+don't fill the disk.
+
+**Error alerts.** Set `ALERT_EMAIL` in `.env` to an address only the
+maintainer reads, and the mail settings to a real mailer (`MAIL_MAILER=smtp`
+and the `MAIL_*` lines). Every error the app logs is then mailed there too,
+at most once an hour for the same error (same class, file and line): an
+incident that fails every request sends one mail, and the log has every
+occurrence. The mail names the route, not the URL, as links carry tokens;
+the error message may still hold personal data. Check that alerts arrive:
+
+```bash
+docker compose exec app php artisan fieste:test-alert
+```
+
+It mails a made-up error at once (no hourly limit), and says why if it
+can't.
+
+**Health.** Every minute the scheduler records a heartbeat and queues a job
+that records the worker's: the worker's beat proves the scheduler, the queue
+and the worker all run. `/health` reports them, for an external monitor.
+Generate a token (`openssl rand -hex 32`), set it as `HEALTH_TOKEN` in
+`.env`, deploy, and check:
+
+```bash
+curl -s "https://your-domain.example/health?token=YOUR_TOKEN"
+```
+
+It answers 200 with `"status": "ok"`, or **503** with `"status": "fail"`
+and the reason in `problems` when the scheduler or the worker has been
+silent for more than 5 minutes. It also reports `oldest_job_age` (seconds
+the oldest due job has waited) and `failed_jobs`. Without the token it
+answers 404. The token can also go in an `Authorization: Bearer` header,
+which keeps it out of access logs, if the monitor supports headers.
+
+Then add a free external monitor (UptimeRobot, Better Stack, or similar)
+on that URL, every 5 minutes, alerting you when the answer is not 200: a
+stopped worker then reaches you within 10 minutes, and so does a server
+that is down altogether. To try it, stop the worker
+(`docker compose stop worker`), wait for the alert, then start it again.
+A 503 means: `docker compose ps` and `docker compose logs --tail 100
+worker scheduler`.
+
+**Logs.** Each container keeps at most 3 log files of 10 MB (the
+`logging` section of `docker-compose.yml`): `docker compose logs` reads
+them, and the disk doesn't fill up.
+
 ## Notes
 
 - **Logs**: `docker compose logs -f app` (and `worker`, `scheduler`).

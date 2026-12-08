@@ -3871,7 +3871,173 @@ all'immagine di prima. Test PHP: 10 nuovi (1331 in tutto).
 
 ### 3 — Osservabilità minima (prima di T2)
 
-**3.1 — Errori e salute dei processi** · Dipende da: 2.2b · Stima: 1,5 giorni
+**3.1 — Errori e salute dei processi ✔ fatto (8/12/2026)** · Dipende da:
+2.2b · Stima: 1,5 giorni
+
+**Esito.** Ogni errore che l'app registra arriva anche per mail a un
+indirizzo tecnico, al massimo una volta l'ora per lo stesso errore.
+Scheduler e worker battono ogni minuto. `/health`, protetto da token, lo
+dice a un monitor esterno: 503 se uno dei due tace da più di 5 minuti.
+`fieste:test-alert` prova la catena della mail. I log dei container
+ruotano. Test PHP: 19 nuovi (1399 in tutto). Lo smoke dell'immagine
+verifica i battiti dal vivo.
+
+*Scelta: la mail, non GlitchTip o Sentry.* Il piano lasciava la scelta. La
+mail non aggiunge servizi da far girare sul server di casa, né un
+sub-responsabile: i messaggi d'errore possono contenere dati personali, e
+Sentry entrerebbe nell'elenco dello step 8. GlitchTip resta possibile più
+avanti.
+
+*Codice*
+- **`App\Support\ExceptionAlerts`**, agganciato al gestore delle eccezioni
+  in `bootstrap/app.php`. Ogni errore che Laravel registra (quindi non i
+  404, le validazioni, gli errori di dominio) va anche per mail a
+  `ALERT_EMAIL`.
+  - **Throttle:** uno stesso errore, cioè stessa classe, file e riga, va
+    al massimo una volta ogni 60 minuti. Il messaggio non conta, perché
+    spesso contiene degli id.
+  - **Dove sta il throttle:** in uno store di cache a parte, i file locali
+    (`ALERT_THROTTLE_STORE`, `file` di default). Così funziona anche con il
+    database giù, e non scrive dentro una transazione.
+  - **Un invio fallito** diventa un warning nel log e non rompe la
+    risposta.
+  - **Senza `ALERT_EMAIL`** resta tutto come prima: solo il log.
+- **`App\Mail\ExceptionAlert`**, inviata subito, non in coda (la coda
+  potrebbe essere proprio ciò che si è rotto). In testo semplice:
+  - classe, messaggio, file e riga, 20 righe di stack;
+  - la rotta come schema (`GET /m/{token}`), mai l'URL, che per link
+    magici, inviti e reset contiene il token;
+  - l'id della persona, se c'è; il comando artisan, se l'errore viene da
+    lì.
+- **Battiti:**
+  - tabella `heartbeats` (migrazione nuova, nessun dato toccato);
+  - `fieste:heartbeat`, schedulato ogni minuto, registra il battito dello
+    scheduler e mette in coda `RecordWorkerHeartbeat`, che registra
+    quello del worker. Il battito del worker prova così tutta la catena:
+    scheduler, coda, worker.
+- **`/health`** (`HealthController`):
+  - registrata fuori dal gruppo web, quindi un controllo ogni pochi
+    minuti non crea sessioni;
+  - risponde 404 senza `HEALTH_TOKEN` o con un token sbagliato o vuoto.
+    Il token va in query (`?token=`) o come Bearer;
+  - restituisce `status`, `problems`, `last_heartbeat` (scheduler e
+    worker), `oldest_job_age` (i secondi del job scaduto più vecchio; i
+    job ritardati contano da quando scadono) e `failed_jobs`;
+  - risponde 503 se un battito manca o ha più di 5 minuti.
+- **`fieste:test-alert`:** manda subito una mail di prova, senza throttle,
+  e dice se è partita o perché no. Avvisa se `MAIL_MAILER` è `log`.
+- **`docker-compose.yml`:** tutti i servizi tengono al massimo 3 file di
+  log da 10 MB.
+- **Smoke dell'immagine (`boot.sh`)**, tre controlli nuovi:
+  - entro due minuti scheduler e worker battono e `/health` risponde 200;
+  - senza token risponde 404;
+  - i container hanno la rotazione dei log.
+- **Documentazione:**
+  - `DEPLOY.md`, sezione «Monitoring»: gli avvisi, la prova, il token, il
+    monitor esterno, cosa vuol dire un 503, i log;
+  - `.env.docker.example` e `.env.example`.
+
+*Test nuovi* (in `tests/Feature/Observability`):
+- **`HealthEndpointTest`** (6):
+  - 404 senza token, con un token sbagliato, passato come array o vuoto
+    (anche un Bearer vuoto con `HEALTH_TOKEN` vuoto), e senza token
+    configurato;
+  - con il token, in query o come Bearer, il JSON esatto: i job ritardati
+    restano fuori, i fallimenti si contano;
+  - una coda con soli job ritardati non ha un job più vecchio;
+  - un processo zitto da 5 minuti e 1 secondo, o che non ha mai battuto,
+    dà 503 con il motivo;
+  - nessun cookie di sessione.
+- **`HeartbeatTest`** (3): il comando aggiorna lo scheduler e mette in coda
+  il job, senza aggiornare il worker; il job aggiorna il worker; lo
+  schedule lo lancia ogni minuto.
+- **`ExceptionReportingTest`** (6):
+  - la mail arriva all'indirizzo, con oggetto, schema della rotta e
+    persona, e senza i token dell'URL;
+  - lo stesso errore con messaggi diversi va una volta sola, e di nuovo
+    dopo l'ora;
+  - errori diversi, anche della stessa classe da un'altra riga, vanno
+    ognuno;
+  - 404, errori di dominio e di validazione non vanno;
+  - senza indirizzo non va niente;
+  - una mail che fallisce lascia la pagina d'errore e un warning nel log.
+- **`TestAlertCommandTest`** (4): manda ogni volta; avvisa con il mailer
+  `log`; senza indirizzo fallisce; con un errore SMTP dice perché.
+
+Sul codice di prima falliscono 17 test su 19. Passano solo i due che
+chiedono l'assenza di mail: senza indirizzo, e per ciò che Laravel non
+registra.
+
+*Verifiche (in locale)*
+- **Mutazioni: 32 su 32 uccise, su SQLite e su PostgreSQL:**
+  - negli avvisi:
+    - nessun controllo sull'indirizzo;
+    - nessun throttle, o un throttle per sempre;
+    - l'impronta fatta dalla sola classe, o con il messaggio;
+    - nessun `catch`;
+    - l'URL al posto dello schema della rotta, la persona tolta;
+    - la mail in coda, l'oggetto senza messaggio;
+    - nessun aggancio al gestore delle eccezioni;
+  - in `/health`:
+    - nessun controllo del token, o un token vuoto accettato;
+    - il token letto solo dalla query, o solo dall'header;
+    - la soglia a 10 minuti, un battito mancante non contato;
+    - i job ritardati contati, i fallimenti non contati;
+    - sempre 200;
+    - la rotta nel gruppo web;
+  - nei battiti:
+    - il comando senza il job, o che registra lui il worker;
+    - il job che registra lo scheduler;
+    - un battito che non si aggiorna;
+    - lo schedule ogni ora, o assente;
+  - in `fieste:test-alert`:
+    - nessun controllo sull'indirizzo;
+    - l'avviso sul mailer mai, o sempre;
+    - il throttle;
+    - il successo anche quando l'invio fallisce.
+- **Smoke dell'immagine:** qui non c'è un daemon Docker. I tre controlli
+  nuovi di `boot.sh` li esegue la CI (job `image-smoke`).
+  `docker compose config` accetta la rotazione dei log, e `shellcheck -x`
+  è pulito.
+- Le suite: SQLite e PostgreSQL 1399 test, concorrenza 8, frontend 103.
+  Pint, ESLint e Prettier puliti.
+
+*Completato quando*
+- **I test del piano ci sono e sono verdi:** vedi sopra. In CI li annoto
+  con il prossimo step.
+- **Da fare (maintainer):**
+  1. il deploy con la migrazione (`heartbeats`, una tabella nuova);
+  2. in `.env`: `ALERT_EMAIL`, la posta (`MAIL_MAILER=smtp` e i `MAIL_*`)
+     e `HEALTH_TOKEN`;
+  3. `fieste:test-alert` in produzione, e controllare che la mail arrivi;
+  4. il monitor esterno gratuito su `/health?token=…`, ogni 5 minuti;
+  5. fermare il worker (`docker compose stop worker`) e controllare che
+     l'avviso arrivi entro 10 minuti.
+
+*Deviazioni dal piano*
+1. **Un battito diventa vecchio dopo 5 minuti, non 10.** Con un monitor
+   gratuito che controlla ogni 5 minuti, una soglia di 10 manderebbe
+   l'avviso del worker fermo dopo 10-15 minuti. Il criterio di
+   completamento chiede «entro 10».
+2. **Il battito del worker passa dalla coda.** Il piano diceva «battito
+   dello scheduler e dei worker». Il worker non batte da solo: esegue un
+   job che mette in coda lo scheduler. Un worker vivo con la coda ferma
+   risulta quindi fermo, ed è giusto così.
+3. **`fieste:test-alert` manda la mail direttamente, senza throttle e
+   senza passare dal gestore delle eccezioni.** Con il throttle, una
+   seconda prova dopo aver sistemato la posta non partirebbe. Il passaggio
+   dal gestore lo coprono i test. Il comando dice anche se l'invio è
+   fallito, e perché.
+4. **`failed_jobs` è solo un numero, non dà 503.** Un job fallito manda
+   già la sua mail, e resta in tabella finché qualcuno non la pulisce: con
+   il 503 il monitor resterebbe rosso per giorni. Lo stesso vale per
+   `oldest_job_age`: un arretrato più lungo di 5 minuti ferma anche il
+   battito del worker, che è in coda dietro gli altri job.
+5. **Lo smoke dell'immagine verifica i battiti dal vivo.** Il piano non lo
+   chiedeva.
+
+**Il piano originale**
+
 - *Cosa:*
   - segnalazione delle eccezioni: una mail con throttle a un indirizzo
     tecnico, oppure GlitchTip/Sentry se lo preferisci;
@@ -4863,10 +5029,14 @@ l'associazione, e quello di concorrenza. I test del 404 passano anche lì:
     ordinano solo per `starts_at` e hanno lo stesso difetto. Restano fuori
     da questa correzione: li ho proposti come lavoro separato.
 
+- **In CI**, sul commit `341ff14` (annotato dal 3.1, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1380 test e gli 8 di
+  concorrenza. `:341ff14…` è su GHCR. Il commit `3f2c903` non ha
+  l'immagine, per il job rosso descritto sopra.
+
 *Completato quando*
 - **Senza invito → 404; invito valido → tenant creato; invito usato o
-  scaduto → 404:** vedi sopra. La suite è verde in locale; in CI la
-  annoto con il prossimo step.
+  scaduto → 404:** vedi sopra. La suite è verde in locale e in CI.
 - **Da fare (maintainer):**
   - il deploy con la migrazione (`registration_invites`, una tabella
     nuova);

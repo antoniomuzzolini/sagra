@@ -13,6 +13,8 @@
 . "$(dirname "$0")/lib.sh"
 
 setup
+# /health answers only with its token (step 3.1).
+set_env HEALTH_TOKEN "smoke-health-$$"
 
 # The runtime is PHP 8.4, as in CI, and the autoloader keeps Composer's
 # platform check: on a PHP older than composer.lock needs, artisan stops at
@@ -60,3 +62,26 @@ never_restarts() {
 	done
 }
 never_restarts
+
+# Heartbeats (step 3.1): the scheduler runs fieste:heartbeat every minute
+# and queues the worker's beat. Within two minutes both have beaten, and
+# /health, with its token, answers 200. Without it, 404.
+health_check() {
+	compose exec -T app php -r '$context = stream_context_create(["http" => ["ignore_errors" => true]]); $body = @file_get_contents("http://127.0.0.1/health" . ($argv[1] ?? ""), false, $context); echo explode(" ", $http_response_header[0] ?? "- 000")[1], " ", $body;' -- "$@"
+}
+i=0
+until [ "$(health_check '?token=smoke-health-'"$$" | cut -d' ' -f1)" = "200" ] || [ "$i" -ge 60 ]; do
+	i=$((i + 1))
+	sleep 2
+done
+response=$(health_check '?token=smoke-health-'"$$")
+check "the scheduler and the worker beat: /health answers 200 (got ${response%% *})" test "${response%% *}" = "200"
+[ "${response%% *}" = "200" ] || echo "$response"
+response=$(health_check)
+check "/health without its token answers 404 (got ${response%% *})" test "${response%% *}" = "404"
+
+# Docker log rotation (step 3.1): at most 3 files of 10 MB per container.
+for service in app worker scheduler db; do
+	rotation=$(docker inspect --format '{{index .HostConfig.LogConfig.Config "max-size"}} x {{index .HostConfig.LogConfig.Config "max-file"}}' "$(compose ps -q "$service")")
+	check "the $service logs rotate (got: $rotation)" test "$rotation" = "10m x 3"
+done

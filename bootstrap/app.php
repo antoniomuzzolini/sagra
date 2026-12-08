@@ -1,17 +1,20 @@
 <?php
 
 use App\Exceptions\DomainRuleException;
+use App\Http\Controllers\HealthController;
 use App\Http\Middleware\EnsureManager;
 use App\Http\Middleware\EnsureModuleEnabled;
 use App\Http\Middleware\EnsureOrganizer;
 use App\Http\Middleware\EnsureRegistrationOpen;
 use App\Http\Middleware\EnsureStaff;
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Support\ExceptionAlerts;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Validation\ValidationException;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -19,6 +22,11 @@ return Application::configure(basePath: dirname(__DIR__))
         web: __DIR__.'/../routes/web.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
+        // For an external monitor (step 3.1): outside the web middleware,
+        // so its checks make no session.
+        then: function () {
+            Route::get('/health', HealthController::class)->name('health');
+        },
     )
     ->withMiddleware(function (Middleware $middleware) {
         // Behind a TLS-terminating proxy (e.g. a Cloudflare Tunnel for home
@@ -68,4 +76,8 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (DomainRuleException $e) => ValidationException::withMessages(['domain' => $e->getMessage()]),
         );
         $exceptions->dontReport(DomainRuleException::class);
+
+        // Every reported error is also mailed to ALERT_EMAIL, throttled
+        // (step 3.1). The log keeps it as before.
+        $exceptions->report(fn (Throwable $e) => app(ExceptionAlerts::class)->report($e));
     })->create();

@@ -15,4 +15,37 @@ return [
 
     'registration_enabled' => (bool) env('REGISTRATION_ENABLED', false),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Error alerts
+    |--------------------------------------------------------------------------
+    |
+    | Every error Laravel reports is also mailed to this address, at most once
+    | an hour for the same error (same class, file and line). Unset: errors
+    | are only logged. The throttle lives in its own cache store, the local
+    | files by default, so it works while the database is down and never
+    | writes inside a transaction. See App\Support\ExceptionAlerts.
+    |
+    */
+
+    'alerts' => [
+        'email' => env('ALERT_EMAIL'),
+        'throttle_minutes' => 60,
+        'throttle_store' => env('ALERT_THROTTLE_STORE', 'file'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Health endpoint
+    |--------------------------------------------------------------------------
+    |
+    | /health answers only with this token (in the query string or as a
+    | Bearer token), for an external monitor. Unset: /health answers 404.
+    |
+    */
+
+    'health' => [
+        'token' => env('HEALTH_TOKEN'),
+    ],
+
 ];
