@@ -56,7 +56,9 @@ curl -fsS https://your-domain.example/up   # health endpoint
 
 Then open `/register` and create your association: you become its organizer.
 Sign-up closes as soon as one association exists, because anyone able to
-create an association could reach the accounts of the others. Set
+create an association could reach the accounts of the others. To let in
+another one, send it an invite (see
+[Inviting an association](#inviting-an-association)). Set
 `REGISTRATION_ENABLED=true` only if you really want to let other associations
 sign up on their own.
 
@@ -228,6 +230,26 @@ Run `deploy.sh` by hand, not on a schedule: a release that fails would be
 tried again at every run, and the app would go down at each attempt. On
 Windows, run it from Git Bash or WSL. Uploaded files survive deploys: they
 live in the `app_storage` volume.
+
+## Inviting an association
+
+With sign-up closed, a new association signs up through a single-use link,
+bound to the email of its first organizer:
+
+```bash
+docker compose exec app php artisan tenants:invite anna@proloco.example
+```
+
+It prints the link (`/register?invite=…`) and when it expires, after 14 days
+(`--days=7` for another span, up to 90). The link is shown only once, as
+only its hash is stored: send it to that person yourself. It opens the
+sign-up form with their email already filled in, and works for that email
+only. Once the association exists the link no longer opens. A new invite
+for the same email replaces the one still pending, so a lost or expired
+link is fixed by running the command again. It refuses an email that
+already belongs to a person, as the sign-up form would. Invites keep no
+personal data longer than they need: a used one drops its email, and
+expired ones are deleted the next time the command runs.
 
 ## Departments: the backfill (once)
 

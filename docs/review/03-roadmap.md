@@ -217,7 +217,7 @@ stagione.
 | Traguardo | Data | Cosa deve essere vero |
 |---|---|---|
 | **T0** | entro fine ottobre 2026 | S.1, S.2a e S.3 fatti: produzione vuota (S.1, ✔), registrazione chiusa (✔), allegati e database al sicuro (S.3 ✔ codice, deploy da fare). Decisioni scritte (D, ✔). |
-| **T1** | fine gennaio 2027 | Credenziali tra associazioni (S.2b, ✔ codice); step 0 completo; correzioni puntuali (1.1-1.8); rilascio affidabile (2.1, 2.2a, 2.2b); reparti e replica completa (5.1-5.4); ingresso su invito (8.0). Le associazioni replicano l'edizione tra febbraio e aprile: replica e reparti devono essere pronti prima. |
+| **T1** | fine gennaio 2027 | Credenziali tra associazioni (S.2b, ✔ codice); step 0 completo; correzioni puntuali (1.1-1.8); rilascio affidabile (2.1, 2.2a, 2.2b); reparti e replica completa (5.1-5.4); ingresso su invito (8.0). Le associazioni replicano l'edizione tra febbraio e aprile: replica e reparti devono essere pronti prima. **✔ codice completo** con l'8.0 (8/12/2026); deploy e migrazioni da fare (maintainer). |
 | **T2** | 15 aprile 2027 (**freeze strutturale**) | In produzione: strumentazione (3), freeze calcolato (2.3), credenziali (6), minimizzazione (7), roster dei veterani (5.5), requisiti legali (8) e trasloco sul server (8.1). Ogni blocco della traccia B si fa tutto o si rimanda tutto (§8). |
 | Stagione | maggio-settembre 2027 | Solo hotfix, con il freeze calcolato (2.3). Raccolta delle misure. Alla sagra la cassa è quella a noleggio (D29). |
 | Dopo | da ottobre 2027 | Traccia C (§9), decisa sulle misure. |
@@ -4608,11 +4608,13 @@ I tre test nuovi e quello invertito falliscono sul codice di prima
   non cambia. L'Action e l'evento non nominano classi del modulo Ordini.
 - Le suite: SQLite e PostgreSQL 1368 test, concorrenza 7, frontend 101.
   Pint, ESLint e Prettier puliti.
+- **In CI**, sul commit `a1cd919` (annotato dall'8.0, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1368 test e i 7 di
+  concorrenza. `:a1cd919…` è su GHCR.
 
 *Completato quando*
 - **Il test bug è invertito, la replica copia tutto ciò che il piano
-  elenca:** vedi sopra. La suite è verde in locale; in CI la annoto con il
-  prossimo step.
+  elenca:** vedi sopra. La suite è verde in locale e in CI.
 - **Da fare (maintainer):** il deploy. Nessuna migrazione.
 
 *Deviazioni dal piano*
@@ -4716,8 +4718,167 @@ Dipende da: 0.3, 0.6 · Decisione: D26 · Stima: 1 giorno
 
 ### 8 — Requisiti per un'associazione esterna
 
-**8.0 — Ingresso su invito** · Dipende da: S.2b · Decisione: D22 · Stima: 0,5
-giorni
+**8.0 — Ingresso su invito ✔ fatto (8/12/2026)** · Dipende da: S.2b ·
+Decisione: D22 · Stima: 0,5 giorni
+
+**Esito.** Con la registrazione chiusa, una nuova associazione entra con
+un invito monouso. `tenants:invite <email>` stampa il link
+`/register?invite=…`. Il link apre il form di registrazione con l'email
+invitata, e vale solo per quella. L'invito si consuma nella transazione che
+crea l'associazione: due registrazioni con lo stesso invito ne creano una
+sola. Senza un invito valido `/register` risponde 404, come prima. Test: 11
+PHP nuovi (1379 in tutto), uno di concorrenza (8 in tutto) e 2 Vitest (103
+in tutto). Con l'8.0 il codice della T1 è completo.
+
+*Codice*
+- **Tabella `registration_invites`.** È una migrazione nuova e non tocca
+  dati. Contiene:
+  - l'email, che viene cancellata quando l'invito è usato;
+  - `token_hash`, SHA-256 e unico;
+  - `expires_at` e `used_at`;
+  - `tenant_id`, l'associazione nata dall'invito. È null finché l'invito
+    non viene usato, e torna null se l'associazione viene cancellata.
+
+  Il nome non è `invites`, perché `tenants.invite_token` è già il link
+  `/join` dei volontari.
+- **`App\Models\RegistrationInvite`:**
+  - `issue()` crea l'invito e restituisce il token in chiaro, solo in quel
+    momento. Revoca l'invito ancora pendente per la stessa email, e
+    cancella gli inviti scaduti;
+  - `findValid()` trova un invito non usato e non scaduto. Un token che non
+    è una stringa (`?invite[]=…`) conta come nessun invito;
+  - `claim()` segna l'invito come usato, e ne cancella l'email, con un
+    update condizionato. Di due richieste sullo stesso invito ne vince una
+    sola.
+- **`tenants:invite <email> [--days=14]`** (`InviteAssociation`):
+  - mette l'email in minuscolo e la valida con le regole del form,
+    `unique:people,email` compreso;
+  - accetta da 1 a 90 giorni;
+  - stampa il link e la scadenza.
+- **`Registration::invite()`** legge l'invito dalla richiesta: in query
+  sulla pagina, nel campo `invite` del form.
+- **`EnsureRegistrationOpen`:** con la registrazione chiusa lascia passare
+  GET e POST solo se portano un invito valido.
+- **`RegisteredUserController`:**
+  - la pagina riceve il token e l'email dell'invito;
+  - con un invito, l'email deve essere quella invitata. Altrimenti
+    l'errore è «Usa l'email a cui è arrivato l'invito.»;
+  - nella transazione l'invito si consuma per primo. Poi nascono
+    associazione e organizzatore, e l'invito viene collegato
+    all'associazione. Se il consumo non riesce, la risposta è 404 e non si
+    scrive niente;
+  - il throttle sul POST (5 al minuto, da S.2a) resta.
+- **`auth/Register.vue`:** il form porta il token in un campo che non si
+  vede. L'email arriva già compilata e in sola lettura, e la descrizione
+  dice che si tratta di un invito.
+- **Documentazione:**
+  - `DEPLOY.md`: la sezione «Inviting an association», e il rimando dal
+    primo deploy;
+  - la nota su D22 in `docs/dominio-e-decisioni.md`.
+
+*Test nuovi* (`RegistrationInviteTest`, con un'associazione già presente,
+cioè con la registrazione chiusa):
+- senza invito, o con un invito vuoto, falso o passato come array, il GET
+  risponde 404. Un POST con un invito falso risponde 404;
+- un invito valido apre la pagina con il token e l'email;
+- un invito valido crea associazione e organizzatore. L'invito risulta
+  usato, senza email e collegato all'associazione, e il link non apre più;
+- un invito usato o scaduto risponde 404, su GET e su POST, e non crea
+  associazioni;
+- un'email diversa da quella invitata viene rifiutata, e l'invito resta
+  valido;
+- `claim()` riesce una volta sola;
+- il comando:
+  - il link stampato apre la pagina;
+  - nel database c'è solo l'hash;
+  - la scadenza è di 14 giorni, o quella data con `--days`;
+  - un nuovo invito per la stessa email revoca quello pendente, ma non
+    quelli già usati né quelli di altre email. Gli inviti scaduti vengono
+    cancellati;
+  - un'email non valida o già di una persona, e un numero di giorni pari a
+    0 o non numerico, danno errore e nessun invito.
+
+*In concorrenza* (`RegistrationInviteRaceTest`, gruppo `pgsql`): due POST
+con lo stesso invito danno un 302 e un 404. Nascono una sola associazione
+nuova e un solo organizzatore, e l'invito è collegato a quell'associazione.
+
+*Vitest* (`Register.test.ts`):
+- con l'invito, il form manda il token e l'email, e l'email è in sola
+  lettura;
+- senza invito, l'email è libera e il campo dell'invito è vuoto.
+
+Ho verificato i test sul codice di prima, con middleware e controller
+vecchi. Falliscono i cinque test PHP che aprono la pagina o creano
+l'associazione, e quello di concorrenza. I test del 404 passano anche lì:
+è il comportamento di S.2a, che resta.
+
+*Verifiche (in locale)*
+- **Mutazioni: 30 su 30 uccise.** I test PHP girano su SQLite e su
+  PostgreSQL. Dove indicato contano la suite di concorrenza o Vitest.
+  - Nel modello:
+    - il token cercato o salvato in chiaro;
+    - un invito usato, o scaduto, ancora valido;
+    - nessun controllo sul tipo del token;
+    - la revoca degli inviti di ogni email, anche di quelli usati, o di
+      nessuno; gli inviti scaduti tenuti;
+    - l'email tenuta dopo l'uso;
+    - il consumo senza condizione (lo prendono anche i test di
+      concorrenza).
+  - Nel middleware e in `Registration`: gli inviti ignorati, tutto
+    lasciato passare, l'invito letto solo dalla query.
+  - Nel controller:
+    - nessun vincolo sull'email;
+    - nessun consumo;
+    - il consumo senza guardarne l'esito, o dopo aver creato
+      l'associazione. Questi due li prende la concorrenza: la seconda
+      richiesta finisce in un 500 sullo slug;
+    - nessun collegamento all'associazione;
+    - la pagina senza token o senza email.
+  - Nel comando:
+    - l'email non messa in minuscolo;
+    - nessuna regola `unique` o `email`;
+    - i giorni ignorati o non validati;
+    - il successo anche con errori.
+  - In `Register.vue` (Vitest): il form senza token, l'email non
+    compilata, l'email modificabile.
+- Le suite: SQLite e PostgreSQL 1379 test, concorrenza 8, frontend 103.
+  Pint, ESLint e Prettier puliti.
+
+*Completato quando*
+- **Senza invito → 404; invito valido → tenant creato; invito usato o
+  scaduto → 404:** vedi sopra. La suite è verde in locale; in CI la
+  annoto con il prossimo step.
+- **Da fare (maintainer):**
+  - il deploy con la migrazione (`registration_invites`, una tabella
+    nuova);
+  - poi `tenants:invite` per la seconda associazione del pilota.
+
+*Deviazioni dal piano*
+1. **L'invito è legato a un'email.** Il piano non lo diceva. Senza questo
+   vincolo, chiunque riceva il link, perché inoltrato o finito in una
+   chat, crea l'associazione con la propria email. Con il vincolo il link
+   serve solo alla persona invitata, e la sua email viene poi verificata.
+2. **Un nuovo invito per la stessa email revoca quello pendente**, come
+   per i link magici e le password. Per un link perso o scaduto basta
+   rilanciare il comando, e resta valido un solo link.
+3. **Il comando rifiuta un'email che il form rifiuterebbe**, cioè già di
+   una persona: quell'invito non servirebbe.
+4. **L'invito si consuma per primo nella transazione.** Il piano diceva
+   «alla creazione del tenant». Consumandolo dopo, due richieste parallele
+   arrivano entrambe all'inserimento, e la seconda finisce in un 500
+   sull'email o sullo slug. Così invece la seconda aspetta la prima e
+   riceve un 404.
+5. **La pagina resta in inglese**, come quella di login. È in italiano
+   solo la riga sull'invito, come il campo dell'associazione. La
+   traduzione delle pagine di accesso non fa parte di questo step.
+6. **L'invito non tiene dati personali più del necessario (GDPR).** Un
+   invito usato perde l'email: ce l'ha già l'organizzatore, e la
+   cancellazione della persona (1.4) non deve lasciarne copie in giro. Gli
+   inviti scaduti, che hanno l'email di chi non è entrato, vengono
+   cancellati al successivo `tenants:invite`.
+
+**Il piano originale**
+
 - *Cosa:*
   - comando `tenants:invite <email>`, che salva un invito (hash del token,
     `expires_at`, `used_at`) e stampa l'URL `/register?invite=…`;

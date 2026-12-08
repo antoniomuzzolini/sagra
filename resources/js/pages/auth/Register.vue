@@ -9,10 +9,18 @@ import AuthBase from '@/layouts/AuthLayout.vue';
 import { Head, useForm } from '@inertiajs/vue3';
 import { LoaderCircle } from 'lucide-vue-next';
 
+// With registration closed, an association signs up through an invite
+// (D22): the form sends its token, and the email is the invited one.
+const props = defineProps<{
+    invite?: string | null;
+    email?: string | null;
+}>();
+
 const form = useForm({
+    invite: props.invite ?? '',
     name: '',
     association: '',
-    email: '',
+    email: props.email ?? '',
     password: '',
     password_confirmation: '',
 });
@@ -25,7 +33,14 @@ const submit = () => {
 </script>
 
 <template>
-    <AuthBase title="Create an account" description="Enter your details below to create your account">
+    <AuthBase
+        title="Create an account"
+        :description="
+            invite
+                ? 'Hai ricevuto un invito: crea la tua associazione e il tuo account da organizzatore.'
+                : 'Enter your details below to create your account'
+        "
+    >
         <Head title="Register" />
 
         <form @submit.prevent="submit" class="flex flex-col gap-6">
@@ -51,7 +66,16 @@ const submit = () => {
 
                 <div class="grid gap-2">
                     <Label for="email">Email address</Label>
-                    <Input id="email" type="email" required tabindex="2" autocomplete="email" v-model="form.email" placeholder="email@example.com" />
+                    <Input
+                        id="email"
+                        type="email"
+                        required
+                        :readonly="!!invite"
+                        tabindex="2"
+                        autocomplete="email"
+                        v-model="form.email"
+                        placeholder="email@example.com"
+                    />
                     <InputError :message="form.errors.email" />
                 </div>
 
