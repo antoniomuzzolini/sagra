@@ -5049,6 +5049,9 @@ esistevano.
     suoi turni; un token non valido accettato.
 - Le suite: SQLite e PostgreSQL 1425 test, concorrenza 8. Il frontend non
   cambia (106). Pint pulito.
+- **In CI**, sul commit `6e74aa9` (annotato dal 7, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1425 test e gli 8 di
+  concorrenza; `:6e74aa9…` è su GHCR.
 
 *Completato quando*
 - **Il comando restituisce 0 in produzione prima del deploy della
@@ -5057,7 +5060,7 @@ esistevano.
   con l'immagine nuova, poi `scripts/deploy.sh <sha>`. Se il comando non
   restituisce 0, la migrazione si ferma comunque, e resta la versione in
   esecuzione.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 
 *Deviazioni dal piano*
 1. **Nessuna migrazione correttiva delle email.** La query 2 di S.1 va
@@ -5116,9 +5119,129 @@ esistevano.
 *Completato quando* il comando restituisce 0 in produzione prima del deploy
 della migrazione dell'indice.
 
-### 7 — Minimizzazione dei dati esposti (ADR-010, punto 4)
+### 7 — Minimizzazione dei dati esposti (ADR-010, punto 4) ✔ fatto (8/12/2026, deploy da fare)
 
 Dipende da: 0.3, 0.6 · Decisione: D26 · Stima: 1 giorno
+
+**Esito.** Le pagine ricevono meno dati personali. `auth.user` porta solo i
+quattro campi che il frontend legge: il modello `Person`, con il tenant e
+il suo `invite_token` quando una pagina li ha caricati, non arriva più a
+ogni pagina. Nel roster del responsabile telefono ed email arrivano
+mascherati. «Mostra» li chiede per una persona alla volta, e lascia nel
+log chi ha guardato e chi. Il roster dell'organizzatore resta in chiaro.
+Test: 10 PHP nuovi (1435 in tutto), 2 invertiti, e 5 Vitest (111 in
+tutto).
+
+*Codice*
+- **`HandleInertiaRequests::user()`:** `auth.user` è `id`, `name`,
+  `email`, `email_verified_at` (in ISO 8601), oppure null per l'ospite.
+  Sono i campi che leggono il menu utente, il profilo e il suo avviso di
+  verifica.
+- **Il tipo `User`** (`resources/js/types`) descrive le stesse quattro
+  chiavi; l'email può mancare a chi entra con il link. Via `avatar`,
+  `created_at` e `updated_at`, e le due `AvatarImage` che leggevano un
+  avatar che il server non ha mai mandato: resta l'iniziale.
+- **Il roster del responsabile** (`ManagerScope::roster`) chiede a
+  `PersonRoster::rows` i contatti nascosti:
+  - il telefono tiene le ultime tre cifre (`+39 333 1234567` →
+    `+•• ••• ••••567`); con sei cifre o meno, nessuna;
+  - l'email tiene la prima lettera e il dominio
+    (`anna.ricci@example.com` → `a•••@example.com`);
+  - `contactHidden` dice che c'è qualcosa da mostrare. Il roster
+    dell'organizzatore lo ha sempre falso, e i contatti in chiaro.
+- **`GET /manage/people/{person}/contact`**
+  (`ManagerAreaController::contact`, nel gruppo `manager`):
+  - risponde solo per una persona del roster dell'edizione corrente, con
+    la stessa query del roster (`ManagerScope::rosterQuery`); altrimenti
+    404, come per un'altra associazione;
+  - restituisce `phone` ed `email` con `Cache-Control: no-store`;
+  - scrive `Roster contact shown` nel log, con `actor` e `person` (gli id,
+    nessun contatto).
+- **Frontend:** `PeopleRoster` riceve una funzione `reveal`. Con quella,
+  accanto ai contatti nascosti c'è «mostra», e la riga mostra i contatti
+  ottenuti; se la richiesta fallisce dice «Non riesco a mostrare il
+  contatto: riprova.». `Manage/People` la passa con una `fetch` all'endpoint.
+- **Documentazione:** «Dati esposti» in `dominio-e-decisioni.md`.
+
+*Test invertiti*
+- **`test_bug_adr010_auth_user_leaks_tenant_invite_token`** diventa
+  `test_auth_user_carries_no_tenant`, sulle stesse 4 pagine: niente
+  `auth.user.tenant`, e il token non compare nelle props. Solo Gestione
+  turni lo contiene, una volta, nel link d'invito (vedi le deviazioni).
+- **`test_auth_user_is_the_person_model_minus_the_secrets`** (le 12 chiavi
+  del modello, dallo 0.6) diventa
+  `test_auth_user_carries_only_what_the_frontend_reads`: le quattro chiavi
+  esatte e i loro valori, per ogni ruolo.
+
+*Test nuovi*
+- **`RosterContactsTest`** (6):
+  - nel roster del responsabile i contatti sono mascherati, e nessuno
+    compare in chiaro nella pagina; un numero corto non tiene cifre; chi
+    non ha contatti non ha niente da mostrare;
+  - «mostra» restituisce i contatti, senza cache, e scrive la riga di log
+    con attore e persona;
+  - 404, senza log, per chi è in un'altra area, per un organizzatore
+    iscritto nell'area e per un'altra associazione;
+  - «mostra» segue l'edizione del roster: un volontario dell'anno scorso
+    è 404 finché il responsabile non sceglie quell'edizione;
+  - un volontario riceve 403;
+  - il roster dell'organizzatore (`/people`) resta in chiaro.
+- **`CrossTenantMatrixTest`:** la rotta nuova è nella matrice (49 rotte).
+- **`PeopleRoster.test.ts`** (3 nuovi): «mostra» sostituisce la maschera
+  con i contatti e sparisce; un errore lo dice e lascia riprovare; senza
+  `reveal` non c'è «mostra».
+- **`Manage/People.test.ts`** (2): la `fetch` all'endpoint della persona,
+  e la maschera che resta se il server rifiuta.
+
+I test invertiti, e cinque dei sei di `RosterContactsTest`, falliscono sul
+codice di prima (verificato). Il sesto, «404 fuori dal roster», passava
+perché la rotta non esisteva: ora protegge l'endpoint. Dei Vitest, falliscono
+sul componente di prima i due che premono «mostra».
+
+*Verifiche (in locale)*
+- **Mutazioni: 22 su 22 uccise.** Quelle PHP su SQLite e su PostgreSQL,
+  quelle del frontend con Vitest:
+  - `auth.user`: di nuovo il modello; un campo in più; la data di verifica
+    come oggetto;
+  - il roster: contatti in chiaro per il responsabile; il telefono con
+    tutte le cifre, o con tre cifre anche se corto; l'email con tutta la
+    parte prima della `@`; `contactHidden` vero senza contatti, o anche
+    per l'organizzatore; gli organizzatori nel roster;
+  - «mostra»: senza il controllo sul roster; sulle aree di ogni edizione;
+    senza la riga di log, o senza l'attore; con la cache;
+  - il componente: «mostra» che resta dopo, la maschera che resta, nessun
+    messaggio d'errore, «mostra» senza `reveal` o senza contatti;
+  - la pagina: la risposta d'errore ignorata; la persona sbagliata.
+- Le suite: SQLite e PostgreSQL 1435 test, concorrenza 8, frontend 111.
+  Pint, ESLint e Prettier puliti; `npm run build` passa.
+
+*Completato quando*
+- **Il test bug è invertito, `SharedPropsTest` controlla le chiavi esatte,
+  `/people` resta in chiaro e `PeopleRoster.test.ts` è aggiornato:** vedi
+  sopra. La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):** il deploy. Nessuna migrazione.
+
+*Deviazioni dal piano*
+1. **Il link d'invito della Gestione turni resta.** Contiene il token, ed
+   è il pannello con cui il responsabile condivide il link di iscrizione
+   (D16). Il piano voleva fuori dalle props il `tenant.invite_token`
+   portato da `auth.user`, ed è fuori. Lo step 9.4 lo toglierà dalle
+   edizioni concluse (D27).
+2. **I contatti nella Gestione turni restano in chiaro**, accanto a chi è
+   iscritto a un turno: servono per contattarlo, il caso in cui ADR-010
+   li vuole. Il piano nominava solo il roster.
+3. **«Mostra» è una `GET` con `fetch`**, non una visita Inertia: legge e
+   basta (la riga di log a parte), e la pagina non si ricarica. È la prima
+   chiamata JSON del frontend.
+4. **La riga di log va nel log dell'applicazione**, non in una tabella: il
+   piano diceva «una riga di log». Nessun dato personale, solo gli id.
+5. **Tolto l'avatar** dal tipo `User` e dai due componenti che lo
+   leggevano: non è mai esistito sul server.
+6. **La ricerca nel roster del responsabile** trova per nome, e per
+   telefono ed email solo sulla parte visibile della maschera, o su quella
+   intera dopo «mostra».
+
+**Il piano originale**
 
 *Cosa*
 - `auth.user` con campi espliciti (`id`, `name`, `email`, e solo ciò che il

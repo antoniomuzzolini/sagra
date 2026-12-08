@@ -7,6 +7,7 @@ use App\Enums\SignupStatus;
 use App\Models\Area;
 use App\Models\Person;
 use App\Models\Shift;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 /**
@@ -108,7 +109,8 @@ class ManagerScope
 
     /**
      * People who belong to the managed areas — through signups there or by
-     * co-managing them (D18: soft membership).
+     * co-managing them (D18: soft membership). Their contacts come masked
+     * (ADR-010 point 4): see contact() on ManagerAreaController.
      *
      * @param  Collection<int, int>  $areaIds
      */
@@ -119,15 +121,28 @@ class ManagerScope
         }
 
         return PersonRoster::rows(
-            Person::query()
-                ->where('tenant_id', $person->tenant_id)
-                ->where('is_organizer', false)
-                ->where(fn ($query) => $query
-                    ->whereHas('signups.shift', fn ($q) => $q->whereIn('area_id', $areaIds))
-                    ->orWhereHas('roles', fn ($q) => $q->where('role', Role::AreaManager)->whereIn('area_id', $areaIds)))
+            self::rosterQuery($person, $areaIds)
                 ->with(PersonRoster::eagerLoads())
                 ->orderBy('name')
-                ->get()
+                ->get(),
+            hideContacts: true,
         );
+    }
+
+    /**
+     * The people of the roster, as a query: organizers aside, the people of
+     * the manager's association signed up in, or co-managing, the areas.
+     *
+     * @param  Collection<int, int>  $areaIds
+     * @return Builder<Person>
+     */
+    public static function rosterQuery(Person $person, Collection $areaIds): Builder
+    {
+        return Person::query()
+            ->where('tenant_id', $person->tenant_id)
+            ->where('is_organizer', false)
+            ->where(fn ($query) => $query
+                ->whereHas('signups.shift', fn ($q) => $q->whereIn('area_id', $areaIds))
+                ->orWhereHas('roles', fn ($q) => $q->where('role', Role::AreaManager)->whereIn('area_id', $areaIds)));
     }
 }

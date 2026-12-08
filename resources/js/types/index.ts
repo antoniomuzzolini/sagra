@@ -67,14 +67,17 @@ export interface SharedData {
     };
 }
 
+/**
+ * `auth.user`: the signed-in person, with only what the frontend reads
+ * (ADR-010). HandleInertiaRequests::user() builds it, and SharedPropsTest
+ * checks these exact keys.
+ */
 export interface User {
     id: number;
     name: string;
-    email: string;
-    avatar?: string;
+    /** Volunteers who sign in with a magic link may have none. */
+    email: string | null;
     email_verified_at: string | null;
-    created_at: string;
-    updated_at: string;
 }
 
 export type BreadcrumbItemType = BreadcrumbItem;

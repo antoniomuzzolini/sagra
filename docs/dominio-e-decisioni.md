@@ -132,6 +132,19 @@ Realizzato come da piano, con questi affinamenti (fonte di verità = codice):
   ogni ruolo (organizzatore incluso) può iscriversi ai turni.
 - **Roster**: la pagina Persone esclude gli organizzatori (tengono l'account
   ma non sono nel roster che amministrano); riga roster con `hasAccount`.
+- **Dati esposti (step 7, ADR-010 punto 4):**
+  - `auth.user` porta solo `id`, `name`, `email` e `email_verified_at`, ciò
+    che il frontend legge (`HandleInertiaRequests::user()`, tipo `User`).
+    Il modello non arriva più alle pagine, con il tenant e il suo
+    `invite_token`;
+  - nel roster del responsabile (`/manage/people`) telefono ed email
+    arrivano mascherati. «Mostra» li chiede per una persona
+    (`GET /manage/people/{person}/contact`): risponde solo per chi è nel
+    roster dell'edizione corrente, non va in cache e scrive nel log chi ha
+    guardato e chi;
+  - il roster dell'organizzatore (`/people`) li mostra in chiaro, e la
+    Gestione turni del responsabile mostra quelli di chi è iscritto, per
+    contattarlo.
 - **Responsabili con password: chiuso dallo step 1.9.** Il codice non
   permette più la delega di D18:
   - per nominare un responsabile (`AreaManagerController::store`) serve

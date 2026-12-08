@@ -46,7 +46,7 @@ class HandleInertiaRequests extends Middleware
             'name' => config('app.name'),
             'quote' => ['message' => trim($message), 'author' => trim($author)],
             'auth' => [
-                'user' => $request->user(),
+                'user' => $this->user($request->user()),
                 // Drives the role-aware sidebar (D19): one shell, the nav
                 // items depend on what the person is.
                 'role' => $this->role($request->user()),
@@ -113,6 +113,28 @@ class HandleInertiaRequests extends Middleware
         return [
             'current' => $current ? ['id' => $current->id, 'name' => $current->name] : null,
             'options' => $options->map(fn ($event) => ['id' => $event->id, 'name' => $event->name])->values()->all(),
+        ];
+    }
+
+    /**
+     * The signed-in person as every page gets it: only what the frontend
+     * reads (ADR-010 point 4), so nothing loaded on the model, such as its
+     * tenant and invite token, rides along. The TypeScript `User` in
+     * resources/js/types describes these keys.
+     *
+     * @return array{id: int, name: string, email: string|null, email_verified_at: string|null}|null
+     */
+    private function user(?Person $person): ?array
+    {
+        if ($person === null) {
+            return null;
+        }
+
+        return [
+            'id' => $person->id,
+            'name' => $person->name,
+            'email' => $person->email,
+            'email_verified_at' => $person->email_verified_at?->toIso8601String(),
         ];
     }
 

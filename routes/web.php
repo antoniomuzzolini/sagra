@@ -115,6 +115,7 @@ Route::middleware(['auth', 'manager'])->prefix('manage')->name('manage.')->group
     Route::get('overview', [ManagerAreaController::class, 'overview'])->name('overview');
     Route::get('calendar', [ManagerAreaController::class, 'calendar'])->name('calendar');
     Route::get('people', [ManagerAreaController::class, 'people'])->name('people');
+    Route::get('people/{person}/contact', [ManagerAreaController::class, 'contact'])->name('people.contact');
 });
 
 require __DIR__.'/settings.php';

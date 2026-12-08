@@ -20,12 +20,21 @@ export interface PersonRosterRow {
     hasLink: boolean;
     linkLastUsedAt: string | null;
     linkRequested: boolean;
+    /** Phone and email come masked, and there is something to show (ADR-010). */
+    contactHidden: boolean;
+}
+
+export interface RosterContact {
+    phone: string | null;
+    email: string | null;
 }
 
 // The roster table, shared by the organizer's people page and the area
 // manager's scoped view. Row actions (link, edit, delete) are injected via
 // an #actions slot — without it the table is read-only and drops the column.
-const props = defineProps<{ people: PersonRosterRow[] }>();
+// The manager's view gets masked contacts and a `reveal` that fetches one
+// person's: "mostra" calls it, and the row shows them from then on.
+const props = defineProps<{ people: PersonRosterRow[]; reveal?: (id: number) => Promise<RosterContact> }>();
 
 const slots = useSlots();
 const hasActions = computed(() => !!slots.actions);
@@ -50,6 +59,27 @@ function statusOf(p: PersonRosterRow): { label: string; variant: 'good' | 'warn'
     if (!p.hasLink) return { label: 'Da invitare', variant: 'neutral' };
     if (!p.linkLastUsedAt) return { label: 'Invitato', variant: 'warn' };
     return { label: 'Attivo', variant: 'good' };
+}
+
+const revealed = ref<Record<number, RosterContact>>({});
+const revealErrors = ref<Record<number, string>>({});
+
+function contactOf(p: PersonRosterRow): string {
+    const contact = revealed.value[p.id] ?? p;
+    return [contact.phone, contact.email].filter(Boolean).join(' · ');
+}
+
+function canReveal(p: PersonRosterRow): boolean {
+    return p.contactHidden && props.reveal !== undefined && revealed.value[p.id] === undefined;
+}
+
+async function show(p: PersonRosterRow) {
+    delete revealErrors.value[p.id];
+    try {
+        revealed.value[p.id] = await props.reveal!(p.id);
+    } catch {
+        revealErrors.value[p.id] = 'Non riesco a mostrare il contatto: riprova.';
+    }
 }
 
 const search = ref('');
@@ -115,9 +145,19 @@ const gridCols = computed(() =>
                             <Avatar :name="person.name" :size="32" />
                             <div class="min-w-0">
                                 <div class="truncate font-medium">{{ person.name }}</div>
-                                <div class="truncate text-xs text-muted-foreground">
-                                    {{ [person.phone, person.email].filter(Boolean).join(' · ') || '—' }}
+                                <div class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+                                    <span class="truncate">{{ contactOf(person) || '—' }}</span>
+                                    <button
+                                        v-if="canReveal(person)"
+                                        type="button"
+                                        class="-my-1 shrink-0 px-1 py-1 font-medium text-foreground underline underline-offset-2"
+                                        :aria-label="`Mostra i contatti di ${person.name}`"
+                                        @click="show(person)"
+                                    >
+                                        mostra
+                                    </button>
                                 </div>
+                                <p v-if="revealErrors[person.id]" class="text-xs text-red-600">{{ revealErrors[person.id] }}</p>
                             </div>
                         </div>
                         <div class="flex shrink-0 items-center gap-1 sm:hidden">

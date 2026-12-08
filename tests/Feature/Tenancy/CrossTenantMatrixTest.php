@@ -89,6 +89,9 @@ class CrossTenantMatrixTest extends TestCase
             'POST people/{volunteer}/magic-link' => ['post', 'people/{volunteer}/magic-link', $none, 'organizer'],
             'DELETE person-roles/{managerRole}' => ['delete', 'person-roles/{managerRole}', $none, 'organizer'],
 
+            // "Mostra" in the area manager's roster (step 7).
+            'GET manage/people/{person}/contact' => ['get', 'manage/people/{volunteer}/contact', $none, 'manager'],
+
             // Area manager and volunteer pages (/me).
             'POST me/areas/{area}/shifts' => ['post', 'me/areas/{area}/shifts', $shift, 'manager'],
             'PUT me/shifts/{shift}' => ['put', 'me/shifts/{shift}', $shift, 'manager'],
@@ -153,7 +156,7 @@ class CrossTenantMatrixTest extends TestCase
             $routes->map($normalize)->values()->all(),
             array_map($normalize, $covered),
         );
-        $this->assertCount(48, $covered);
+        $this->assertCount(49, $covered);
     }
 
     public function test_the_snapshot_holds_every_kind_of_record_and_sees_a_change()

@@ -86,59 +86,62 @@ class SharedPropsTest extends TestCase
     }
 
     /**
-     * Today `auth.user` is the whole Person model minus `$hidden`: these exact
-     * keys. Step 7 replaces it with the fields the frontend reads; until then
-     * a new column on `people` must show up here, not silently in every page.
+     * `auth.user` carries what the frontend reads, nothing more (ADR-010
+     * point 4, step 7): the user menu (name, email), the profile form and its
+     * verification notice. The TypeScript `User` describes these keys; a new
+     * one is added here and there, never by a new column on `people`.
+     *
+     * Was test_auth_user_is_the_person_model_minus_the_secrets, which froze
+     * the whole model until step 7.
      */
     #[DataProvider('roles')]
-    public function test_auth_user_is_the_person_model_minus_the_secrets(string $who)
+    public function test_auth_user_carries_only_what_the_frontend_reads(string $who)
     {
-        $this->actingAs($this->people[$who]->fresh())->get('/settings/profile')->assertInertia(function (Assert $page) {
-            $keys = array_keys($page->toArray()['props']['auth']['user']);
-            sort($keys);
+        $person = $this->people[$who]->fresh();
 
+        $this->actingAs($person)->get('/settings/profile')->assertInertia(function (Assert $page) use ($person) {
             $this->assertSame([
-                'created_at',
-                'deleted_at',
-                'email',
-                'email_verified_at',
-                'id',
-                'is_organizer',
-                'link_requested_at',
-                'name',
-                'notification_preferences',
-                'phone',
-                'tenant_id',
-                'updated_at',
-            ], $keys);
+                'id' => $person->id,
+                'name' => $person->name,
+                'email' => $person->email,
+                'email_verified_at' => $person->email_verified_at?->toIso8601String(),
+            ], $page->toArray()['props']['auth']['user']);
         });
     }
 
     /**
-     * @return array<string, array{string, string}>
+     * @return array<string, array{string, string, int}>
      */
     public static function pagesLoadingTheTenant(): array
     {
         return [
-            'volunteer, /me' => ['volunteer', '/me'],
-            'manager, /me' => ['manager', '/me'],
-            'manager, /forniture' => ['manager', '/forniture'],
-            'manager, /manage/shifts' => ['manager', '/manage/shifts'],
+            'volunteer, /me' => ['volunteer', '/me', 0],
+            'manager, /me' => ['manager', '/me', 0],
+            'manager, /forniture' => ['manager', '/forniture', 0],
+            // The invite panel of Gestione turni shares the join link (D16):
+            // the token is there once, in `inviteUrl`.
+            'manager, /manage/shifts' => ['manager', '/manage/shifts', 1],
         ];
     }
 
     /**
      * A page that reads `$person->tenant` loads it on the signed-in person,
-     * and `auth.user` serializes it: invite token and settings included.
+     * and it no longer reaches the props through `auth.user`: neither the
+     * invite token nor the settings.
+     *
+     * Was test_bug_adr010_auth_user_leaks_tenant_invite_token.
      *
      * @see docs/review/03-roadmap.md step 7
      */
     #[DataProvider('pagesLoadingTheTenant')]
-    public function test_bug_adr010_auth_user_leaks_tenant_invite_token(string $who, string $url)
+    public function test_auth_user_carries_no_tenant(string $who, string $url, int $tokens)
     {
-        $this->actingAs($this->people[$who]->fresh())->get($url)->assertOk()->assertInertia(
-            fn (Assert $page) => $page->where('auth.user.tenant.invite_token', $this->tenant->invite_token)
-        );
+        $this->actingAs($this->people[$who]->fresh())->get($url)->assertOk()->assertInertia(function (Assert $page) use ($tokens) {
+            $page->missing('auth.user.tenant');
+
+            $props = json_encode($page->toArray()['props']);
+            $this->assertSame($tokens, substr_count($props, $this->tenant->invite_token));
+        });
     }
 
     /**
