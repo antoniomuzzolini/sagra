@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import NotificationReach, { type Reach } from '@/components/NotificationReach.vue';
 import OverviewDashboard, { type OverviewArea } from '@/components/OverviewDashboard.vue';
 import { Button } from '@/components/ui/button';
 import AppLayout from '@/layouts/AppLayout.vue';
@@ -10,6 +11,7 @@ defineProps<{
     nextStep: 'event' | 'areas' | 'shifts' | null;
     event: { id: number; name: string } | null;
     areas: OverviewArea[];
+    reach: Reach | null;
 }>();
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Panoramica', href: '/dashboard' }];
@@ -58,6 +60,7 @@ const nextStepCopy = {
                     <p class="text-sm text-muted-foreground">La copertura delle aree dell'evento.</p>
                 </div>
                 <OverviewDashboard :areas="areas" @select="router.visit('/manage/shifts')" @uncovered="router.visit('/manage/shifts')" />
+                <NotificationReach v-if="reach" :reach="reach" />
             </template>
         </div>
     </AppLayout>

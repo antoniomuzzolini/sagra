@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\Module;
 use App\Models\Shift;
 use App\Support\CurrentEvent;
 use App\Support\ManagerScope;
+use App\Support\NotificationReach;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -12,7 +14,8 @@ use Inertia\Response;
 /**
  * The organizer landing page: the next setup step when the event is not
  * ready yet, the per-area coverage overview (same as the area manager's)
- * once it is running.
+ * once it is running, and how many active volunteers the notifications
+ * reach.
  */
 class DashboardController extends Controller
 {
@@ -42,6 +45,9 @@ class DashboardController extends Controller
             // The same per-area coverage the area manager sees, across every
             // area of the current event.
             'areas' => ManagerScope::overview(ManagerScope::areas($eventAreaIds)),
+            // ADR-009: who the reminders and notices reach. Without the
+            // shifts module no shift notification goes out (step 1.6).
+            'reach' => $currentEvent?->hasModule(Module::Shifts) ? NotificationReach::forEvent($currentEvent) : null,
         ]);
     }
 }

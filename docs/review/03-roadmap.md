@@ -4002,9 +4002,19 @@ registra.
 - Le suite: SQLite e PostgreSQL 1399 test, concorrenza 8, frontend 103.
   Pint, ESLint e Prettier puliti.
 
+- **In CI**, sul commit `289381e` (annotato dal 3.3, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1399 test e gli 8 di
+  concorrenza. Nello smoke dell'immagine sono passati i tre controlli
+  nuovi:
+  - i battiti, con `/health` a 200;
+  - `/health` a 404 senza token;
+  - la rotazione dei log di app, worker, scheduler e db (`10m x 3`).
+
+  `:289381e…` è su GHCR.
+
 *Completato quando*
-- **I test del piano ci sono e sono verdi:** vedi sopra. In CI li annoto
-  con il prossimo step.
+- **I test del piano ci sono e sono verdi:** vedi sopra. La suite è verde
+  in locale e in CI.
 - **Da fare (maintainer):**
   1. il deploy con la migrazione (`heartbeats`, una tabella nuova);
   2. in `.env`: `ALERT_EMAIL`, la posta (`MAIL_MAILER=smtp` e i `MAIL_*`)
@@ -4075,8 +4085,97 @@ registra.
   - feature test: l'endpoint richiede la sessione, ha un throttle e rifiuta
     un evento di un altro tenant; l'export per evento ha le colonne attese.
 
-**3.3 — Portata delle notifiche** · ADR-009 · Dipende da: 0.7 · Stima: 0,5
-giorni
+**3.3 — Portata delle notifiche ✔ fatto (8/12/2026)** · ADR-009 · Dipende
+da: 0.7 · Stima: 0,5 giorni
+
+**Esito.** La Panoramica dell'organizzatore dice quanti volontari attivi
+dell'evento ricevono le notifiche automatiche, divisi per canale. Dice
+anche cosa fare con chi resta fuori. È la misura che ADR-009 chiede prima
+di decidere sui canali a pagamento (step 23). Test: 6 PHP nuovi (1405 in
+tutto) e 3 Vitest (106 in tutto).
+
+*Codice*
+- **`App\Support\NotificationReach::forEvent()`:**
+  - **i volontari attivi** sono le persone non cancellate con almeno
+    un'iscrizione `available` o `assigned` su un turno dell'evento. Ognuna
+    conta una volta;
+  - **il canale** segue la regola che usano le notifiche (`via()`): il
+    push se la persona ha una sottoscrizione, altrimenti la mail se ha
+    un'email, altrimenti nessuno;
+  - **restituisce** attivi, con push, solo email, senza canale, e la
+    percentuale raggiunta arrotondata all'intero. Senza volontari attivi
+    restituisce null.
+- **`DashboardController`:** passa `reach` alla Panoramica. Senza il modulo
+  turni è null, perché nessuna notifica dei turni parte (1.6).
+- **`NotificationReach.vue`**, sotto la copertura delle aree:
+  - la percentuale, «N su M volontari iscritti» e una barra;
+  - la ripartizione: con le notifiche sul telefono, solo per email, senza
+    notifiche;
+  - quando qualcuno è senza canale, una riga che dice cosa fare: avvisarli
+    a mano, e chiedere loro di aprire il proprio link e attivare le
+    notifiche con la campanella, o di lasciare un'email.
+
+*Test nuovi*
+- **`NotificationReachTest`** (6):
+  - un caso per canale: solo push, solo email, entrambi (conta come
+    push), nessuno;
+  - non contano un'iscrizione rifiutata, un'iscrizione a un altro evento
+    e una persona cancellata. Due iscrizioni della stessa persona contano
+    una volta, e un'iscrizione `available` basta;
+  - l'arrotondamento (2 su 3 → 67);
+  - un evento senza volontari attivi non ha metrica;
+  - la Panoramica passa la metrica dell'evento corrente. È null senza
+    volontari e senza il modulo turni.
+- **`NotificationReach.test.ts`** (3):
+  - la percentuale, i conteggi e la riga su chi non è raggiunto;
+  - il singolare per un volontario;
+  - nessuna riga e la barra verde quando tutti sono raggiunti.
+
+I sei test PHP falliscono sul codice di prima (verificato).
+
+*Verifiche (in locale)*
+- **Mutazioni: 15 su 15 uccise.** Quelle PHP su SQLite e su PostgreSQL,
+  quelle del componente con Vitest:
+  - nel calcolo:
+    - contato anche chi ha rifiutato;
+    - non contato chi ha solo dato disponibilità;
+    - contate le iscrizioni di ogni evento;
+    - chi ha il push contato anche come email, o l'email non controllata;
+    - la percentuale troncata, o calcolata sul solo push;
+    - nessun controllo sull'evento senza volontari;
+    - contate le persone cancellate;
+  - nel controller: il modulo turni ignorato; nessuna metrica;
+  - nel componente:
+    - sempre il plurale;
+    - la riga sempre visibile;
+    - la barra mai verde;
+    - «N su M» con il solo push.
+- Le suite: SQLite e PostgreSQL 1405 test, concorrenza 8, frontend 106.
+  Pint, ESLint e Prettier puliti.
+
+*Completato quando*
+- **Il calcolo è testato con un caso per canale ed è visibile in
+  Panoramica:** vedi sopra. La suite è verde in locale; in CI la annoto
+  con il prossimo step.
+- **Da fare (maintainer):** il deploy. Nessuna migrazione. Poi guardare il
+  numero durante la stagione: se resta basso, decide lo step 23 (canali a
+  pagamento).
+
+*Deviazioni dal piano*
+1. **Il canale è uno solo per persona**, quello che le notifiche
+   scelgono. Chi ha push ed email conta come push. Così le tre voci
+   sommano agli attivi, e «solo per email» dice quanti dipendono dalla
+   mail.
+2. **Le preferenze non contano.** Si possono spegnere solo «nuovi turni»
+   e «posti liberati». Promemoria, conferme e annullamenti arrivano
+   comunque, quindi chi li ha spenti resta raggiungibile.
+3. **Senza il modulo turni la metrica non c'è**, e nemmeno senza
+   volontari attivi. Il piano non lo diceva.
+4. **La riga su chi resta fuori** aggiunge cosa fare. L'elenco «da
+   avvisare» con il link `wa.me` resta allo step 12.
+
+**Il piano originale**
+
 - *Cosa:* metrica per evento: percentuale dei volontari attivi (persone con
   almeno un'iscrizione `available` o `assigned` nell'evento) con push o
   email. È visibile all'organizzatore in Panoramica.
