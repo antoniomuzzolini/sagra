@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\Module;
 use Database\Factories\EventFactory;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -78,6 +79,32 @@ class Event extends Model
     public function year(): ?int
     {
         return $this->startsOn()?->year;
+    }
+
+    /**
+     * The association's editions just before this one, the nearest last: by
+     * start date, then by id, and an edition with no dates yet comes after
+     * every dated one, as in the event picker.
+     *
+     * @return Collection<int, Event>
+     */
+    public function editionsBefore(int $count): Collection
+    {
+        $editions = static::query()
+            ->where('tenant_id', $this->tenant_id)
+            ->with('phases')
+            ->get()
+            ->sortBy([
+                fn (Event $a, Event $b) => ($a->startsOn()?->toDateString() ?? '9999-12-31') <=> ($b->startsOn()?->toDateString() ?? '9999-12-31'),
+                fn (Event $a, Event $b) => $a->id <=> $b->id,
+            ])
+            ->values();
+
+        $position = $editions->search(fn (Event $edition) => $edition->is($this));
+
+        return $position === false
+            ? new Collection
+            : $editions->slice(max(0, $position - $count), min($count, $position))->values();
     }
 
     /**

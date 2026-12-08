@@ -180,4 +180,18 @@ describe('PeopleRoster', () => {
             expect(wrapper.find('button[aria-label^="Mostra"]').exists()).toBe(false);
         });
     });
+
+    /**
+     * The manager's roster also lists the department's veterans of the
+     * last three editions (D28), flagged so the manager tells them apart
+     * from who already works this edition.
+     *
+     * @see docs/review/03-roadmap.md step 5.5
+     */
+    it('flags the veterans of past editions, and only them', () => {
+        const wrapper = mount(PeopleRoster, { props: { people: [{ ...people[0], veteran: true }, { ...people[1], veteran: false }, people[2]] } });
+
+        const rows = wrapper.findAll('.divide-y > div');
+        expect(rows.map((row) => row.text().includes('Edizioni passate'))).toEqual([true, false, false]);
+    });
 });

@@ -28,10 +28,12 @@ use Tests\TestCase;
  * department.
  *
  * Each test has a control in the same scenario: someone with history in
- * the new area. The roster is still by area until step 5.5.
+ * the new area. Since step 5.5 the manager's roster follows the department
+ * too, for the last three editions.
  *
  * @see docs/review/03-roadmap.md step 0.8
  * @see docs/review/03-roadmap.md step 5.3
+ * @see docs/review/03-roadmap.md step 5.5
  */
 class CrossEditionMembershipTest extends TestCase
 {
@@ -163,21 +165,25 @@ class CrossEditionMembershipTest extends TestCase
     }
 
     /**
-     * The manager, carried over by the replica, opens their roster for the
-     * new edition: last year's kitchen volunteers aren't there (D28 wants the
-     * last three editions).
+     * Was test_bug_adr007_roster_forgets_last_years_volunteers: the manager,
+     * carried over by the replica, opened their roster for the new edition
+     * and last year's kitchen volunteers weren't there. D28 wants the
+     * department's veterans of the last three editions, contacts masked.
      *
      * @see docs/review/03-roadmap.md step 5.5
      */
-    public function test_bug_adr007_roster_forgets_last_years_volunteers()
+    public function test_the_roster_keeps_last_years_volunteers()
     {
         $colleague = $this->withHistoryInTheNewKitchen();
 
         $this->actingAs($this->manager)->get('/manage/people')->assertOk()->assertInertia(function (Assert $page) use ($colleague) {
-            $ids = array_column($page->toArray()['props']['people'], 'id');
+            $rows = collect($page->toArray()['props']['people'])->keyBy('id');
 
-            $this->assertContains($colleague->id, $ids);
-            $this->assertNotContains($this->veteran->id, $ids);
+            $this->assertTrue($rows->has($colleague->id) && $rows->has($this->veteran->id));
+            $this->assertFalse($rows[$colleague->id]['veteran']);
+            $this->assertTrue($rows[$this->veteran->id]['veteran']);
+            $this->assertSame('v•••@example.com', $rows[$this->veteran->id]['email']);
+            $this->assertTrue($rows[$this->veteran->id]['contactHidden']);
         });
     }
 

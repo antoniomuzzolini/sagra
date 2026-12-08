@@ -22,6 +22,8 @@ export interface PersonRosterRow {
     linkRequested: boolean;
     /** Phone and email come masked, and there is something to show (ADR-010). */
     contactHidden: boolean;
+    /** Manager's roster only: here for the department's past editions, not this one (D28). */
+    veteran?: boolean;
 }
 
 export interface RosterContact {
@@ -144,7 +146,16 @@ const gridCols = computed(() =>
                         <div class="flex min-w-0 items-center gap-2">
                             <Avatar :name="person.name" :size="32" />
                             <div class="min-w-0">
-                                <div class="truncate font-medium">{{ person.name }}</div>
+                                <div class="flex min-w-0 items-center gap-1.5">
+                                    <span class="truncate font-medium">{{ person.name }}</span>
+                                    <Pill
+                                        v-if="person.veteran"
+                                        class="shrink-0"
+                                        title="Ha lavorato nel reparto in una delle ultime tre edizioni, non ancora in questa"
+                                    >
+                                        Edizioni passate
+                                    </Pill>
+                                </div>
                                 <div class="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
                                     <span class="truncate">{{ contactOf(person) || '—' }}</span>
                                     <button

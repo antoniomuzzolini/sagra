@@ -17,6 +17,9 @@ use Illuminate\Support\Collection;
  */
 class ManagerScope
 {
+    /** How far back the roster looks for the department's veterans (D28). */
+    public const VETERAN_EDITIONS = 3;
+
     /**
      * @return Collection<int, int>
      */
@@ -109,8 +112,10 @@ class ManagerScope
 
     /**
      * People who belong to the managed areas — through signups there or by
-     * co-managing them (D18: soft membership). Their contacts come masked
-     * (ADR-010 point 4): see contact() on ManagerAreaController.
+     * co-managing them (D18: soft membership) — and the department's
+     * veterans of the last three editions (D28), flagged as such. Their
+     * contacts come masked (ADR-010 point 4): see contact() on
+     * ManagerAreaController.
      *
      * @param  Collection<int, int>  $areaIds
      */
@@ -120,29 +125,61 @@ class ManagerScope
             return collect();
         }
 
+        $veteranAreaIds = self::veteranAreaIds($areaIds);
+        $inThisEdition = self::rosterQuery($person, $areaIds, collect())->pluck('id')->flip();
+
         return PersonRoster::rows(
-            self::rosterQuery($person, $areaIds)
+            self::rosterQuery($person, $areaIds, $veteranAreaIds)
                 ->with(PersonRoster::eagerLoads())
                 ->orderBy('name')
                 ->get(),
             hideContacts: true,
-        );
+        )->map(fn (array $row) => $row + ['veteran' => ! $inThisEdition->has($row['id'])]);
     }
 
     /**
      * The people of the roster, as a query: organizers aside, the people of
-     * the manager's association signed up in, or co-managing, the areas.
+     * the manager's association signed up in, or co-managing, the areas, and
+     * those signed up in the veterans' areas — by default, the ones of
+     * veteranAreaIds().
      *
      * @param  Collection<int, int>  $areaIds
+     * @param  Collection<int, int>|null  $veteranAreaIds
      * @return Builder<Person>
      */
-    public static function rosterQuery(Person $person, Collection $areaIds): Builder
+    public static function rosterQuery(Person $person, Collection $areaIds, ?Collection $veteranAreaIds = null): Builder
     {
+        $signupAreaIds = $areaIds->merge($veteranAreaIds ?? self::veteranAreaIds($areaIds))->unique()->values();
+
         return Person::query()
             ->where('tenant_id', $person->tenant_id)
             ->where('is_organizer', false)
             ->where(fn ($query) => $query
-                ->whereHas('signups.shift', fn ($q) => $q->whereIn('area_id', $areaIds))
+                ->whereHas('signups.shift', fn ($q) => $q->whereIn('area_id', $signupAreaIds))
                 ->orWhereHas('roles', fn ($q) => $q->where('role', Role::AreaManager)->whereIn('area_id', $areaIds)));
+    }
+
+    /**
+     * Where the department's veterans worked (D28): the areas of the managed
+     * areas' departments in the three editions before each area's own. An
+     * area without a department has no veterans, as in acrossEditions(): a
+     * null department matches nothing.
+     *
+     * @param  Collection<int, int>  $areaIds
+     * @return Collection<int, int>
+     */
+    public static function veteranAreaIds(Collection $areaIds): Collection
+    {
+        return Area::query()
+            ->whereIn('id', $areaIds)
+            ->with('event')
+            ->get()
+            ->groupBy('event_id')
+            ->flatMap(fn (Collection $areas) => Area::query()
+                ->whereIn('event_id', $areas->first()->event->editionsBefore(self::VETERAN_EDITIONS)->modelKeys())
+                ->whereIn('department_id', $areas->pluck('department_id'))
+                ->pluck('id'))
+            ->unique()
+            ->values();
     }
 }

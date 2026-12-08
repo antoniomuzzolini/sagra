@@ -4927,8 +4927,119 @@ I tre test nuovi e quello invertito falliscono sul codice di prima
 - *Test:* si inverte `test_bug_adr007_replication_drops_…`; il caso dell'ora
   legale passa da errore di dominio (1.2) a replica riuscita.
 
-**5.5 — Roster con i veterani del reparto** · Dipende da: 5.3, 7 · Stima: 0,5
-giorni
+**5.5 — Roster con i veterani del reparto ✔ fatto (8/12/2026)** · Dipende
+da: 5.3, 7 · Stima: 0,5 giorni
+
+**Esito.** Il responsabile che apre «Volontari» trova anche chi ha lavorato
+nel suo reparto nelle 3 edizioni precedenti, e non solo chi lavora nelle sue
+aree di quest'anno. I veterani hanno la pill «Edizioni passate». I loro
+contatti sono mascherati come quelli degli altri, e «mostra» funziona anche
+per loro. Test PHP: 1 invertito, 5 nuovi (1440 in tutto). Vitest: 1 nuovo
+(112).
+
+*Codice*
+- **`Event::editionsBefore($count)`:** le edizioni dell'associazione subito
+  prima di questa, la più vicina per ultima. L'ordine è per data di inizio,
+  poi per id. Un'edizione senza date va dopo tutte quelle con le date, come
+  nel selettore dell'evento: non è mai tra le precedenti di un'edizione
+  datata.
+- **`ManagerScope::veteranAreaIds()`:** le aree degli stessi reparti delle
+  aree gestite, nelle 3 edizioni prima della loro (`VETERAN_EDITIONS`). Un
+  reparto nullo non trova niente: un'area senza reparto non ha veterani,
+  come in `acrossEditions()`.
+- **`ManagerScope::rosterQuery()`:** prende anche chi si è iscritto in
+  quelle aree. Vale qualunque stato dell'iscrizione, come per la storia dei
+  notificatori del 5.3. È la query anche di «mostra»
+  (`ManagerAreaController::contact`), che così risponde per i veterani e
+  per nessun altro.
+- **`ManagerScope::roster()`:** aggiunge a ogni riga `veteran`. È vero per
+  chi è nel roster solo per le edizioni passate: non è iscritto nelle aree
+  di quest'anno e non le gestisce.
+- **`PeopleRoster.vue`:** la pill «Edizioni passate» accanto al nome, con un
+  `title` che la spiega. Il roster dell'organizzatore (`/people`) non ha
+  `veteran`, e la pill non compare.
+- **`Manage/People.vue`:** il sottotitolo dice «e chi ci ha lavorato nelle
+  ultime tre edizioni».
+- **`docs/dominio-e-decisioni.md`:** la nota su D28.
+- **Fuori dal 5.5:** le colonne «Aree» e «Turni» del roster contano tutte
+  le edizioni, come prima. Per un veterano mostrano la Cucina e i turni
+  degli anni passati.
+
+*Test invertito* (`CrossEditionMembershipTest`):
+`test_bug_adr007_roster_forgets_last_years_volunteers` →
+`test_the_roster_keeps_last_years_volunteers`. Il veterano della Cucina
+2026 è nel roster 2027 del responsabile, con `veteran` vero, l'email
+mascherata e `contactHidden`. Il collega della Cucina 2027 ha `veteran`
+falso.
+
+*Test nuovi*
+- **`tests/Feature/Manage/RosterVeteransTest.php`, 5 test.** Il
+  responsabile gestisce la Cucina 2027, e ogni Cucina ha il reparto che le
+  darebbe il form.
+  - **Tre edizioni, per data.** Le edizioni 2022-2026 sono create fuori
+    ordine, quindi gli id non seguono le date. Ci sono anche due edizioni di
+    un'altra associazione, subito prima del 2027. Il roster ha esattamente:
+    il responsabile, chi lavora quest'anno (anche chi c'era nel 2026) e i
+    cuochi 2024-2026. Solo i cuochi sono veterani.
+  - **Le edizioni dopo e quelle senza date non sono precedenti:** il cuoco
+    del 2028 e quello dell'edizione da fissare non ci sono.
+  - **Conta il reparto, non il nome:** la Griglia 2026, con il reparto della
+    Cucina (come dopo una rinomina), porta il suo volontario. La seconda
+    Cucina 2026, che ha un reparto suo, non porta il suo.
+  - **Un'area senza reparto non ha veterani:** il Parcheggio 2027, gestito
+    e senza reparto, non porta chi ha lavorato nel Parcheggio 2026, né chi
+    ha lavorato nella Pesca.
+  - **«Mostra»:** il veterano del 2024 è mascherato nel roster, e
+    l'endpoint dà i suoi contatti in chiaro. Il cuoco del 2023 ha 404.
+- **`PeopleRoster.test.ts`:** la pill c'è solo sulle righe con `veteran`.
+
+Il test invertito e i 5 nuovi falliscono sul codice di prima (verificato).
+Il test sull'area senza reparto fallisce solo perché manca il campo
+`veteran`: il comportamento che protegge c'era già. Il Vitest fallisce sul
+componente di prima.
+
+*Verifiche (in locale)*
+- **Mutazioni: 16 su 16 uccise.** Quelle PHP su SQLite e su PostgreSQL,
+  quelle del frontend con Vitest:
+  - le edizioni: 4 o 2 invece di 3; quelle di ogni associazione; l'ordine
+    per id; le edizioni senza date per prime; tutte le altre edizioni,
+    comprese le successive; le prime tre invece delle ultime;
+  - le aree: di qualunque reparto; per nome invece che per reparto;
+  - `veteran`: sempre falso; vero anche per chi lavora quest'anno; vero per
+    chi gestisce un'area senza esserci iscritto;
+  - le query: «mostra» senza i veterani; il roster senza i veterani;
+  - la pill: sempre, o mai.
+
+  Nessuna mutazione tocca lo spareggio per id tra due edizioni con la
+  stessa data di inizio. Rende l'ordine deterministico anche su
+  PostgreSQL, ma toglierlo non cambia nulla che un test possa vedere.
+- Le suite: SQLite e PostgreSQL 1440 test, concorrenza 8, frontend 112.
+  Pint, ESLint e Prettier puliti; `npm run build` passa.
+
+*Completato quando*
+- **Il test bug è invertito e i contatti dei veterani sono mascherati:**
+  vedi sopra. La suite è verde in locale; in CI la annoto con il prossimo
+  step.
+- **Da fare (maintainer):** il deploy. Nessuna migrazione. In produzione i
+  veterani si vedono per le aree che hanno un reparto, cioè dopo il
+  backfill del 5.2.
+
+*Deviazioni dal piano*
+1. **«Le ultime 3 edizioni» sono le 3 prima di quella corrente,** in ordine
+   di data di inizio. Il piano e D28 non dicevano se contare anche quella
+   corrente. Contarla avrebbe lasciato solo 2 edizioni passate, perché chi
+   lavora quest'anno è già nel roster per le sue aree.
+2. **La pill «Edizioni passate»** e il campo `veteran`, che il piano non
+   chiedeva. Senza, il responsabile non distingue chi è già nei turni di
+   quest'anno da chi va richiamato, e richiamarlo è lo scopo del roster
+   dei veterani.
+3. **Sono veterani gli iscritti, non i responsabili delle edizioni
+   passate.** Il piano parla di volontari. Chi ha gestito il reparto
+   l'anno scorso ed è tornato a gestirlo è nel roster per il ruolo di
+   quest'anno.
+
+**Il piano originale**
+
 - *Cosa:* il roster del responsabile include i volontari del reparto delle
   ultime 3 edizioni, con i contatti mascherati (step 7).
 - *Test:* si inverte `…_roster_forgets_last_years_volunteers`; i contatti
@@ -5214,11 +5325,14 @@ sul componente di prima i due che premono «mostra».
   - la pagina: la risposta d'errore ignorata; la persona sbagliata.
 - Le suite: SQLite e PostgreSQL 1435 test, concorrenza 8, frontend 111.
   Pint, ESLint e Prettier puliti; `npm run build` passa.
+- **In CI**, sul commit `2df5d43` (annotato dal 5.5, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1435 test e gli 8 di
+  concorrenza; `:2df5d43…` è su GHCR.
 
 *Completato quando*
 - **Il test bug è invertito, `SharedPropsTest` controlla le chiavi esatte,
   `/people` resta in chiaro e `PeopleRoster.test.ts` è aggiornato:** vedi
-  sopra. La suite è verde in locale; in CI la annoto con il prossimo step.
+  sopra. La suite è verde in locale e in CI.
 - **Da fare (maintainer):** il deploy. Nessuna migrazione.
 
 *Deviazioni dal piano*

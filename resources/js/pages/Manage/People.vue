@@ -27,7 +27,10 @@ async function reveal(id: number): Promise<RosterContact> {
         <div class="flex h-full flex-1 flex-col gap-4 p-4">
             <div>
                 <h1 class="text-xl font-semibold">Volontari</h1>
-                <p class="text-sm text-muted-foreground">Chi lavora nelle aree che gestisci. Per creare turni e assegnare, usa "Gestione turni".</p>
+                <p class="text-sm text-muted-foreground">
+                    Chi lavora nelle aree che gestisci, e chi ci ha lavorato nelle ultime tre edizioni. Per creare turni e assegnare, usa "Gestione
+                    turni".
+                </p>
             </div>
             <PeopleRoster v-if="people.length" :people="people" :reveal="reveal" />
             <p v-else class="text-sm text-muted-foreground">Ancora nessuno nelle tue aree.</p>
