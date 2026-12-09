@@ -5765,10 +5765,12 @@ rotta.
   L'ho reso `timestamp`, come gli istanti delle migrazioni recenti
   (`registration_invites`, `heartbeats`). Poi ho ripetuto le suite e tutte
   le mutazioni PHP.
+- **In CI**, sul commit `578b925` (annotato dall'8.1, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1458 test e gli 8 di
+  concorrenza; `:578b925…` è su GHCR.
 
 *Completato quando*
-- **I test sono verdi:** vedi sopra. La suite è verde in locale; in CI la
-  annoto con il prossimo step.
+- **I test sono verdi:** vedi sopra. La suite è verde in locale e in CI.
 - **Da fare (maintainer):**
   - il deploy con la migrazione (`tenants`, tre colonne nuove e
     facoltative). Senza `LEGAL_SAAS` cambiano solo l'informativa, i link e
@@ -5846,8 +5848,172 @@ rotta.
 - *Condizione per il primo tenant esterno* (non per lo step): i documenti
   firmati e la produzione su una VPS in UE (8.1).
 
-**8.1 — Trasloco della produzione sulla VPS UE** · Dipende da: S.3, 2.2b, 2.3 ·
-Decisione: D38 · Stima: 0,5 giorni più le operazioni
+**8.1 — Trasloco della produzione sulla VPS UE ✔ fatto (9/12/2026, il
+trasloco da fare)** · Dipende da: S.3, 2.2b, 2.3 · Decisione: D38 · Stima:
+0,5 giorni più le operazioni
+
+**Esito.**
+- **La procedura.** `DEPLOY.md` ha una sezione «Moving to a new server»:
+  prima del giorno, il giorno, le verifiche, come tornare indietro e il
+  dopo. Stesso dominio e stesso `.env`. L'ultimo backup si ripristina prima
+  che parta qualunque cosa. Il record DNS è «DNS only». Poi `deploy.sh`
+  avvia lo sha che girava a casa.
+- **La prova.** `scripts/smoke/move.sh`, nel job `image-smoke`, fa il
+  trasloco tra due installazioni con i comandi di `DEPLOY.md`:
+  - una volontaria entrata con un link magico resta dentro con il solo
+    cookie remember;
+  - una push raggiunge l'iscrizione che aveva fatto prima del trasloco.
+
+  Le controprove mostrano che cosa farebbero una `APP_KEY` o una coppia
+  VAPID rigenerate.
+- **Un errore in `DEPLOY.md`.** Il primo deploy diceva di generare le chiavi
+  VAPID con `webpush:vapid`. Senza `--show` il comando non le stampa: cerca
+  di scriverle in un `.env` che nel container non c'è, e fallisce.
+- **Il trasloco vero resta da fare (maintainer).**
+- **Test.** Il codice dell'app non cambia: le suite restano quelle (1458
+  PHP, 8 di concorrenza, 120 Vitest). Lo smoke nuovo ha 22 controlli.
+
+*Codice*
+- **`scripts/smoke/move.sh`**, con `lib.sh` come gli altri smoke.
+  - **Il vecchio server.** Gira su una copia dell'immagine sotto test, in un
+    repository suo e con un'etichetta sua, come in `deploy-rollback.sh`:
+    `deploy.sh` toglie le altre immagini del suo repository, e la pulizia
+    toglie la copia senza toccare `SMOKE_IMAGE`. Si installa con
+    `deploy.sh`.
+  - **I dati:**
+    - una volontaria con il solo telefono e un link magico;
+    - un evento con il servizio fra un mese, perché `deploy:allowed` lasci
+      passare;
+    - un allegato, con il suo file.
+  - **Il telefono** è `curl` nel container dell'app, con un cookie jar. La
+    volontaria apre il link e poi `/me`. Si iscrive alle push con il POST
+    del browser, token CSRF compreso, e una chiave P-256 vera.
+  - **Il trasloco:**
+    - dal jar resta solo il cookie remember, come dopo una sessione
+      scaduta;
+    - app, worker e scheduler si fermano, e l'ultimo backup si fa con il
+      comando di `DEPLOY.md`;
+    - `compose down -v` toglie i volumi: restano lo stesso `.env` e la
+      cartella dei backup;
+    - poi il ripristino di «On a new machine», riga per riga: database,
+      file, `attachments:orphans` e `deploy.sh` con lo stesso sha.
+  - **I controlli dopo il trasloco:**
+    - il cookie remember apre `/me` (200);
+    - l'allegato è tornato;
+    - la notifica di prova, mandata dal worker, arriva al servizio push, che
+      la accetta.
+  - **Le controprove:**
+    - con una `APP_KEY` nuova lo stesso cookie finisce al login (302);
+    - con la vecchia chiave in `APP_PREVIOUS_KEYS` riapre la pagina;
+    - con una coppia VAPID nuova il servizio push rifiuta la notifica.
+- **`scripts/smoke/push-service.php`** fa le veci dei servizi push dei
+  browser (FCM, APNs, Mozilla). Gira con `php -S` in un container sulla rete
+  dello stack. Come quelli veri, accetta una push solo se la firma VAPID va
+  con la chiave dell'iscrizione:
+  - `k` è la chiave dell'iscrizione;
+  - la firma ES256 del JWT si verifica con quella chiave;
+  - `aud` è la sua origine;
+  - `exp` non è passato.
+
+  Risponde 201, oppure 401 o 403, e scrive una riga per push.
+- **CI:** il passo «Move to a new server», dopo «Backup and restore».
+- **`DEPLOY.md`:**
+  - la sezione nuova;
+  - «On a new machine» riscritta: `up -d --wait db`, file ripristinati con
+    un container usa e getta prima dell'avvio, `attachments:orphans`, e
+    `deploy.sh` al posto di `migrate` e `up -d`;
+  - `--show` nel primo deploy;
+  - un rimando dal self-hosting a casa.
+- **Il resto:**
+  - `.env.docker.example`: `APP_PREVIOUS_KEYS=` con il suo commento, e
+    `--show`;
+  - `CLAUDE.md`: `move.sh` tra gli smoke;
+  - D38: lo stato e la procedura.
+
+*Prima del cambio*
+- Il comando del vecchio `DEPLOY.md`, `docker compose run --rm app php
+  artisan webpush:vapid`, sull'immagine `:578b925…` fallisce con
+  `file_get_contents(/app/.env): Failed to open stream`. Con `--show`
+  stampa le due chiavi (verificato).
+- `move.sh` è nuovo: non c'è un test da invertire.
+
+*Verifiche (in locale)*
+- **Docker in locale.** `service docker start` fallisce nella sandbox; il
+  demone parte lanciando `dockerd` a mano. `docker build` invece fallisce:
+  dentro la build Composer non verifica il TLS attraverso il proxy della
+  sandbox, e la verifica non la spengo. Gli smoke girano quindi
+  sull'immagine che la CI ha pubblicato per lo step 8,
+  `ghcr.io/antoniomuzzolini/sagra:578b925…`. Il codice dell'app è lo
+  stesso: l'8.1 cambia script e documenti.
+- **Gli smoke:** tutti e cinque verdi. `boot.sh` 17 controlli,
+  `storage-persistence.sh` 4, `backup-restore.sh` 22, `move.sh` 22,
+  `deploy-rollback.sh` 38. Dopo ogni run non resta niente: né container
+  (nemmeno quello del servizio push, avviato con `compose run`), né reti,
+  né volumi, né immagini.
+- **Un errore mio, al secondo giro.** Il servizio push confrontava `aud` con
+  l'host e la porta. `web-push` invece la costruisce senza porta
+  (`schema://host`): i servizi veri stanno sulla 443. Un fallimento,
+  corretto. La firma si verificava già.
+- **Il servizio push da solo:** sei casi, con le intestazioni fatte dalla
+  libreria dell'app (`minishlink/web-push`). Risponde:
+  - 201 con la chiave giusta;
+  - 403 con un'altra coppia;
+  - 403 con la chiave pubblica giusta e la privata di un'altra coppia
+    (la firma);
+  - 403 con un'altra audience, e con un JWT scaduto;
+  - 401 senza intestazione.
+- **Mutazioni: 7 su 7 uccise.**
+  - Dello smoke, ciascuna con il suo controllo rosso:
+    - i file non ripristinati: `attachments:orphans` e l'allegato;
+    - una `APP_KEY` nuova sul nuovo server, come al primo deploy: il cookie
+      remember;
+    - una coppia VAPID nuova sul nuovo server: la push.
+  - Del servizio push, sui sei casi: senza il confronto della chiave passa
+    l'altra coppia; senza la verifica della firma passa la privata
+    sbagliata; senza la scadenza passa il JWT scaduto. L'audience l'ha già
+    provata il mio errore.
+- **Le suite:** SQLite e PostgreSQL 1458 test, concorrenza 8, frontend 120.
+  Pint, ESLint e Prettier puliti; `npm run build` passa; `shellcheck -x
+  move.sh` pulito.
+
+*Completato quando*
+- **Una sessione remember aperta prima del trasloco resta valida** e **una
+  push raggiunge un'iscrizione esistente:** provati dallo smoke, in locale;
+  in CI li annoto con il prossimo step. Sul trasloco vero sono le verifiche
+  del telefono, nella sezione di `DEPLOY.md`.
+- **Da fare (maintainer):**
+  - il trasloco, seguendo `DEPLOY.md`;
+  - gli script di S.3 verdi sulla VPS, con l'immagine di produzione (il
+    comando è nella sezione);
+  - il tunnel domestico spento, e i dati del PC di casa cancellati dopo una
+    settimana;
+  - il fornitore del server nell'allegato B di `accordo-trattamento.md` e
+    nel registro dei trattamenti. Se le associazioni hanno già accettato
+    l'accordo, il preavviso di 30 giorni (§5 dell'accordo).
+
+*Deviazioni dal piano*
+1. **Uno smoke nuovo, `move.sh`.** Il piano chiedeva la sezione di
+   `DEPLOY.md`. I criteri però si verificano solo sul trasloco vero, che si
+   fa una volta: lo smoke li prova in CI a ogni commit, e la procedura non
+   può rompersi in silenzio.
+2. **«On a new machine» cambia ordine.** I file si ripristinano prima
+   dell'avvio, con un container usa e getta, e si avvia con `deploy.sh`.
+   Prima l'app partiva senza allegati, che arrivavano dopo; con il DNS già
+   sulla VPS i volontari l'avrebbero vista così. `deploy.sh` in più chiede
+   `deploy:allowed` e controlla `/up` e `/login`. E `up -d --wait db`
+   aspetta il database, che `up -d db` non aspettava prima di `pg_restore`.
+3. **`--show` nel primo deploy e in `.env.docker.example`.** Non era nel
+   piano: l'errore è venuto fuori scrivendo la procedura.
+4. **`APP_PREVIOUS_KEYS` in `.env.docker.example`**, vuota e commentata, per
+   chi deve cambiare `APP_KEY`.
+5. **«DNS only» e Cloudflare.** Il piano diceva «cambia solo il DNS». La
+   sezione chiede il record non proxato: con il proxy Cloudflare
+   decifrerebbe ogni richiesta, e sarebbe un sub-responsabile in più.
+6. **Gli smoke locali girano sull'immagine pubblicata di `578b925`**, non su
+   una costruita da questo commit (vedi sopra). In CI girano sull'immagine
+   del commit.
+
+**Il piano originale**
 
 Serve solo se oggi la produzione gira sul PC di casa.
 

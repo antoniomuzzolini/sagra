@@ -202,6 +202,9 @@ jobs:
       - name: Backup and restore
         run: scripts/smoke/backup-restore.sh
 
+      - name: Move to a new server (remember cookie, push, attachments)
+        run: scripts/smoke/move.sh
+
       - name: Deploy by tag, and roll back by itself
         run: scripts/smoke/deploy-rollback.sh
 

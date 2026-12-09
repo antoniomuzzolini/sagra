@@ -34,8 +34,11 @@ needs (the first command downloads the image):
 docker compose run --rm app php artisan key:generate --show   # paste into APP_KEY
 
 # Web push (VAPID) keys — copy both into VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY
-docker compose run --rm app php artisan webpush:vapid
+docker compose run --rm app php artisan webpush:vapid --show
 ```
+
+Generate them only here, once: moving to another server keeps both (see
+[Moving to a new server](#moving-to-a-new-server)).
 
 Set `APP_DOMAIN` to your domain (Caddy then provisions HTTPS automatically).
 Set `BACKUP_DIR` to a disk other than the server's and create the
@@ -132,7 +135,7 @@ with nothing opened on the router.
 
 Reachability aside, the setup is identical to a VPS. Keep in mind a home box
 depends on your power and internet staying up — for the days of the event a
-VPS is more dependable.
+VPS is more dependable (see [Moving to a new server](#moving-to-a-new-server)).
 
 ### Just trying it out, with no domain (quick tunnel)
 
@@ -512,25 +515,158 @@ docker compose exec app php artisan attachments:orphans
 
 Delete `../storage-restore.tar.gz` afterwards.
 
-**On a new machine** (e.g. moving to a VPS): bring the checkout, the same
-`.env` (same `APP_KEY` and VAPID keys) and the backup folder. Prepare
+**On a new machine** (e.g. moving to a VPS, see
+[Moving to a new server](#moving-to-a-new-server)): bring the checkout, the
+same `.env` (same `APP_KEY` and VAPID keys) and the backup folder. Prepare
 `BACKUP_DIR` with its `.fieste-backups` file and put the backup folder in it.
-Restore the database before anything else starts, with a one-off container
-(the service itself would first take a backup of the empty database, and
-delete a folder older than `BACKUP_KEEP_DAYS`):
+Restore the database and the files before anything else starts, with one-off
+containers (the backup service would first take a backup of the empty
+database, and delete a folder older than `BACKUP_KEEP_DAYS`):
 
 ```bash
-docker compose up -d db
+docker compose up -d --wait db
 docker compose run --rm --no-deps --entrypoint sh backup -ec '
   cd /backups/sagra-YYYYMMDD-HHMMSS
   sha256sum -c SHA256SUMS
   pg_restore --exit-on-error --no-owner --dbname="$PGDATABASE" db.dump
 '
-docker compose run --rm app php artisan migrate --force   # a backup older than the release
-docker compose up -d
+docker compose run --rm --no-deps -T --entrypoint cat backup /backups/sagra-YYYYMMDD-HHMMSS/storage.tar.gz |
+  docker compose run --rm --no-deps -T --entrypoint sh app -ec 'tar -xzf - -C /app/storage/app; chown -R www-data:www-data /app/storage/app'
+docker compose run --rm app php artisan attachments:orphans
+scripts/deploy.sh "$(sed -n 's/^SAGRA_TAG=//p' .env)"
 ```
 
-Then restore the uploaded files as above.
+`deploy.sh` runs the commit pinned in `.env`, the one the backup comes
+from: it migrates a backup older than the release, then starts everything.
+During a service phase it refuses: a restore that can't wait takes
+`--force`. `scripts/smoke/move.sh` runs these very commands.
+
+## Moving to a new server
+
+From the home box (Cloudflare Tunnel) to a VPS, or from one VPS to another:
+same domain, same `.env`, the last backup. Only the DNS changes.
+
+**Copy `APP_KEY` and the VAPID keys, never regenerate them** (unlike in
+[First deploy](#first-deploy)). Volunteers have no password: a magic link
+leaves a remember cookie on their phone, sealed with `APP_KEY`, and their
+browser subscribed to notifications with the VAPID public key.
+
+- A new `APP_KEY` signs every volunteer out: each of them needs a new link.
+- A new VAPID pair kills every subscription: each phone has to turn
+  notifications on again.
+
+If `APP_KEY` must change all the same (it leaked), put the old one in
+`APP_PREVIOUS_KEYS` (comma-separated if more), and leave it there for a
+year, as long as a remember cookie lasts: cookies sealed with it still open.
+
+`scripts/smoke/move.sh` rehearses the move in CI: a volunteer's remember
+cookie and push subscription from before the move, a backup, empty volumes,
+the restore below. It also checks what a regenerated `APP_KEY` or VAPID pair
+would do.
+
+**Before the day**
+
+1. Pick a day well away from the associations' service phases. On the old
+   server, `docker compose run --rm app php artisan deploy:allowed` must
+   allow it (`deploy.sh` asks the same on the new one).
+2. Prepare the VPS as in [Prerequisites](#prerequisites) and
+   [First deploy](#first-deploy), up to `.env` and no further: copy the old
+   `.env` **as it is**, then change only these lines:
+   - `APP_DOMAIN=your-domain`: Caddy gets the HTTPS certificate itself;
+   - `TRUSTED_PROXIES=` and `CLOUDFLARE_TUNNEL_TOKEN=` empty, and no
+     `COMPOSE_PROFILES=tunnel`: there is no proxy in front any more;
+   - `BACKUP_DIR`: the VPS's backup disk, with its `.fieste-backups` file
+     (see [Backups](#backups)).
+
+   `APP_URL`, `APP_KEY`, `VAPID_*` and `SAGRA_TAG` stay as they are.
+3. Run the image smoke scripts on the VPS, with the image production runs.
+   They use their own Compose projects, and remove everything they create:
+
+   ```bash
+   docker pull ghcr.io/antoniomuzzolini/sagra:<SAGRA_TAG>
+   export SMOKE_IMAGE=ghcr.io/antoniomuzzolini/sagra:<SAGRA_TAG>
+   for s in boot storage-persistence backup-restore move deploy-rollback; do
+     scripts/smoke/$s.sh || break
+   done
+   ```
+
+4. Get the two checks of the day ready, on your phone:
+   - a volunteer session: add a test volunteer in Volontari, create their
+     link, and open it in a browser where you aren't signed in as organizer;
+   - notifications: in Impostazioni organizzazione, turn them on and send a
+     test one ("Invia notifica di prova"); it must arrive.
+5. A day ahead, lower the TTL of the domain's DNS record to 5 minutes, if it
+   is longer. A record proxied by Cloudflare already has 5 minutes.
+
+**On the day**
+
+1. On the old server, stop what writes and take the last backup. From here
+   on the site is down until the VPS answers:
+
+   ```bash
+   docker compose stop app worker scheduler
+   docker compose exec backup sh /opt/backup/backup.sh
+   ```
+
+2. Copy the newest backup folder (`sagra-YYYYMMDD-HHMMSS`) into the VPS's
+   `BACKUP_DIR`, over SSH (`scp -r` or `rsync`; the folder belongs to root
+   unless `BACKUP_UID` is set). It holds personal data: never send it
+   through a chat or a shared link.
+3. On the VPS, restore the database and the files as in
+   [On a new machine](#restore), up to `attachments:orphans`. Don't run
+   `deploy.sh` yet.
+4. Point the domain at the VPS. In Cloudflare, remove the tunnel's public
+   hostname, delete its `CNAME` record (`….cfargotunnel.com`) if it is still
+   among the DNS records, and add an `A` record with the VPS's IP, set to
+   **DNS only** (grey cloud). Caddy then gets its own
+   certificate and sees the volunteers' IPs. Proxied (orange cloud),
+   Cloudflare would decrypt every request: it would be one more
+   sub-processor (annex B of the data processing agreement), and
+   `TRUSTED_PROXIES` would have to list its addresses. Check:
+   `dig +short your-domain` answers the VPS's IP.
+5. Start the commit that ran on the old server:
+
+   ```bash
+   scripts/deploy.sh "$(sed -n 's/^SAGRA_TAG=//p' .env)"
+   ```
+
+   Caddy asks for the certificate as it starts: ports 80 and 443 must be
+   open, and the DNS already pointing at the VPS. Otherwise Let's Encrypt
+   fails and Caddy retries after longer and longer pauses: once the DNS is
+   right, `docker compose restart app` tries again at once.
+
+**Check**
+
+- `curl -fsS https://your-domain/up` answers, with a valid certificate.
+- The volunteer session on your phone opens without a new link.
+- "Invia notifica di prova" in Impostazioni organizzazione reaches the phone
+  that subscribed before the move.
+- `/health?token=…` answers `ok` (see [Monitoring](#monitoring)); the
+  external monitor needs no change, the URL is the same.
+- `docker compose exec backup sh /opt/backup/backup.sh` logs `backup: OK`.
+- `docker compose exec app php artisan fieste:test-alert` mails you. Some
+  providers block outgoing mail ports on new servers: ask yours to open the
+  one your mailer uses.
+
+If something is wrong and nobody has used the VPS yet, go back: point the
+DNS at the tunnel again and run `docker compose up -d` on the old server,
+whose data hasn't changed. Once volunteers have used the VPS, go back only
+with a backup taken there.
+
+**After**
+
+- Turn the tunnel off: `docker compose --profile tunnel down` on the old
+  server, then delete the tunnel in the Cloudflare Zero Trust dashboard
+  (its token stops working).
+- Keep the old server's data for a week, in case you have to go back. Then
+  delete it, as it holds personal data: `docker compose down -v` (the
+  `pgdata` and `app_storage` volumes), the backups on its disk, and the
+  copies of the old `.env`.
+- Write the server's provider and where it is in annex B of
+  `resources/legal/accordo-trattamento.md` and in
+  `docs/legale/registro-dei-trattamenti.md`. If associations have already
+  accepted the agreement (`LEGAL_SAAS=true`), a new provider is a new
+  sub-processor: tell them 30 days ahead (section 5 of the agreement).
 
 ## Monitoring
 
