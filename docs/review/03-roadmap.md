@@ -4339,6 +4339,9 @@ quest'ordine:
   microtask, quindi l'opzione non serviva: l'ho tolta.
 - **Le suite:** SQLite e PostgreSQL 1476 test, concorrenza 9, frontend 125.
   Pint, ESLint e Prettier puliti; `npm run build` passa.
+- **In CI**, sul commit `4c01e32` (annotato dal 4.3, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1476 test e i 9 di
+  concorrenza, compreso quello nuovo; `:4c01e32…` è su GHCR.
 
 *Completato quando*
 - **Stesso UUID due volte → un solo ordine, su entrambi i motori:**
@@ -4349,7 +4352,7 @@ quest'ordine:
 - **Ordine senza UUID ancora accettato:** il test dello 0.10, invariato.
 - **4 processi × gli stessi 25 `client_uuid` → 25 ordini, nessun 500, le
   righe di un solo invio:** `OrderIdempotencyRaceTest`.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):** il deploy, fuori dalle fasi di servizio. La
   migrazione è additiva e non ha dati da riempire.
 
@@ -4427,8 +4430,183 @@ D29 (⚠ conferma prima di iniziare) · Stima: 1 giorno
   - un evento con ordini 1..N creati prima della migrazione → la vendita
     successiva ha numero N+1; un evento senza ordini parte da 1.
 
-**4.3 — Risposta leggera e sessione scaduta** · Dipende da: 4.1, 0.12 ·
-Stima: 1 giorno
+**4.3 — Risposta leggera e sessione scaduta ✔ fatto (10/12/2026, la prova in
+staging da fare)** · Dipende da: 4.1, 0.12 · Stima: 1 giorno
+
+**Esito.**
+- **Dopo una vendita tornano solo gli ordini.** La cassa chiede `orders` e il
+  server calcola solo quelli: 13 query, con 1 cassa come con 10. Prima ne
+  servivano 20 con una cassa e 38 con dieci. Anche la pagina intera non
+  cresce più con le casse: 30 query con 1 e con 10, prima 30 e 48.
+- **Una sessione scaduta non ferma più la vendita.** Al 419 la cassa non
+  mostra il modale: tiene il carrello e il suo id in `localStorage`, ricarica
+  la pagina e lo rimanda. L'ordine è uno solo, grazie all'id del 4.1.
+  - Se la sessione nuova ha perso la cassa scelta, prima la riseleziona.
+  - Se per entrare serve di nuovo la password, la vendita parte appena si
+    torna in cassa.
+- **Una vendita rifiutata non svuota più il carrello, e dice perché.**
+  Nel browser, sul codice di prima, il carrello spariva senza messaggio
+  (vedi le deviazioni).
+- **Test.** 5 PHP nuovi e 14 Vitest. Le suite: SQLite e PostgreSQL 1481
+  test, concorrenza 9, frontend 139.
+
+*Codice*
+- **`OrderController::index`:**
+  - le prop sono closure: Inertia calcola solo quelle che la richiesta
+    chiede. Evento, casse e cassa corrente restano calcolati prima, perché
+    servono agli ordini (una query per le casse);
+  - `tillRows()`: i menu di tutte le casse in una query (eager load), e le
+    aree del responsabile lette una volta (`managedAreaIds()`), non una
+    `managesArea()` per cassa;
+  - `sellable()` e `orderRows()` raccolgono il resto, com'era. Il controllo
+    sul pagamento resta uno per cassa, non per ordine.
+- **`RegisterOrder`:** un messaggio italiano per un prodotto spento o tolto
+  dal menù della cassa mentre si vendeva.
+- **`resources/js/lib/pendingSale.ts`:**
+  - `savePendingSale()` scrive evento, cassa, id, righe e ora;
+  - `takePendingSale()` la legge e la toglie in ogni caso, così parte al più
+    una volta. La restituisce solo se è dello stesso evento, intera e di
+    meno di 10 minuti;
+  - `reloadPage()` è separata per poterla sostituire nei test;
+  - ogni accesso allo storage è in un try/catch: in navigazione privata, o
+    a storage pieno, può lanciare.
+- **`Cassa.vue`:**
+  - `checkout` con `only: ['orders']` e `preserveState: true`;
+  - l'errore della vendita sotto «Incassa»;
+  - per la durata della vendita un listener `invalid`: su un 419 annulla il
+    modale, salva la vendita e ricarica la pagina. Le altre risposte che non
+    sono di Inertia (un 500) restano a Inertia;
+  - al montaggio, la vendita in sospeso rimette carrello e id prima del
+    `watch`, che così non li rinnova. Poi parte: subito se la cassa è la
+    stessa, dopo averla riselezionata se la sessione nuova l'ha persa. Se
+    la cassa nel frattempo è stata eliminata, il carrello torna ma non
+    parte.
+
+*Prima del cambio*
+- I test «prima del cambio» del blocco, scritti con il 4.1, passano senza
+  modifiche.
+- **Nel browser, sul codice di prima** (Chromium, `php artisan serve` su un
+  database di prova):
+  - un prodotto spento mentre era nel carrello: «Incassa» svuota il
+    carrello, nessun messaggio, nessun ordine;
+  - la sessione scaduta (la sua riga cancellata da `sessions`): «Incassa»
+    apre il modale con la pagina del 419, nessun ordine.
+
+*Test nuovi*
+- **`CassaReloadTest`** (4), come responsabile, con gli header di Inertia
+  per il ricaricamento parziale di `orders`:
+  - le prop sono esattamente `[errors, orders]`, e nessuna query legge
+    prodotti, menu o aree;
+  - le query sono le stesse con 1 e con 10 casse, e meno della pagina
+    intera;
+  - le query sono le stesse con 3 e con 30 ordini;
+  - la pagina intera costa lo stesso con 1 e con 10 casse, e ha ancora i
+    menu e chi configura ogni cassa.
+- **`CassaTest`:** un prodotto spento, in un evento senza casse, e uno
+  attivo ma fuori dal menù della cassa sono rifiutati con il messaggio
+  italiano.
+- **Vitest, `Cassa.test.ts`** (9):
+  - `checkout` con `only: ['orders']` e `preserveState: true`;
+  - una vendita rifiutata mostra il motivo, tiene il carrello, e il motivo
+    sparisce al nuovo tentativo;
+  - sessione scaduta: dopo un 419 simulato carrello e UUID sono in
+    `localStorage`, il modale è annullato e la pagina ricaricata; la pagina
+    nuova rimanda la vendita con lo stesso UUID;
+  - un 500 resta a Inertia; il listener si toglie a vendita finita; si
+    ricarica anche se lo storage lancia;
+  - la cassa persa si riseleziona e poi la vendita parte; con la cassa
+    eliminata il carrello torna e non parte; la vendita di un altro evento
+    resta fuori.
+- **Vitest, `pendingSale.test.ts`** (5): una volta sola; i 10 minuti, e
+  niente vendite «dal futuro»; un altro evento; ciò che non è una vendita
+  intera; lo storage che lancia.
+- **Sul codice di prima** falliscono 3 dei 4 test di `CassaReloadTest`
+  (passa quello sui 30 ordini, che protegge il controllo per cassa del
+  codice di prima), il test del messaggio e 7 dei 9 Vitest della cassa
+  (passano i due che chiedono di non intervenire: il 500 e il listener
+  tolto). Verificato.
+
+*Verifiche (in locale)*
+- **Nel browser, sul codice nuovo**, con la sessione scaduta simulata:
+  - con il cookie remember: un ordine, nessun modale, il carrello vuoto;
+  - con la seconda cassa scelta: l'ordine è della seconda cassa, e la
+    pagina torna su quella;
+  - senza cookie remember: il 419 porta al login con la vendita salvata;
+    dopo il login si torna in cassa e parte un ordine solo;
+  - un prodotto spento: il carrello resta, con il messaggio;
+  - dopo una vendita la GET che segue risponde con le sole `errors` e
+    `orders`.
+- **Mutazioni: 31 su 31 uccise**, le PHP su SQLite e PostgreSQL:
+  - `tills`, `listino`, `areas` o `products` calcolate anche nel
+    ricaricamento parziale: il test che non vuole letture di prodotti, menu
+    o aree;
+  - il menu letto cassa per cassa, le aree del responsabile lette cassa per
+    cassa, o i menu senza eager load: la pagina intera con 10 casse;
+  - la cache del pagamento per valore: i 30 ordini;
+  - senza uno dei due messaggi italiani: il test del messaggio. Per
+    `exists` ho dovuto riscriverlo: con una cassa, un prodotto spento esce
+    anche dalla regola `in`, e il messaggio arrivava comunque. Ora la prima
+    vendita è in un evento senza casse;
+  - nel frontend (21):
+    - in `Cassa.vue`: senza `only`, senza `preserveState`, senza
+      `onError`, l'errore non azzerato, senza `preventDefault`, ogni stato
+      al posto del solo 419, la vendita non salvata, nessun ricaricamento,
+      il listener mai tolto, carrello o id non rimessi, nessun invio
+      automatico, la cassa non riselezionata o riselezionata senza
+      `preserveState`, una cassa eliminata riselezionata comunque;
+    - in `pendingSale.ts`: senza i 10 minuti, le vendite «dal futuro», un
+      evento qualunque, la vendita lasciata nello storage, un carrello
+      vuoto accettato, `setItem` senza try/catch.
+- **Due errori miei**, presi prima del commit:
+  - nel refactor la cache del controllo sul pagamento era finita in una
+    arrow function, che cattura per valore: una query per ordine. L'ha
+    mostrato il confronto delle query, e ora lo copre il test dei 30
+    ordini;
+  - senza evento le casse erano un `collect()` semplice, senza `load()`:
+    500 per un organizzatore senza eventi. L'ha preso la matrice degli
+    accessi (`GET cassa · stranger`).
+- **Le suite:** SQLite e PostgreSQL 1481 test, concorrenza 9, frontend
+  139. Pint, ESLint e Prettier puliti; `npm run build` passa.
+
+*Completato quando*
+- **«Incassa» dopo una sessione scaduta produce un solo ordine e nessun
+  modale:** provato in locale nel browser, cancellando la riga della
+  sessione, che per Laravel equivale alla sessione scaduta. Anche con due
+  casse e senza cookie remember.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):** la prova in staging con `SESSION_LIFETIME=1` e
+  «Incassa» dopo due minuti; il deploy.
+
+*Deviazioni dal piano*
+1. **`preserveState: true` sulla vendita.** Inertia 2 rimonta la pagina a
+   ogni risposta, se non glielo si chiede. Nel browser una vendita
+   rifiutata svuotava il carrello, e l'id del 4.1 serviva solo per le
+   risposte perse in rete. Ora il carrello resta.
+2. **L'errore della vendita si vede.** La cassa non mostrava nessun errore
+   della vendita, e il locale è `en` senza file di lingua: un prodotto
+   spento avrebbe detto «The selected items.1.product_id is invalid.». C'è
+   un messaggio italiano in `RegisterOrder`, e la cassa mostra il primo
+   errore sotto «Incassa».
+3. **La cassa riselezionata.** La sessione nuova torna alla prima cassa
+   dell'evento. Con due casse, la vendita rimandata sarebbe finita alla
+   cassa sbagliata, o rifiutata dal suo menù. Prima di rimandarla la pagina
+   riseleziona la cassa salvata.
+4. **I limiti della vendita salvata:** dello stesso evento, di meno di 10
+   minuti, letta una volta sola. Oltre, il cliente se n'è andato o la
+   vendita è stata battuta di nuovo, e rimandarla farebbe un doppio.
+5. **Il ricaricamento è completo,** non un `router.reload()` di Inertia: è
+   l'unica strada che copre anche il login di nuovo. Laravel ricorda
+   `/cassa` e ci torna dopo il login.
+6. **Tre test in più:** la pagina intera con 1 e con 10 casse (i menu senza
+   una query per cassa), i 30 ordini, e nessuna lettura di prodotti, menu o
+   aree nel ricaricamento parziale. Senza quest'ultimo, una sola prop
+   tornata eager non cambierebbe il conteggio tra 1 e 10 casse.
+7. **Solo la vendita.** Gli altri pulsanti della pagina (pagato, scelta
+   della cassa, listino) mostrano ancora il modale su un 419: non perdono
+   niente, e basta ricaricare.
+
+**Il piano originale**
+
 - *Cosa:*
   - dopo una vendita si ricaricano solo `orders` (`only: ['orders']`), e le
     props di `index` diventano closure, così un ricaricamento parziale non le

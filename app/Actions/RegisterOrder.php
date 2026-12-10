@@ -72,6 +72,9 @@ final class RegisterOrder
             'notes' => ['nullable', 'string', 'max:1000'],
         ], [
             'items.required' => 'Aggiungi almeno un prodotto.',
+            // Switched off, or taken off this till's menu, while it sold.
+            'items.*.product_id.exists' => 'Un prodotto del carrello non è più in vendita a questa cassa: toglilo e riprova.',
+            'items.*.product_id.in' => 'Un prodotto del carrello non è più in vendita a questa cassa: toglilo e riprova.',
         ])->validate();
 
         return DB::transaction(function () use ($actor, $event, $till, $data, $uuid) {

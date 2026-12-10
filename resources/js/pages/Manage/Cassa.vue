@@ -5,11 +5,12 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AppLayout from '@/layouts/AppLayout.vue';
+import { reloadPage, savePendingSale, takePendingSale } from '@/lib/pendingSale';
 import { uuid } from '@/lib/uuid';
 import { type BreadcrumbItem } from '@/types';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import { Minus, Pencil, Plus, Trash2 } from 'lucide-vue-next';
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 
 interface SubAreaOpt {
     id: number;
@@ -82,14 +83,18 @@ interface Line {
     price: number;
     quantity: number;
 }
-const cart = ref<Line[]>([]);
+// A sale the expired session refused before the reload (step 4.3): its
+// cart and its id come back, and it's sent again once the page is up.
+const pending = takePendingSale<Line>(props.event?.id);
+
+const cart = ref<Line[]>(pending?.cart ?? []);
 const cartTotal = computed(() => cart.value.reduce((s, l) => s + l.price * l.quantity, 0));
 
 // The cart's id, sent with the sale (step 4.1): tapping "Incassa" again
 // after an error sends the same one, so a sale that did go through comes
 // back as the same order. Any change to the cart makes it a new cart, with
 // a new id: lines added after a lost answer are never dropped.
-let cartId = uuid();
+let cartId = pending?.cartId ?? uuid();
 watch(cart, () => (cartId = uuid()), { deep: true });
 
 function addToCart(p: ProductRow) {
@@ -102,19 +107,53 @@ function dec(line: Line) {
     if (line.quantity <= 0) cart.value = cart.value.filter((l) => l !== line);
 }
 const checkingOut = ref(false);
+const saleError = ref<string | null>(null);
 function checkout() {
     if (!cart.value.length) return;
     checkingOut.value = true;
+    saleError.value = null;
+    // An expired session answers 419 with an HTML page, which Inertia would
+    // show in a modal. Instead the sale is kept and the page reloaded (a new
+    // session, a new CSRF cookie), and the new page sends it again.
+    const stopListening = router.on('invalid', (event) => {
+        if (event.detail.response.status !== 419) return;
+        event.preventDefault();
+        if (props.event) {
+            savePendingSale({ eventId: props.event.id, tillId: props.currentTillId, cartId, cart: cart.value, savedAt: Date.now() });
+        }
+        reloadPage();
+    });
     router.post(
         route('orders.store'),
         { items: cart.value.map((l) => ({ product_id: l.productId, quantity: l.quantity })), paid: true, client_uuid: cartId },
         {
+            // Only the orders change with a sale: the server computes nothing else.
+            only: ['orders'],
             preserveScroll: true,
+            // Without it Inertia remounts the page on every answer, and a
+            // refused sale would take the cart with it.
+            preserveState: true,
             onSuccess: () => (cart.value = []),
-            onFinish: () => (checkingOut.value = false),
+            onError: (errors) => (saleError.value = Object.values(errors)[0] ?? null),
+            onFinish: () => {
+                checkingOut.value = false;
+                stopListening();
+            },
         },
     );
 }
+
+onMounted(() => {
+    if (!pending) return;
+    if (pending.tillId === props.currentTillId) {
+        checkout();
+    } else if (props.tills.some((t) => t.id === pending.tillId)) {
+        // The new session starts from the event's first till: back to the one
+        // the sale was rung up at, then send it. A till deleted meanwhile
+        // leaves the cart on screen, to sell by hand.
+        router.post(route('tills.select'), { till_id: pending.tillId }, { preserveScroll: true, preserveState: true, onSuccess: () => checkout() });
+    }
+});
 
 function togglePaid(order: OrderRow) {
     router.put(route('orders.update', order.id), { paid: !order.paid }, { preserveScroll: true });
@@ -286,6 +325,7 @@ function deleteProduct(p: ProductRow) {
                             <span class="text-lg font-semibold">{{ euro(cartTotal) }}</span>
                         </div>
                         <Button :disabled="cart.length === 0 || checkingOut" @click="checkout">Incassa {{ euro(cartTotal) }}</Button>
+                        <InputError :message="saleError ?? undefined" />
                     </div>
                 </div>
             </template>

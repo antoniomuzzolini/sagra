@@ -1,3 +1,4 @@
+import { reloadPage } from '@/lib/pendingSale';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, nextTick, reactive } from 'vue';
@@ -10,13 +11,21 @@ import Cassa from './Cassa.vue';
  * @see docs/review/03-roadmap.md step 0.12
  */
 
-const router = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() }));
+const router = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn(), on: vi.fn() }));
+
+// What router.on registered, removed by the function it returns.
+type InvalidEvent = { detail: { response: { status: number } }; preventDefault: () => void };
+let listeners: { type: string; callback: (event: InvalidEvent) => void }[] = [];
 
 vi.mock('@inertiajs/vue3', () => ({
     Head: { render: () => null },
     router,
     useForm: (data: Record<string, unknown>) =>
         reactive({ ...data, errors: {}, processing: false, post: vi.fn(), put: vi.fn(), reset: vi.fn(), clearErrors: vi.fn() }),
+}));
+vi.mock('@/lib/pendingSale', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/lib/pendingSale')>()),
+    reloadPage: vi.fn(),
 }));
 vi.mock('@/layouts/AppLayout.vue', () => ({
     default: defineComponent({
@@ -43,7 +52,14 @@ const props = {
     listino: [],
 };
 
-type Options = { preserveScroll: boolean; onSuccess: () => void; onFinish: () => void };
+type Options = {
+    only?: string[];
+    preserveScroll: boolean;
+    preserveState?: boolean;
+    onSuccess: () => void;
+    onError: (errors: Record<string, string>) => void;
+    onFinish: () => void;
+};
 
 const tap = (wrapper: VueWrapper, name: string) =>
     wrapper
@@ -63,10 +79,20 @@ const lastPost = () => router.post.mock.calls.at(-1) as [string, unknown, Option
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+const sentId = () => (lastPost()[1] as { client_uuid: string }).client_uuid;
+
 describe('Cassa', () => {
     beforeEach(() => {
         vi.stubGlobal('route', (name: string) => name);
         Object.values(router).forEach((fn) => fn.mockClear());
+        vi.mocked(reloadPage).mockClear();
+        listeners = [];
+        router.on.mockImplementation((type: string, callback: (event: InvalidEvent) => void) => {
+            const listener = { type, callback };
+            listeners.push(listener);
+            return () => (listeners = listeners.filter((l) => l !== listener));
+        });
+        localStorage.clear();
     });
 
     afterEach(() => vi.unstubAllGlobals());
@@ -140,6 +166,17 @@ describe('Cassa', () => {
             expect(options.preserveScroll).toBe(true);
         });
 
+        // Step 4.3: a sale changes the orders, and only those come back.
+        it('reloads only the orders, and keeps the page as it is', async () => {
+            const wrapper = mount(Cassa, { props });
+            await tap(wrapper, 'Panino');
+
+            await checkoutButton(wrapper).trigger('click');
+
+            expect(lastPost()[2].only).toEqual(['orders']);
+            expect(lastPost()[2].preserveState).toBe(true);
+        });
+
         it('empties the cart once the sale is recorded', async () => {
             const wrapper = mount(Cassa, { props });
             await tap(wrapper, 'Panino');
@@ -167,12 +204,26 @@ describe('Cassa', () => {
             await checkoutButton(wrapper).trigger('click');
             expect(router.post).toHaveBeenCalledTimes(2);
         });
+
+        it('says why the sale was refused, keeps the cart, and clears the reason on the next try', async () => {
+            const wrapper = mount(Cassa, { props });
+            await tap(wrapper, 'Panino');
+            await checkoutButton(wrapper).trigger('click');
+
+            lastPost()[2].onError({ 'items.0.product_id': 'Un prodotto del carrello non è più in vendita a questa cassa: toglilo e riprova.' });
+            lastPost()[2].onFinish();
+            await nextTick();
+
+            expect(wrapper.text()).toContain('Un prodotto del carrello non è più in vendita a questa cassa');
+            expect(cartLines(wrapper)).toEqual(['Panino ×1']);
+
+            await checkoutButton(wrapper).trigger('click');
+            expect(wrapper.text()).not.toContain('non è più in vendita');
+        });
     });
 
     // Step 4.1: the server finds a sale sent again by the cart's id.
     describe('client_uuid', () => {
-        const sentId = () => (lastPost()[1] as { client_uuid: string }).client_uuid;
-
         it('is the same when the same cart is sent again after an error', async () => {
             const wrapper = mount(Cassa, { props });
             await tap(wrapper, 'Panino');
@@ -216,6 +267,144 @@ describe('Cassa', () => {
 
             expect(sentId()).not.toBe(first);
             expect((lastPost()[1] as { items: unknown[] }).items).toHaveLength(2);
+        });
+    });
+
+    // Step 4.3: an expired session answers 419. The sale is kept, the page
+    // reloaded, and the new page sends it again with the same id.
+    describe('expired session', () => {
+        const KEY = 'fieste.cassa.pendingSale';
+        const tills = [
+            { id: 7, name: 'Bar', areaId: null, canManage: false, productIds: [] },
+            { id: 8, name: 'Cucina', areaId: null, canManage: false, productIds: [] },
+        ];
+        const answer = (status: number) => {
+            const event = { detail: { response: { status } }, preventDefault: vi.fn() };
+            listeners.filter((l) => l.type === 'invalid').forEach((l) => l.callback(event));
+            return event;
+        };
+        const keep = (sale: Record<string, unknown>) =>
+            localStorage.setItem(
+                KEY,
+                JSON.stringify({
+                    eventId: 1,
+                    tillId: null,
+                    cartId: '0b6f2c1e-8a4d-4f3b-9c2a-1d5e7f9a0b3c',
+                    cart: [{ productId: 1, name: 'Panino', price: 3.5, quantity: 2 }],
+                    savedAt: Date.now(),
+                    ...sale,
+                }),
+            );
+
+        it('keeps cart and id across the reload, and the new page sends the sale again with the same id', async () => {
+            const first = mount(Cassa, { props });
+            await tap(first, 'Panino');
+            await tap(first, 'Birra');
+            await checkoutButton(first).trigger('click');
+            const id = sentId();
+
+            const event = answer(419);
+            lastPost()[2].onFinish();
+
+            expect(event.preventDefault).toHaveBeenCalled();
+            expect(reloadPage).toHaveBeenCalledTimes(1);
+            expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({
+                eventId: 1,
+                tillId: null,
+                cartId: id,
+                cart: [
+                    { productId: 1, name: 'Panino', price: 3.5, quantity: 1 },
+                    { productId: 2, name: 'Birra', price: 4, quantity: 1 },
+                ],
+            });
+            first.unmount();
+
+            const second = mount(Cassa, { props });
+            await nextTick();
+
+            expect(cartLines(second)).toEqual(['Panino ×1', 'Birra ×1']);
+            expect(router.post).toHaveBeenCalledTimes(2);
+            expect(lastPost()[0]).toBe('orders.store');
+            expect(sentId()).toBe(id);
+            expect(localStorage.getItem(KEY)).toBeNull();
+        });
+
+        it('leaves any other answer that is not a page to Inertia', async () => {
+            const wrapper = mount(Cassa, { props });
+            await tap(wrapper, 'Panino');
+            await checkoutButton(wrapper).trigger('click');
+
+            const event = answer(500);
+
+            expect(event.preventDefault).not.toHaveBeenCalled();
+            expect(reloadPage).not.toHaveBeenCalled();
+            expect(localStorage.getItem(KEY)).toBeNull();
+        });
+
+        it('stops listening once the sale is answered', async () => {
+            const wrapper = mount(Cassa, { props });
+            await tap(wrapper, 'Panino');
+            await checkoutButton(wrapper).trigger('click');
+            lastPost()[2].onSuccess();
+            lastPost()[2].onFinish();
+
+            answer(419);
+
+            expect(reloadPage).not.toHaveBeenCalled();
+            expect(listeners).toEqual([]);
+        });
+
+        it('reloads all the same when the browser keeps nothing', async () => {
+            const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+                throw new Error('QuotaExceededError');
+            });
+            const wrapper = mount(Cassa, { props });
+            await tap(wrapper, 'Panino');
+            await checkoutButton(wrapper).trigger('click');
+
+            const event = answer(419);
+            setItem.mockRestore();
+
+            expect(event.preventDefault).toHaveBeenCalled();
+            expect(reloadPage).toHaveBeenCalledTimes(1);
+        });
+
+        it('chooses the till again when the new session lost it, then sends the sale', async () => {
+            keep({ tillId: 8 });
+            const wrapper = mount(Cassa, { props: { ...props, tills, currentTillId: 7 } });
+            await nextTick();
+
+            expect(router.post).toHaveBeenCalledTimes(1);
+            const [url, data, options] = lastPost();
+            expect(url).toBe('tills.select');
+            expect(data).toEqual({ till_id: 8 });
+            expect(options.preserveState).toBe(true);
+            expect(cartLines(wrapper)).toEqual(['Panino ×2']);
+
+            options.onSuccess();
+
+            expect(router.post).toHaveBeenCalledTimes(2);
+            expect(lastPost()[0]).toBe('orders.store');
+            expect(sentId()).toBe('0b6f2c1e-8a4d-4f3b-9c2a-1d5e7f9a0b3c');
+        });
+
+        it('puts the cart back without sending it when its till is gone', async () => {
+            keep({ tillId: 9 });
+            const wrapper = mount(Cassa, { props: { ...props, tills, currentTillId: 7 } });
+            await nextTick();
+
+            expect(router.post).not.toHaveBeenCalled();
+            expect(cartLines(wrapper)).toEqual(['Panino ×2']);
+        });
+
+        it('leaves the sale of another event out', async () => {
+            keep({ eventId: 2 });
+            const wrapper = mount(Cassa, { props });
+            await nextTick();
+
+            expect(router.post).not.toHaveBeenCalled();
+            expect(cartLines(wrapper)).toEqual([]);
+            expect(localStorage.getItem(KEY)).toBeNull();
         });
     });
 

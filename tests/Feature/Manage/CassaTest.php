@@ -156,6 +156,31 @@ class CassaTest extends TestCase
     }
 
     /**
+     * The till shows why a sale was refused (step 4.3): in Italian, for a
+     * product switched off or taken off the till's menu while it sold.
+     *
+     * @see docs/review/03-roadmap.md step 4.3
+     */
+    public function test_a_product_no_longer_on_sale_is_refused_with_a_message_for_the_till()
+    {
+        $message = 'Un prodotto del carrello non è più in vendita a questa cassa: toglilo e riprova.';
+        $off = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'active' => false]);
+        $panino = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
+        $birra = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
+        $sell = fn (Product $product) => $this->actingAs($this->organizer)->withSession($this->evSession())->post('/orders', [
+            'items' => [['product_id' => $panino->id, 'quantity' => 1], ['product_id' => $product->id, 'quantity' => 1]],
+        ]);
+
+        // Switched off, at an event without tills (exists).
+        $sell($off)->assertSessionHasErrors(['items.1.product_id' => $message]);
+        // Active, but off the till's menu (in).
+        Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id])->products()->sync([$panino->id]);
+        $sell($birra)->assertSessionHasErrors(['items.1.product_id' => $message]);
+
+        $this->assertSame(0, Order::count());
+    }
+
+    /**
      * @see docs/review/03-roadmap.md block 4, before the change
      */
     public function test_an_order_can_be_left_unpaid()
