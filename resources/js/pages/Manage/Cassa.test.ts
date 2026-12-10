@@ -61,6 +61,8 @@ const checkoutButton = (wrapper: VueWrapper) => wrapper.findAll('button').find((
 
 const lastPost = () => router.post.mock.calls.at(-1) as [string, unknown, Options];
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
 describe('Cassa', () => {
     beforeEach(() => {
         vi.stubGlobal('route', (name: string) => name);
@@ -133,6 +135,7 @@ describe('Cassa', () => {
                     { product_id: 2, quantity: 1 },
                 ],
                 paid: true,
+                client_uuid: expect.stringMatching(UUID),
             });
             expect(options.preserveScroll).toBe(true);
         });
@@ -150,7 +153,6 @@ describe('Cassa', () => {
             expect(cartLines(wrapper)).toEqual([]);
         });
 
-        // Step 4.1 keeps one client_uuid per cart across these retries.
         it('keeps the cart when the sale fails, ready for another try', async () => {
             const wrapper = mount(Cassa, { props });
             await tap(wrapper, 'Panino');
@@ -164,6 +166,56 @@ describe('Cassa', () => {
 
             await checkoutButton(wrapper).trigger('click');
             expect(router.post).toHaveBeenCalledTimes(2);
+        });
+    });
+
+    // Step 4.1: the server finds a sale sent again by the cart's id.
+    describe('client_uuid', () => {
+        const sentId = () => (lastPost()[1] as { client_uuid: string }).client_uuid;
+
+        it('is the same when the same cart is sent again after an error', async () => {
+            const wrapper = mount(Cassa, { props });
+            await tap(wrapper, 'Panino');
+            await checkoutButton(wrapper).trigger('click');
+            const first = sentId();
+
+            lastPost()[2].onFinish();
+            await nextTick();
+            await checkoutButton(wrapper).trigger('click');
+
+            expect(first).toMatch(UUID);
+            expect(sentId()).toBe(first);
+        });
+
+        it('is a new one for the next cart, once the sale is recorded', async () => {
+            const wrapper = mount(Cassa, { props });
+            await tap(wrapper, 'Panino');
+            await checkoutButton(wrapper).trigger('click');
+            const first = sentId();
+
+            lastPost()[2].onSuccess();
+            lastPost()[2].onFinish();
+            await nextTick();
+            await tap(wrapper, 'Panino');
+            await checkoutButton(wrapper).trigger('click');
+
+            expect(sentId()).toMatch(UUID);
+            expect(sentId()).not.toBe(first);
+        });
+
+        it('is a new one when the cart changes after an error, so the added line is not lost', async () => {
+            const wrapper = mount(Cassa, { props });
+            await tap(wrapper, 'Panino');
+            await checkoutButton(wrapper).trigger('click');
+            const first = sentId();
+
+            lastPost()[2].onFinish();
+            await nextTick();
+            await tap(wrapper, 'Birra');
+            await checkoutButton(wrapper).trigger('click');
+
+            expect(sentId()).not.toBe(first);
+            expect((lastPost()[1] as { items: unknown[] }).items).toHaveLength(2);
         });
     });
 

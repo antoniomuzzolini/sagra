@@ -12,6 +12,7 @@ use App\Models\Product;
 use App\Models\Tenant;
 use App\Models\Till;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class CassaTest extends TestCase
@@ -135,6 +136,143 @@ class CassaTest extends TestCase
 
         $this->actingAs($volunteer)->get('/cassa')->assertForbidden();
         $this->actingAs($volunteer)->post('/orders', ['items' => []])->assertForbidden();
+    }
+
+    /**
+     * Block 4 rewrites the sale (4.1) and the page's props (4.3); these
+     * pin what they do today and must stay green.
+     *
+     * @see docs/review/03-roadmap.md block 4, before the change
+     */
+    public function test_an_inactive_product_cannot_be_sold()
+    {
+        $off = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'active' => false]);
+
+        $this->actingAs($this->organizer)->withSession($this->evSession())->post('/orders', [
+            'items' => [['product_id' => $off->id, 'quantity' => 1]],
+        ])->assertSessionHasErrors('items.0.product_id');
+
+        $this->assertSame(0, Order::count());
+    }
+
+    /**
+     * @see docs/review/03-roadmap.md block 4, before the change
+     */
+    public function test_an_order_can_be_left_unpaid()
+    {
+        $panino = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
+
+        $this->actingAs($this->organizer)->withSession($this->evSession())->post('/orders', [
+            'items' => [['product_id' => $panino->id, 'quantity' => 1]],
+            'paid' => false,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertFalse(Order::firstOrFail()->paid);
+    }
+
+    /**
+     * @see docs/review/03-roadmap.md block 4, before the change
+     */
+    public function test_quantity_must_be_between_1_and_999()
+    {
+        $panino = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
+
+        foreach ([0, 1000] as $quantity) {
+            $this->actingAs($this->organizer)->withSession($this->evSession())->post('/orders', [
+                'items' => [['product_id' => $panino->id, 'quantity' => $quantity]],
+            ])->assertSessionHasErrors('items.0.quantity');
+        }
+        $this->assertSame(0, Order::count());
+
+        foreach ([1, 999] as $quantity) {
+            $this->actingAs($this->organizer)->withSession($this->evSession())->post('/orders', [
+                'items' => [['product_id' => $panino->id, 'quantity' => $quantity]],
+            ])->assertSessionHasNoErrors();
+        }
+        $this->assertSame([1, 999], Order::with('items')->orderBy('number')->get()->map(fn ($o) => $o->items->first()->quantity)->all());
+    }
+
+    /**
+     * @see docs/review/03-roadmap.md block 4, before the change
+     */
+    public function test_notes_and_cash_method_are_stored()
+    {
+        $panino = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
+
+        $this->actingAs($this->organizer)->withSession($this->evSession())->post('/orders', [
+            'items' => [['product_id' => $panino->id, 'quantity' => 1]],
+            'notes' => 'Senza cipolla',
+        ])->assertSessionHasNoErrors();
+
+        $order = Order::firstOrFail();
+        $this->assertSame('Senza cipolla', $order->notes);
+        $this->assertSame('cash', $order->payment_method);
+    }
+
+    /**
+     * What the point of sale reads: the page's own props, and the shape of
+     * each row.
+     *
+     * @see docs/review/03-roadmap.md block 4, before the change
+     */
+    public function test_the_pos_props_shape()
+    {
+        $cucina = Area::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => 'Cucina']);
+        $panino = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => 'Panino', 'price' => 3.50, 'area_id' => $cucina->id]);
+        $till = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => 'Cassa 1']);
+        $till->products()->sync([$panino->id]);
+        $this->actingAs($this->organizer)->withSession($this->evSession())->post('/orders', [
+            'items' => [['product_id' => $panino->id, 'quantity' => 2]],
+        ])->assertSessionHasNoErrors();
+
+        $response = $this->actingAs($this->organizer)->withSession($this->evSession())->get('/cassa')->assertOk();
+
+        $shared = ['errors', 'name', 'quote', 'auth', 'flash', 'eventContext', 'modules'];
+        $this->assertEqualsCanonicalizing(
+            ['event', 'canManageListino', 'tills', 'currentTillId', 'listino', 'areas', 'products', 'orders'],
+            array_values(array_diff(array_keys($response->viewData('page')['props']), $shared)),
+        );
+
+        $response->assertInertia(fn (Assert $page) => $page
+            ->component('Manage/Cassa')
+            ->where('event', ['id' => $this->event->id, 'name' => $this->event->name])
+            ->where('canManageListino', true)
+            ->where('currentTillId', $till->id)
+            ->has('tills', 1, fn (Assert $t) => $t
+                ->where('id', $till->id)->where('name', 'Cassa 1')->where('areaId', null)
+                ->where('canManage', true)->where('productIds', [$panino->id]))
+            ->has('listino', 1, fn (Assert $p) => $p->where('id', $panino->id)->where('name', 'Panino')->where('price', '3.50'))
+            ->has('areas', 1, fn (Assert $a) => $a->where('id', $cucina->id)->where('name', 'Cucina')->where('subAreas', []))
+            ->has('products', 1, fn (Assert $p) => $p
+                ->where('id', $panino->id)->where('name', 'Panino')->where('price', '3.50')
+                ->where('areaId', $cucina->id)->where('area', 'Cucina')->where('subAreaId', null))
+            ->has('orders', 1, fn (Assert $o) => $o
+                ->where('id', Order::firstOrFail()->id)->where('number', 1)->where('total', '7.00')
+                ->where('paid', true)->where('canChangePayment', true)->has('createdAt')
+                ->where('items', [['name' => 'Panino', 'quantity' => 2]])));
+    }
+
+    /**
+     * @see docs/review/03-roadmap.md block 4, before the change
+     */
+    public function test_the_pos_lists_the_last_30_orders_of_the_current_till()
+    {
+        $here = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => 'A']);
+        $there = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => 'B']);
+        foreach (range(1, 35) as $number) {
+            Order::factory()->for($this->event)->create([
+                'tenant_id' => $this->tenant->id,
+                'till_id' => $number <= 32 ? $here->id : $there->id,
+                'number' => $number,
+            ]);
+        }
+
+        $numbers = collect($this->actingAs($this->organizer)
+            ->withSession([...$this->evSession(), 'current_till_id' => $here->id])
+            ->get('/cassa')->assertOk()
+            ->viewData('page')['props']['orders'])->pluck('number')->all();
+
+        $this->assertSame(range(32, 3), $numbers);
     }
 
     /**

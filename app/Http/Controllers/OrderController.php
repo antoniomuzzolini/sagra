@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Enums\OrderItemStatus;
+use App\Actions\RegisterOrder;
 use App\Models\Event;
 use App\Models\Order;
 use App\Models\Person;
@@ -12,8 +12,6 @@ use App\Support\CurrentEvent;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -96,64 +94,21 @@ class OrderController extends Controller
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    /**
+     * A sale from the point of sale, at the till the page shows (D29).
+     * RegisterOrder makes it idempotent on the cart's client_uuid.
+     */
+    public function store(Request $request, RegisterOrder $registerOrder): RedirectResponse
     {
         $current = CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id'));
         abort_if($current === null, 404);
 
-        $till = $this->currentTill($request, $this->tills($current));
-
-        $data = $request->validate([
-            'items' => ['required', 'array', 'min:1'],
-            'items.*.product_id' => [
-                'required',
-                Rule::exists('products', 'id')->where('event_id', $current->id)->where('active', true),
-                // A till only sells what's on its menu.
-                ...($till ? [Rule::in($till->sellableProducts()->pluck('id')->all())] : []),
-            ],
-            'items.*.quantity' => ['required', 'integer', 'min:1', 'max:999'],
-            'paid' => ['boolean'],
-            'notes' => ['nullable', 'string', 'max:1000'],
-        ], [
-            'items.required' => 'Aggiungi almeno un prodotto.',
-        ]);
-
-        DB::transaction(function () use ($request, $current, $data, $till) {
-            $products = Product::query()->whereIn('id', collect($data['items'])->pluck('product_id'))->get()->keyBy('id');
-
-            $order = Order::create([
-                'tenant_id' => $request->user()->tenant_id,
-                'event_id' => $current->id,
-                'till_id' => $till?->id,
-                'number' => (int) Order::where('event_id', $current->id)->max('number') + 1,
-                'paid' => $data['paid'] ?? true,
-                'payment_method' => 'cash',
-                'notes' => $data['notes'] ?? null,
-                'created_by' => $request->user()->id,
-                'total' => 0,
-            ]);
-
-            $total = 0;
-            foreach ($data['items'] as $line) {
-                $product = $products[$line['product_id']];
-                $total += (float) $product->price * $line['quantity'];
-
-                $order->items()->create([
-                    'tenant_id' => $order->tenant_id,
-                    'product_id' => $product->id,
-                    'name' => $product->name,
-                    'unit_price' => $product->price,
-                    'quantity' => $line['quantity'],
-                    'area_id' => $product->area_id,
-                    'sub_area_id' => $product->sub_area_id,
-                    // Nothing to prepare without an area (e.g. handed over at
-                    // the till): those lines skip the kitchen queue.
-                    'status' => $product->area_id === null ? OrderItemStatus::Served : OrderItemStatus::Pending,
-                ]);
-            }
-
-            $order->update(['total' => $total]);
-        });
+        $registerOrder(
+            $request->user(),
+            $current,
+            $this->currentTill($request, $this->tills($current)),
+            $request->only(['items', 'paid', 'notes', 'client_uuid']),
+        );
 
         return back();
     }

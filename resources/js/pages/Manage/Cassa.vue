@@ -5,10 +5,11 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AppLayout from '@/layouts/AppLayout.vue';
+import { uuid } from '@/lib/uuid';
 import { type BreadcrumbItem } from '@/types';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import { Minus, Pencil, Plus, Trash2 } from 'lucide-vue-next';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 
 interface SubAreaOpt {
     id: number;
@@ -84,6 +85,13 @@ interface Line {
 const cart = ref<Line[]>([]);
 const cartTotal = computed(() => cart.value.reduce((s, l) => s + l.price * l.quantity, 0));
 
+// The cart's id, sent with the sale (step 4.1): tapping "Incassa" again
+// after an error sends the same one, so a sale that did go through comes
+// back as the same order. Any change to the cart makes it a new cart, with
+// a new id: lines added after a lost answer are never dropped.
+let cartId = uuid();
+watch(cart, () => (cartId = uuid()), { deep: true });
+
 function addToCart(p: ProductRow) {
     const line = cart.value.find((l) => l.productId === p.id);
     if (line) line.quantity++;
@@ -99,7 +107,7 @@ function checkout() {
     checkingOut.value = true;
     router.post(
         route('orders.store'),
-        { items: cart.value.map((l) => ({ product_id: l.productId, quantity: l.quantity })), paid: true },
+        { items: cart.value.map((l) => ({ product_id: l.productId, quantity: l.quantity })), paid: true, client_uuid: cartId },
         {
             preserveScroll: true,
             onSuccess: () => (cart.value = []),

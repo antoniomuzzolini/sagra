@@ -4214,8 +4214,177 @@ quest'ordine:
   - `test_selecting_a_till_is_kept_in_session_and_drives_the_pos`;
   - `test_a_stale_session_till_of_another_event_is_ignored_when_selling`.
 
-**4.1 — Idempotenza** · Dipende da: 0.10, 0.11, 0.12, 1.1 · Decisione: D23,
-D41 · Stima: 1,5 giorni
+*(Scritti con il 4.1, prima del suo cambio: vedi il suo Esito.)*
+
+**4.1 — Idempotenza ✔ fatto (10/12/2026)** · Dipende da: 0.10, 0.11, 0.12,
+1.1 · Decisione: D23, D41 · Stima: 1,5 giorni
+
+**Esito.**
+- **Una vendita inviata di nuovo ritrova il suo ordine.** La cassa manda con
+  ogni vendita l'id del carrello (`client_uuid`). Se la risposta si perde e
+  il volontario tocca di nuovo «Incassa», il server restituisce l'ordine del
+  primo invio. Non nasce un secondo ordine e non c'è errore, nemmeno se nel
+  frattempo un prodotto è stato disattivato.
+- **Anche in contemporanea.** Quattro casse che mandano gli stessi 25
+  carrelli nello stesso momento fanno 25 ordini, ognuno con le righe di un
+  solo invio, e nessun 500.
+- **Un solo ingresso per vendere:** l'Action `RegisterOrder` (D23), che
+  controlla chi vende e valida da sé. Il controller la chiama e basta.
+- **Un client di prima funziona ancora:** una vendita senza id è sempre un
+  ordine nuovo.
+- **Test.** 18 PHP nuovi (gli 8 «prima del cambio» del blocco 4 e 10 di
+  idempotenza), 1 di concorrenza, 5 Vitest. Le suite: SQLite e PostgreSQL
+  1476 test, concorrenza 9, frontend 125.
+
+*Codice*
+- **La migrazione `2026_12_10_000001_add_client_uuid_to_orders_table`:**
+  `orders.client_uuid` (uuid, nullable) con un indice unico su
+  `(tenant_id, client_uuid)`. È additiva: niente da riempire, e la versione
+  precedente continua a vendere senza id (§4).
+- **`app/Actions/RegisterOrder.php`**, `__invoke(Person $actor, Event
+  $event, ?Till $till, array $input): Order`:
+  - il controllo d'ingresso (D23): l'organizzatore dell'associazione o chi
+    ha un ruolo nell'evento, come oggi la cassa. Altrimenti
+    `AuthorizationException`;
+  - valida il `client_uuid` (un UUID, se c'è) e lo porta in minuscolo;
+  - **prima** del resto della validazione cerca l'ordine con lo stesso id
+    nell'associazione, e se c'è lo restituisce;
+  - poi le regole di prima, con gli stessi messaggi: prodotti attivi
+    dell'evento e nel menù della cassa, quantità da 1 a 999, `paid`,
+    `notes`;
+  - nella transazione, con un id, crea con `createOrFirst` su
+    `(tenant_id, client_uuid)`. Se l'indice unico scatta perché un invio
+    identico è appena entrato, il savepoint lo assorbe e torna l'ordine
+    dell'altro (D41). Le righe si scrivono solo se l'ordine è nuovo. Senza
+    id resta `Order::create`, come prima.
+- **`OrderController::store`** passa a `RegisterOrder` l'attore, l'evento
+  corrente, la cassa corrente e i campi della richiesta, e torna `back()`.
+- **`Order`:** `client_uuid` tra i `$fillable`.
+- **Il frontend:**
+  - `resources/js/lib/uuid.ts`: un UUID v4 da `crypto.getRandomValues`.
+    `crypto.randomUUID()` esiste solo su HTTPS o su localhost, e
+    un'installazione sulla rete locale della sagra può girare in HTTP;
+  - `Cassa.vue`: l'id del carrello nasce con la pagina, parte con «Incassa»
+    e si rinnova a ogni cambio del carrello (un `watch` profondo). Un nuovo
+    tentativo dello stesso carrello porta lo stesso id. Dopo una vendita
+    riuscita il carrello si svuota, e il prossimo ha un id nuovo.
+- **Il resto:**
+  - `RegisterOrder` nella lista del modulo ordini di `Modules.php`;
+  - D29: lo stato;
+  - D23: l'elenco delle Action. Mancavano anche `InviteToAccount` (1.9),
+    `AssignDepartment` (5.2) e `ReplicateEdition` (5.4).
+
+*Prima del cambio*
+- I test «prima del cambio» del blocco 4 (P1 dell'audit) non c'erano. Li ho
+  scritti ora, prima del refactor: 6 in `CassaTest` e 2 in `TillTest`, con
+  i nomi del piano. Passano sul codice di prima, su SQLite e su PostgreSQL,
+  e passano dopo senza modifiche. Tra questi:
+  - `test_the_pos_props_shape` fissa le prop proprie della pagina (`event`,
+    `canManageListino`, `tills`, `currentTillId`, `listino`, `areas`,
+    `products`, `orders`) e la forma esatta delle righe;
+  - `test_the_pos_lists_the_last_30_orders_of_the_current_till`: 32 ordini
+    alla cassa A e 3 alla B, e la pagina mostra i numeri dal 32 al 3.
+- `test_an_order_without_client_uuid_is_still_accepted` (0.10) resta com'è,
+  e passa.
+
+*Test nuovi*
+- **`OrderIdempotencyTest`** (10), su entrambi i motori:
+  - lo stesso id due volte → un ordine solo;
+  - il nuovo tentativo dopo che il prodotto è stato disattivato → l'ordine
+    esistente, senza errore;
+  - un nuovo tentativo con righe diverse → l'ordine del primo invio,
+    invariato;
+  - l'id trovato anche scritto in maiuscolo;
+  - un id che non è un UUID → «Ricarica la pagina e riprova.»;
+  - lo stesso id in un'altra associazione → un altro ordine;
+  - un responsabile dell'evento vende attraverso l'Action;
+  - l'Action rifiuta l'organizzatore di un'altra associazione, un
+    volontario semplice e chi è responsabile solo di un altro evento.
+- **`OrderIdempotencyRaceTest`** (gruppo `pgsql`): 4 processi mandano gli
+  stessi 25 carrelli nello stesso ordine. Ogni processo trattiene la
+  transazione 50 ms dopo l'insert, così gli altri trovano l'indice occupato
+  da una riga non ancora confermata. Risultato: 100 risposte 302 senza
+  errori in sessione, 25 ordini con i numeri da 1 a 25, ognuno con le righe
+  e il totale di un solo invio.
+- **Vitest:**
+  - `uuid.test.ts` (2): il formato v4, e 1000 id tutti diversi;
+  - `Cassa.test.ts` (3, più il payload di «posts the lines» aggiornato): lo
+    stesso id al nuovo tentativo dopo un errore, un id nuovo per il carrello
+    dopo una vendita riuscita, un id nuovo se il carrello cambia dopo un
+    errore.
+- Sul codice di prima falliscono 9 dei 10 test di `OrderIdempotencyTest`
+  (passa solo «in un'altra associazione», che già oggi fa un ordine nuovo),
+  il test di concorrenza e 4 Vitest (il payload e i 3 dell'id). Verificato.
+
+*Verifiche (in locale)*
+- **Mutazioni: 16 su 16 uccise**, le PHP su SQLite e PostgreSQL con
+  `CassaTest`, `TillTest` e `OrderIdempotencyTest`:
+  - senza la ricerca anticipata: il prodotto disattivato;
+  - la ricerca in tutte le associazioni: l'altra associazione;
+  - `Order::create` al posto di `createOrFirst`, e le righe aggiunte anche
+    a un ordine trovato: solo il test di concorrenza, com'è giusto (in
+    sequenza la ricerca anticipata le copre);
+  - senza il minuscolo: il test del maiuscolo, su SQLite (PostgreSQL
+    confronta gli uuid senza badare alle maiuscole);
+  - senza la regola `uuid`: l'id non valido;
+  - il controllo d'ingresso tolto, senza la condizione sull'associazione,
+    senza il ruolo nell'evento, o con un ruolo in un evento qualunque:
+    ciascuna dal suo test;
+  - il controller che non passa il `client_uuid`: tre test;
+  - l'indice unico sul solo `client_uuid`: l'altra associazione;
+  - nel frontend: l'id non inviato, il `watch` tolto o non profondo, un id
+    nuovo a ogni «Incassa».
+- **Una diciassettesima sopravviveva:** il `watch` senza `flush: 'sync'`.
+  Nessun volontario cambia il carrello e tocca «Incassa» nello stesso
+  microtask, quindi l'opzione non serviva: l'ho tolta.
+- **Le suite:** SQLite e PostgreSQL 1476 test, concorrenza 9, frontend 125.
+  Pint, ESLint e Prettier puliti; `npm run build` passa.
+
+*Completato quando*
+- **Stesso UUID due volte → un solo ordine, su entrambi i motori:**
+  `test_the_same_client_uuid_twice_makes_one_order`.
+- **Prodotto disattivato dopo il primo invio → l'ordine esistente senza
+  errore:**
+  `test_a_retry_after_the_product_was_switched_off_gets_the_order_without_an_error`.
+- **Ordine senza UUID ancora accettato:** il test dello 0.10, invariato.
+- **4 processi × gli stessi 25 `client_uuid` → 25 ordini, nessun 500, le
+  righe di un solo invio:** `OrderIdempotencyRaceTest`.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):** il deploy, fuori dalle fasi di servizio. La
+  migrazione è additiva e non ha dati da riempire.
+
+*Deviazioni dal piano*
+1. **Unico nell'associazione, non in tutta la tabella.** L'indice è su
+   `(tenant_id, client_uuid)`, e la ricerca guarda solo l'associazione
+   dell'evento. Un id uguale in un'altra associazione (improbabile, ma un
+   client può sbagliare) fa un altro ordine e non restituisce mai l'ordine
+   altrui (isolamento, ADR-003).
+2. **L'id cambia a ogni cambio del carrello.** Il piano diceva «lo conserva
+   tra un tentativo e l'altro»: lo conserva finché il carrello è lo stesso.
+   Se dopo una risposta persa il volontario aggiunge un prodotto, il
+   carrello nuovo è un ordine nuovo. Con lo stesso id il server
+   restituirebbe il primo ordine, e le righe aggiunte sparirebbero senza
+   avviso. Il rischio opposto, due ordini quando il primo era passato, si
+   vede nella lista degli ordini della cassa.
+3. **I test «prima del cambio» del blocco scritti con il 4.1.** Non
+   esistevano: sono il primo passo del blocco, scritti prima del refactor e
+   verificati sul codice di prima.
+4. **L'Action valida da sé** (con `Validator`, stesse chiavi e stessi
+   messaggi), invece di lasciarlo al controller. La ricerca per id deve
+   venire prima della validazione, e ogni ingresso futuro (i dispositivi
+   del blocco 11) avrà le stesse regole.
+5. **L'id in minuscolo.** PostgreSQL confronta gli uuid senza badare alle
+   maiuscole, SQLite no: lo porto in minuscolo prima di cercarlo e di
+   salvarlo, così i due motori si comportano allo stesso modo.
+6. **Un id non valido è un errore di validazione,** «Ricarica la pagina e
+   riprova.», e non un 500 su PostgreSQL, che rifiuterebbe la stringa nella
+   colonna uuid.
+7. **Il controllo d'ingresso è l'accesso di oggi alla cassa**
+   (l'organizzatore, o un ruolo nell'evento): l'Action non stringe né
+   allarga chi vende.
+
+**Il piano originale**
+
 - *Cosa:*
   - colonna `orders.client_uuid`, nullable e unica;
   - Action `RegisterOrder` (D23);
@@ -5975,12 +6144,16 @@ trasloco da fare)** · Dipende da: S.3, 2.2b, 2.3 · Decisione: D38 · Stima:
 - **Le suite:** SQLite e PostgreSQL 1458 test, concorrenza 8, frontend 120.
   Pint, ESLint e Prettier puliti; `npm run build` passa; `shellcheck -x
   move.sh` pulito.
+- **In CI**, sul commit `c3b0047` (annotato dal 4.1, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1458 test e gli 8 di
+  concorrenza; `move.sh` è verde anche in CI, sull'immagine del commit;
+  `:c3b0047…` è su GHCR.
 
 *Completato quando*
 - **Una sessione remember aperta prima del trasloco resta valida** e **una
-  push raggiunge un'iscrizione esistente:** provati dallo smoke, in locale;
-  in CI li annoto con il prossimo step. Sul trasloco vero sono le verifiche
-  del telefono, nella sezione di `DEPLOY.md`.
+  push raggiunge un'iscrizione esistente:** provati dallo smoke, in locale e
+  in CI. Sul trasloco vero sono le verifiche del telefono, nella sezione di
+  `DEPLOY.md`.
 - **Da fare (maintainer):**
   - il trasloco, seguendo `DEPLOY.md`;
   - gli script di S.3 verdi sulla VPS, con l'immagine di produzione (il

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Architecture;
 
+use App\Actions\RegisterOrder;
 use App\Console\Commands\ReportOrphanedAttachments;
 use App\Http\Controllers\KitchenController;
 use App\Http\Controllers\Manage\ShiftManagementController;
@@ -56,6 +57,7 @@ final class Modules
             ProductController::class,
             TillController::class,
             OrdersServiceProvider::class,
+            RegisterOrder::class,
         ],
     ];
 

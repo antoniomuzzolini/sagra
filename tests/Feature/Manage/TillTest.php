@@ -143,6 +143,63 @@ class TillTest extends TestCase
         $this->assertSame(1, Order::count());
     }
 
+    /**
+     * The till chosen on the page stays in the session: the page shows its
+     * menu and the sale goes to it.
+     *
+     * @see docs/review/03-roadmap.md block 4, before the change
+     */
+    public function test_selecting_a_till_is_kept_in_session_and_drives_the_pos()
+    {
+        $panino = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => 'Panino']);
+        $birra = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => 'Birra']);
+        $cucina = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => 'A cucina']);
+        $bar = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => 'B bar']);
+        $cucina->products()->sync([$panino->id]);
+        $bar->products()->sync([$birra->id]);
+
+        $this->actingAs($this->organizer)->withSession($this->evSession())
+            ->post('/current-till', ['till_id' => $bar->id])
+            ->assertRedirect()->assertSessionHas('current_till_id', $bar->id);
+
+        $this->actingAs($this->organizer)->get('/cassa')
+            ->assertInertia(fn ($page) => $page->where('currentTillId', $bar->id)
+                ->has('products', 1)->where('products.0.name', 'Birra'));
+
+        $this->actingAs($this->organizer)->post('/orders', [
+            'items' => [['product_id' => $birra->id, 'quantity' => 1]],
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame($bar->id, Order::firstOrFail()->till_id);
+    }
+
+    /**
+     * A till left in the session from another event doesn't follow the
+     * person: the sale goes to the current event's first till, with its menu.
+     *
+     * @see docs/review/03-roadmap.md block 4, before the change
+     */
+    public function test_a_stale_session_till_of_another_event_is_ignored_when_selling()
+    {
+        $panino = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
+        $birra = Product::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
+        $here = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id]);
+        $here->products()->sync([$panino->id]);
+        $stale = Till::factory()->for(Event::factory()->for($this->tenant))->create(['tenant_id' => $this->tenant->id]);
+
+        $session = [...$this->evSession(), 'current_till_id' => $stale->id];
+
+        $this->actingAs($this->organizer)->withSession($session)->post('/orders', [
+            'items' => [['product_id' => $panino->id, 'quantity' => 1]],
+        ])->assertSessionHasNoErrors();
+        $this->assertSame($here->id, Order::firstOrFail()->till_id);
+
+        $this->actingAs($this->organizer)->withSession($session)->post('/orders', [
+            'items' => [['product_id' => $birra->id, 'quantity' => 1]],
+        ])->assertSessionHasErrors('items.0.product_id');
+        $this->assertSame(1, Order::count());
+    }
+
     public function test_with_no_tills_the_page_still_sells_everything()
     {
         Product::factory()->count(2)->for($this->event)->create(['tenant_id' => $this->tenant->id]);

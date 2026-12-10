@@ -26,6 +26,7 @@ class Order extends Model
         'payment_method',
         'notes',
         'created_by',
+        'client_uuid',
     ];
 
     protected function casts(): array
