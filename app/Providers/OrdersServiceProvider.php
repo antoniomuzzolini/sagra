@@ -2,12 +2,18 @@
 
 namespace App\Providers;
 
+use App\Enums\Module;
+use App\Enums\PaymentMethod;
 use App\Events\EditionReplicated;
+use App\Events\StatementRequested;
 use App\Exceptions\DomainRuleException;
 use App\Models\Event;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\Till;
+use App\Support\Statement\Kind;
+use App\Support\Statement\StatementLine;
+use App\Support\Statement\StatementSection;
 use Illuminate\Support\Facades\Event as Events;
 use Illuminate\Support\ServiceProvider;
 
@@ -34,6 +40,43 @@ class OrdersServiceProvider extends ServiceProvider
         });
 
         Events::listen(EditionReplicated::class, fn (EditionReplicated $replicated) => $this->replicateListinoAndTills($replicated));
+        Events::listen(StatementRequested::class, fn (StatementRequested $statement) => $this->addTakings($statement));
+    }
+
+    /**
+     * The takings of the event's statement (step 4.6): the paid orders, a
+     * line per serata and payment method. An order still to pay isn't
+     * income yet: a note says how many there are, and how much.
+     */
+    private function addTakings(StatementRequested $statement): void
+    {
+        if (! $statement->event->hasModule(Module::Orders)) {
+            return;
+        }
+
+        $orders = Order::query()->where('event_id', $statement->event->id)->get(['id', 'total', 'paid', 'payment_method', 'created_at']);
+        $cents = fn (Order $order) => (int) round((float) $order->total * 100);
+        [$paid, $unpaid] = $orders->partition(fn (Order $order) => $order->paid);
+
+        // By serata, then in the order the till lists the methods.
+        $methodOrder = array_flip(array_column(PaymentMethod::cases(), 'value'));
+        $lines = [];
+        foreach ($paid->groupBy(fn (Order $order) => $order->serata())->sortKeys() as $day => $ofDay) {
+            $byMethod = $ofDay->groupBy('payment_method')->sortBy(fn ($group, string $method) => $methodOrder[$method] ?? PHP_INT_MAX);
+            foreach ($byMethod as $method => $group) {
+                $lines[] = new StatementLine($day, 'Incassi della cassa', PaymentMethod::tryFrom($method)?->label() ?? $method, $group->sum($cents));
+            }
+        }
+
+        $notes = [];
+        if ($unpaid->isNotEmpty()) {
+            $amount = number_format($unpaid->sum($cents) / 100, 2, ',', '.');
+            $notes[] = $unpaid->count() === 1
+                ? "Un ordine è ancora da pagare, per {$amount} €: non è tra le entrate."
+                : "{$unpaid->count()} ordini sono ancora da pagare, per {$amount} €: non sono tra le entrate.";
+        }
+
+        $statement->add(new StatementSection(Kind::Income, 'Entrate della cassa', $lines, $notes));
     }
 
     /**

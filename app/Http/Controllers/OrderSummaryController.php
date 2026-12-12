@@ -6,7 +6,6 @@ use App\Enums\PaymentMethod;
 use App\Models\Order;
 use App\Models\Till;
 use App\Support\CurrentEvent;
-use Carbon\CarbonInterface;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Inertia\Inertia;
@@ -21,12 +20,6 @@ use Inertia\Response;
  */
 class OrderSummaryController extends Controller
 {
-    /**
-     * A serata ends in the small hours: an order at half past midnight is
-     * the evening before's.
-     */
-    public const SERATA_ENDS_AT_HOUR = 5;
-
     public function __invoke(Request $request): Response
     {
         $event = CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id'));
@@ -40,7 +33,7 @@ class OrderSummaryController extends Controller
             : collect();
 
         $serate = $orders
-            ->groupBy(fn (Order $o) => self::serata($o->created_at))
+            ->groupBy(fn (Order $o) => $o->serata())
             ->sortKeys()
             ->map(fn (Collection $evening, string $date) => [
                 'date' => $date,
@@ -63,14 +56,6 @@ class OrderSummaryController extends Controller
             'serate' => $serate,
             'total' => $this->figures($orders),
         ]);
-    }
-
-    /**
-     * The serata an order belongs to, as a date.
-     */
-    public static function serata(CarbonInterface $at): string
-    {
-        return $at->copy()->subHours(self::SERATA_ENDS_AT_HOUR)->toDateString();
     }
 
     /**

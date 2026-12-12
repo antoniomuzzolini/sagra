@@ -9,7 +9,7 @@ import NavMain from './NavMain.vue';
  * same entries in the same order, scoped by role; a switched-off module has
  * no entry.
  *
- * @see docs/review/03-roadmap.md step 0.12
+ * @see docs/review/03-roadmap.md steps 0.12 and 4.6
  */
 
 const page = reactive({ url: '/dashboard', props: { auth: { role: 'organizer' as string | null }, modules: undefined as string[] | undefined } });
@@ -39,6 +39,8 @@ const ALL = ['shifts', 'supplies', 'orders'];
 const shifts = ['Gestione turni /manage/shifts', 'Prenotazione turni /me'];
 const supplies = ['Forniture /forniture'];
 const orders = ['Cassa /cassa', 'Comande /comande'];
+// The organizer's, with a module that takes or spends money (step 4.6).
+const statement = ['Rendiconto /rendiconto'];
 
 const organizer = {
     head: ['Panoramica /dashboard', 'Calendario /calendar', 'Aree /manage/areas'],
@@ -58,11 +60,11 @@ describe('AppSidebar', () => {
     });
 
     it.each([
-        ['organizer', 'every module', ALL, organizer, [...shifts, ...supplies, ...orders]],
+        ['organizer', 'every module', ALL, organizer, [...shifts, ...supplies, ...orders, ...statement]],
         ['organizer', 'no module', [], organizer, []],
         ['organizer', 'shifts only', ['shifts'], organizer, shifts],
-        ['organizer', 'supplies only', ['supplies'], organizer, supplies],
-        ['organizer', 'orders only', ['orders'], organizer, orders],
+        ['organizer', 'supplies only', ['supplies'], organizer, [...supplies, ...statement]],
+        ['organizer', 'orders only', ['orders'], organizer, [...orders, ...statement]],
         ['manager', 'every module', ALL, manager, [...shifts, ...supplies, ...orders]],
         ['manager', 'no module', [], manager, []],
         ['manager', 'shifts only', ['shifts'], manager, shifts],
@@ -77,7 +79,13 @@ describe('AppSidebar', () => {
     });
 
     it('keeps the order of the modules whatever order they come in', () => {
-        expect(menus('organizer', ['orders', 'supplies', 'shifts']).event).toEqual([...organizer.head, ...shifts, ...supplies, ...orders]);
+        expect(menus('organizer', ['orders', 'supplies', 'shifts']).event).toEqual([
+            ...organizer.head,
+            ...shifts,
+            ...supplies,
+            ...orders,
+            ...statement,
+        ]);
     });
 
     it('shows no module entry when the server sends no modules', () => {
@@ -91,7 +99,7 @@ describe('AppSidebar', () => {
     it("gives a volunteer the organizer's menu", () => {
         const { event, cross } = menus('volunteer', ALL);
 
-        expect(event).toEqual([...organizer.head, ...shifts, ...supplies, ...orders]);
+        expect(event).toEqual([...organizer.head, ...shifts, ...supplies, ...orders, ...statement]);
         expect(cross).toEqual(organizer.cross);
     });
 });

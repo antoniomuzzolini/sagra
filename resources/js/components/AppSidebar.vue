@@ -23,6 +23,7 @@ import {
     ListChecks,
     Package,
     Receipt,
+    Scale,
     Settings2,
     Users,
 } from 'lucide-vue-next';
@@ -64,6 +65,9 @@ const eventNav = computed<NavItem[]>(() => [
               { title: 'Comande', href: '/comande', icon: ChefHat },
           ]
         : []),
+    // The statement (step 4.6) is the organizer's, and has something in it
+    // only with a module that takes or spends money.
+    ...(!isManager.value && (has('supplies') || has('orders')) ? [{ title: 'Rendiconto', href: '/rendiconto', icon: Scale }] : []),
 ]);
 
 const crossNav = computed<NavItem[]>(() =>

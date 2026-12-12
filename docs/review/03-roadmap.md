@@ -4829,6 +4829,9 @@ Dipende da: 4.1, 1.1, 0.10 · Decisione: D29, D32 · Stima: 1 giorno
     «Da pagare» andava a capo; ora resta su una riga.
 - **Le suite:** SQLite e PostgreSQL 1506 test, concorrenza 10, frontend
   162. Pint, ESLint e Prettier puliti; `npm run build` passa.
+- **In CI**, sul commit `66ad6f7` (annotato dal 4.6, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1506 test e i 10 di
+  concorrenza, compreso quello nuovo; `:66ad6f7…` è su GHCR.
 
 *Completato quando*
 - **Un ordine creato pagato ha `paid_by` uguale al cassiere:**
@@ -4839,7 +4842,7 @@ Dipende da: 4.1, 1.1, 0.10 · Decisione: D29, D32 · Stima: 1 giorno
   `test_the_payment_method_is_saved_and_cash_is_the_default` e
   `test_it_adds_up_per_serata_per_till_and_per_method`.
 - **Il riepilogo su dati di factory:** `CassaSummaryTest`.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):** il deploy, fuori dalle fasi di servizio. La
   migrazione è additiva: gli ordini di prima restano senza `paid_at` né
   `paid_by`.
@@ -4915,8 +4918,269 @@ Decisione: D30, D31 · Stima: mezza giornata
   perso o duplicato e la telemetria di 3.2 ha registrato le interruzioni
   simulate.
 
-**4.6 — Rendiconto per evento** · ADR-008 · Dipende da: 4.4 · Decisione: D32 ·
+**4.6 — Rendiconto per evento ✔ fatto (12/12/2026)** · ADR-008 · Dipende da: 4.4 · Decisione: D32 ·
 Stima: 1 giorno
+
+**Esito.**
+- **Il rendiconto dell'evento**, in `/rendiconto`, per l'organizzatore:
+  le entrate della cassa per serata e per metodo di pagamento, le uscite
+  delle forniture, i totali e il saldo. Si scarica in CSV e in PDF, con
+  «Documento non fiscale».
+- **Lo compone il core, con quello che danno i moduli (D3).** Il core
+  chiede il rendiconto con l'evento `StatementRequested`: il modulo Ordini
+  aggiunge le entrate, il modulo Forniture le uscite, ciascuno solo se è
+  attivo sull'evento. Nessuno dei due legge l'altro. Un evento senza
+  Forniture ha solo le entrate, uno senza Ordini solo le uscite; senza
+  nessuno dei due la pagina dice di attivarne uno.
+- **Le entrate sono gli ordini pagati**, una riga per serata e per
+  metodo. Gli ordini ancora da pagare restano fuori, e una nota dice quanti
+  sono e per quanto.
+- **Le uscite sono le forniture con un costo**, una riga ciascuna, con
+  data, descrizione, tipo e fornitore. Quelle senza costo (prestiti,
+  regali) restano fuori, contate in una nota.
+- **Il CSV si apre in un Excel italiano così com'è:** punto e virgola,
+  virgola decimale, date gg/mm/aaaa, BOM UTF-8. Un testo che comincia come
+  una formula prende un apostrofo davanti.
+- **Il PDF**, A4, con `dompdf/dompdf`: importi all'italiana, i font DejaVu
+  incorporati, niente risorse remote né script.
+- **Test.** 15 PHP nuovi e 7 Vitest; aggiornati il menu, l'isolamento tra
+  associazioni e il riepilogo del 4.4. Le suite: SQLite e PostgreSQL
+  1521 test, concorrenza 10, frontend 169.
+
+*Codice*
+- **Il core**, in `app/Support/Statement/`:
+  - `EventStatement::for($event)` lancia `StatementRequested`, mette le
+    entrate prima delle uscite e somma entrate, uscite e saldo in
+    centesimi;
+  - `StatementSection` (tipo, titolo, righe, note), `StatementLine` (data,
+    voce, dettaglio, centesimi) e `Kind` (entrata o uscita);
+  - `StatementCsv`, e `StatementPdf` con la vista Blade `statement/pdf`;
+  - `Amount` scrive i centesimi per la pagina (`1234.50`), per il foglio
+    di calcolo (`1234,50`) e per la stampa (`1.234,50`).
+- **`App\Events\StatementRequested`**, accanto a `EditionReplicated`:
+  l'evento, e le sezioni che i moduli aggiungono.
+- **I moduli:** `OrdersServiceProvider` aggiunge «Entrate della cassa»,
+  `SuppliesServiceProvider` «Uscite: forniture». Ognuno controlla il suo
+  flag sull'evento.
+- **`StatementController`** e le rotte `statement.show`, `statement.csv` e
+  `statement.pdf`, nel gruppo dell'organizzatore e senza il middleware di
+  un modulo: il rendiconto è del core. Senza un evento la pagina lo dice e
+  i file rispondono 404. I file si chiamano `rendiconto-<evento>.csv` e
+  `.pdf`, con il nome dell'evento in minuscolo e con i trattini. Sono
+  risposte normali, non in streaming.
+- **La serata è di `Order`:** la regola delle 5 del mattino del 4.4 passa
+  da `OrderSummaryController` al modello (`SERATA_ENDS_AT_HOUR`,
+  `serataOf()`, `serata()`), perché ora la usano in due.
+- **`SupplyType::label()`:** Acquisto, Noleggio, Prestito.
+- **Il frontend:** `Manage/Statement.vue`, nuova: i tre totali, una
+  tabella per sezione con il dettaglio sotto la voce (tre colonne, che
+  stanno in un telefono), le note, «Scarica CSV» e «Scarica PDF». La voce
+  «Rendiconto» nel menu dell'organizzatore, se è attivo Forniture o
+  Ordini.
+- **La dipendenza:** `dompdf/dompdf` 3.1.6, a versione esatta. Porta
+  `dompdf/php-font-lib` 1.0.2, `dompdf/php-svg-lib` 1.0.2,
+  `sabberworm/php-css-parser` 9.5.0 e `masterminds/html5` 2.12.0.
+  - Verificata: il comando d'installazione è quello del README del
+    progetto, e il commit che Packagist dà per la 3.1.6 è quello del tag
+    v3.1.6 su GitHub.
+  - `masterminds/html5` è alla 2.12.0 perché la 2.13.0 aveva 4 giorni.
+  - È PHP puro: niente binari, niente servizi. Le opzioni tengono spenti
+    risorse remote, PHP e JavaScript nella pagina; la cache dei font va in
+    `storage/framework/cache/dompdf`.
+- **Lo smoke dell'immagine** (`boot.sh`) genera un PDF nel container.
+  dompdf vuole `ext-dom` e `ext-mbstring`, e il `composer install` del
+  Dockerfile salta il controllo della piattaforma.
+
+*Test nuovi*
+- **`StatementTest`** (15), su dati di factory:
+  - i totali: due serate con un ordine alle 00:30 nella serata prima, tre
+    metodi, somme al centesimo (0,10 + 0,20, e importi come 1,15 o 19,99
+    che troncati perderebbero un centesimo); due ordini da pagare nella
+    nota; tre forniture con un costo, in ordine di data, quella senza data
+    in fondo, con tipo e fornitore; un prestito senza costo e un regalo a
+    zero nella nota; il saldo negativo;
+  - le due note al singolare;
+  - un evento senza Forniture ha solo le entrate, anche nel CSV; uno senza
+    Ordini solo le uscite; uno senza nessuno dei due è vuoto, e i file si
+    scaricano lo stesso;
+  - un terzo modulo che aggiunge un'entrata dopo le Forniture la vede
+    prima delle uscite;
+  - un'altra edizione dell'associazione e un'altra associazione restano
+    fuori, anche chiedendo per id l'evento dell'altra: nella pagina, nel
+    CSV e nell'HTML del PDF;
+  - il CSV: tipo, nome del file, BOM, intestazione, separatori, date,
+    virgola decimale, totali e saldo. Le formule scritte dall'associazione
+    (nel nome dell'evento, in una fornitura, in un fornitore; con `=`,
+    `+`, `-`, `@` e la tabulazione) restano testo; un importo negativo
+    resta un numero;
+  - le stesse formule in una sezione di un altro modulo, nel titolo, nella
+    voce, nel dettaglio e nella nota, restano testo;
+  - il PDF: tipo, nome del file, `%PDF-` e il titolo con il nome
+    dell'evento (il testo è compresso, il titolo no); l'HTML con la
+    scritta, il nome dell'evento, le date,
+    «senza data», l'escape, gli importi all'italiana e il saldo; le
+    opzioni di dompdf;
+  - un responsabile e un volontario ricevono 403 sulle tre rotte;
+  - senza un evento la pagina lo dice e i file rispondono 404.
+- **`Statement.test.ts`** (7): le tabelle con il dettaglio sotto la voce,
+  e niente se manca; i totali all'italiana; il saldo in rosso solo se
+  negativo; i due link; una sezione senza righe, nessun modulo, nessun
+  evento.
+
+*Test aggiornati*
+- **`AppSidebar.test.ts`:** «Rendiconto» nel menu dell'organizzatore con
+  Forniture o Ordini, in fondo alle voci dell'evento; mai in quello del
+  responsabile, né senza quei due moduli.
+- **`ListingIsolationTest`:** l'organizzatore deve aprire anche
+  `rendiconto`, `rendiconto/csv` e `rendiconto/pdf`. Il CSV è testo, quindi
+  il controllo sui dati dell'altra associazione vale anche lì; il PDF è
+  compresso, e lo copre `StatementTest` sull'HTML.
+- **`CassaSummaryTest`:** usa `Order::serataOf()` al posto del metodo del
+  controller.
+
+- **Sul codice di prima** (il codice messo da parte con `git stash`, i test
+  di adesso):
+  - falliscono i 15 test di `StatementTest`: rotte e classi non esistono;
+  - fallisce l'organizzatore di `ListingIsolationTest`, che non apre le tre
+    pagine nuove;
+  - fallisce `CassaSummaryTest::test_the_serata_ends_at_five_in_the_morning`,
+    ma solo perché `Order::serataOf()` non c'era: gli altri 3 passano;
+  - Vitest: `Statement.test.ts` non trova la pagina; falliscono i 5 casi
+    del menu dell'organizzatore con Forniture o Ordini.
+
+  Verificato.
+
+*Verifiche (in locale)*
+- **Nessuna migrazione.**
+- **Mutazioni: 87 su 87 uccise**, le PHP su SQLite e PostgreSQL:
+  - nelle entrate (12): il flag del modulo ignorato; gli ordini di tutta
+    l'associazione; gli ordini da pagare contati; il giorno di calendario
+    al posto della serata; serate o metodi non ordinati; il metodo senza
+    etichetta; i centesimi troncati; la nota assente, al singolare
+    sbagliato o con la somma dei pagati; le entrate come uscite;
+  - nelle uscite (12): il flag ignorato; tutta l'associazione; le
+    forniture senza costo contate; quelle senza data per prime, o in ordine
+    di inserimento; senza fornitore, tipo o data; i centesimi troncati; la
+    nota assente o al singolare sbagliato; le uscite come entrate;
+  - nel rendiconto (3) e negli importi (3): senza l'ordinamento; il saldo
+    che somma; le somme che ignorano il tipo; i tre formati scambiati;
+  - nel CSV (19): senza BOM, con la virgola, con `\n`, con le date ISO;
+    niente neutralizzazione, oppure senza `-`, tabulazione, `@` o `+`, o
+    anche a metà testo; senza la scritta, le note o il totale della
+    sezione; nome, titolo, voce, dettaglio o nota non neutralizzati; il
+    saldo al posto delle entrate;
+  - nel PDF (6) e nella vista (6): risorse remote, PHP o JavaScript
+    accesi; un altro font; la cache dei font in `vendor/`; un PDF senza la
+    vista; la voce senza escape; senza la scritta, «senza data», le note o
+    il nome dell'evento; il saldo al posto delle entrate;
+  - nel controller (7) e nelle rotte (1): niente 404; il nome del file
+    senza l'evento; il CSV come testo; il file aperto nel browser invece
+    che scaricato; gli importi all'italiana nella pagina; senza le note; il
+    saldo al posto delle entrate; le rotte aperte allo staff;
+  - nella serata (2): finisce alle 4 o alle 6;
+  - nel frontend (16): in `Statement.vue` un solo link per due file; gli
+    importi senza il punto delle migliaia; il saldo mai o sempre in rosso;
+    senza «Senza data», le note, il totale della sezione, «Nessuna voce.»
+    o l'invito ad attivare un modulo; i link anche senza evento; il
+    dettaglio nascosto, o la riga vuota quando manca. Nel menu: la voce
+    per il responsabile, sempre, solo con Forniture o solo con Ordini.
+- **Quattro correzioni durante le mutazioni:**
+  - «centesimi troncati» sopravviveva: con gli importi del test (12,10,
+    3,40…) troncare e arrotondare danno lo stesso numero. Ora ci sono
+    1,15, 19,99 e 35,01, e i totali sono gli stessi di prima;
+  - «`@` non neutralizzato» e «dettaglio non neutralizzato»
+    sopravvivevano: il dettaglio di una fornitura comincia sempre con il
+    tipo, quindi una formula non ci arriva mai in testa. Ora una fornitura
+    si chiama `@SUM(A1)`, e un modulo finto mette formule in titolo, voce,
+    dettaglio e nota;
+  - «PDF senza la vista» sopravviveva: il test guardava solo `%PDF-`.
+    Ora cerca il titolo, che dompdf scrive non compresso;
+  - «senza il nome dell'evento» sopravviveva: il nome era anche nel
+    `<title>`, e ora il test cerca il paragrafo. Qui è uscito anche un
+    difetto dello script delle mutazioni: rimetteva il file con la data di
+    modifica di prima, e Blade continuava a usare la vista compilata della
+    mutazione. Ora lo script aggiorna la data; ho rifatto tutte le 87.
+- **Il PDF**, aperto con `pdftotext` e come immagine: le tabelle, le
+  note, i totali a destra, i font DejaVu incorporati, l'euro e le
+  lettere accentate.
+- **Nel browser** (Chromium, `php artisan serve` su un database di prova
+  PostgreSQL):
+  - una vendita fatta dalla cassa entra nel rendiconto, nella serata di
+    oggi; un ordine da pagare resta nella nota;
+  - la voce «Rendiconto» è nel menu; con i soli Turni sparisce, e la
+    pagina dice di attivare un modulo; spento Forniture, restano le
+    entrate;
+  - «Scarica CSV» e «Scarica PDF» scaricano `rendiconto-sagra-qa-2027.csv`
+    e `.pdf` restando sulla pagina. Nel CSV `'=SOMMA(A1:A3)` è testo; il
+    PDF ha tabelle, note e totali;
+  - a 390 px la pagina non scorreva in orizzontale, ma la tabella delle
+    uscite sì: era più larga dello schermo, e l'importo restava fuori
+    vista. Ora il dettaglio sta sotto la voce, e a 390 e a 1280 px le
+    tabelle stanno nel loro riquadro.
+- **Le suite:** SQLite e PostgreSQL 1521 test, concorrenza 10,
+  frontend 169. Pint, ESLint, Prettier e shellcheck puliti; `npm run
+  build` passa.
+
+*Completato quando*
+- **Rendiconto esportabile in CSV e PDF per evento, con le entrate per
+  giorno e metodo, le uscite delle Forniture e il saldo:**
+  `test_it_adds_up_the_takings_the_expenses_and_the_balance`,
+  `test_the_csv_opens_in_a_spreadsheet_set_to_italian` e
+  `test_the_pdf_is_a_pdf_named_after_the_event`.
+- **Totali su dati di factory:** lo stesso
+  `test_it_adds_up_the_takings_the_expenses_and_the_balance`.
+- **Un evento senza Forniture attivo esporta solo le entrate:**
+  `test_an_event_without_supplies_exports_only_the_takings`.
+- **Nessun dato di un altro tenant:**
+  `test_only_the_current_events_and_associations_data_is_in_it` e
+  `ListingIsolationTest`.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):**
+  - il deploy, fuori dalle fasi di servizio; non ci sono migrazioni;
+  - far vedere CSV e PDF a chi tiene i conti dell'associazione, o al
+    commercialista con le domande di D32. Il formato del rendiconto di una
+    raccolta fondi non è fissato da Fieste: colonne e voci si cambiano
+    facilmente;
+  - decidere sul registro dei moduli (deviazione 2).
+
+*Deviazioni dal piano*
+1. **Un aggancio del core, non il core che legge i moduli.** Il piano non
+   diceva chi legge ordini e forniture. Se li leggesse il core, nominerebbe
+   le classi dei moduli, e `CoreModuleBoundaryTest` lo vieta (D3). Il core
+   chiede con `StatementRequested` e i moduli rispondono, come per la
+   replica con `EditionReplicated` (D42).
+2. **È il secondo chiamante.** La roadmap rimanda il registro dei moduli e
+   `ModuleDefinition` (punto 20 di «Dopo», D42) al «secondo chiamante
+   reale». Con la replica e il rendiconto, il core chiede qualcosa a ogni
+   modulo in due casi. Non ho estratto il contratto qui: è un lavoro a sé,
+   fuori dalla stima del passo, e i due agganci sono piccoli. **La
+   condizione del punto 20 ora è vera:** da decidere se farlo adesso o al
+   terzo caso.
+3. **Per serata, non per giorno di calendario.** Un ordine alle 00:30 è
+   della serata prima, come nel riepilogo del 4.4. Per questo la regola è
+   passata dal controller del riepilogo a `Order`.
+4. **Solo gli ordini pagati sono entrate.** Un ordine da pagare non è un
+   incasso. La nota dice quanti sono e per quanto, così chi chiude i conti
+   li ritrova.
+5. **Le forniture senza costo non sono uscite**, e una nota le conta. Una
+   fornitura senza data va in fondo, «senza data».
+6. **Misto resta misto**, come nel riepilogo del 4.4 (deviazione 6 del
+   4.4): la cassa non sa quanto è in contanti e quanto con carta.
+7. **Le uscite sono solo le forniture.** In Fieste non c'è un altro posto
+   dove si registra una spesa: rimborsi, SIAE e permessi li aggiunge al CSV
+   chi fa i conti.
+8. **Una dipendenza nuova, dompdf.** Il piano chiedeva il PDF senza dire
+   come. dompdf è PHP puro, quindi l'immagine non cambia; lo smoke ora
+   prova che nel container funziona. Il PDF nasce da una vista Blade, che
+   i test leggono come HTML.
+9. **Il CSV è per Excel in italiano** (punto e virgola e virgola
+   decimale), non con le virgole: è quello che apre chi fa il rendiconto.
+   Le formule scritte dall'associazione sono neutralizzate.
+10. **La voce «Rendiconto» nel menu**, per l'organizzatore con Forniture o
+    Ordini attivi. Il piano non diceva dove stava la pagina.
+
+**Il piano originale**
+
 - *Cosa:* rendiconto esportabile (CSV e PDF) per evento: entrate della cassa
   per giorno e metodo di pagamento, uscite del modulo Forniture, saldo. È il
   documento che serve per il rendiconto delle raccolte fondi di comitati,

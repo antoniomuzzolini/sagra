@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\CarbonInterface;
 use Database\Factories\OrderFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -59,6 +60,28 @@ class Order extends Model
     public function till(): BelongsTo
     {
         return $this->belongsTo(Till::class);
+    }
+
+    /**
+     * A serata ends in the small hours: an order at half past midnight is
+     * the evening before's (step 4.4).
+     */
+    public const SERATA_ENDS_AT_HOUR = 5;
+
+    /**
+     * The serata a moment belongs to, as a date.
+     */
+    public static function serataOf(CarbonInterface $at): string
+    {
+        return $at->copy()->subHours(self::SERATA_ENDS_AT_HOUR)->toDateString();
+    }
+
+    /**
+     * The serata the order was rung up in, paid then or later.
+     */
+    public function serata(): string
+    {
+        return self::serataOf($this->created_at);
     }
 
     /**

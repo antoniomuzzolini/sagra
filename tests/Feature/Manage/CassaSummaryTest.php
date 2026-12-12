@@ -2,7 +2,6 @@
 
 namespace Tests\Feature\Manage;
 
-use App\Http\Controllers\OrderSummaryController;
 use App\Models\Event;
 use App\Models\Order;
 use App\Models\OrderPaymentChange;
@@ -135,7 +134,7 @@ class CassaSummaryTest extends TestCase
     {
         $this->assertSame(
             ['2027-06-04', '2027-06-04', '2027-06-04', '2027-06-05'],
-            array_map(fn (string $at) => OrderSummaryController::serata(Carbon::parse($at)),
+            array_map(fn (string $at) => Order::serataOf(Carbon::parse($at)),
                 ['2027-06-04 05:00:00', '2027-06-04 23:59:59', '2027-06-05 04:59:59', '2027-06-05 05:00:00']),
         );
     }

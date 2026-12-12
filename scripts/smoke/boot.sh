@@ -3,7 +3,7 @@
 # generated env file the stack comes up without migrating (step 2.2b), the
 # migrations run as a step of their own, /up answers 200, and the worker and
 # the scheduler, started once the app is healthy, never restart. First, the
-# runtime (step 2.1): PHP 8.4 and Composer's platform check.
+# runtime (step 2.1): PHP 8.4 and Composer's platform check; and dompdf (4.6).
 #
 #   scripts/smoke/boot.sh                      # SMOKE_IMAGE=… to pick the image
 #
@@ -30,6 +30,17 @@ php_version=$(in_image php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;' 
 check "the runtime is PHP 8.4, as in CI (got $php_version)" test "$php_version" = "8.4"
 check "the autoloader keeps the platform check" in_image test -f vendor/composer/platform_check.php
 check "php artisan --version runs past the platform check" quiet in_image php artisan --version
+
+# The statement's PDF (step 4.6): dompdf needs ext-dom and ext-mbstring, which
+# the vendor stage does not check (--ignore-platform-reqs), and its fonts.
+check "dompdf renders a PDF in the image" quiet in_image php -r '
+	require "vendor/autoload.php";
+	$options = (new Dompdf\Options)->setDefaultFont("DejaVu Sans")->setFontCache(sys_get_temp_dir());
+	$pdf = new Dompdf\Dompdf($options);
+	$pdf->loadHtml("<p>Rendiconto · € 1.234,50 · àèìòù</p>", "UTF-8");
+	$pdf->render();
+	exit(str_starts_with($pdf->output(), "%PDF-") ? 0 : 1);
+'
 
 # --wait: running, and healthy where there is a healthcheck. The app's is the
 # image's own: /up answers 200 on the probe listener (step 2.2b). The backup

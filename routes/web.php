@@ -12,6 +12,7 @@ use App\Http\Controllers\OrderController;
 use App\Http\Controllers\OrderSummaryController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\StatementController;
 use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\SupplyAttachmentController;
 use App\Http\Controllers\SupplyController;
@@ -73,6 +74,14 @@ Route::middleware(['auth', 'organizer'])->group(function () {
     Route::put('organization', [OrganizationController::class, 'update'])->name('organization.update');
     Route::post('organization/test-notification', [OrganizationController::class, 'sendTest'])
         ->name('organization.test-notification');
+});
+
+// The statement of the current event (step 4.6): what came in, what went
+// out, the balance; from the modules enabled on the event.
+Route::middleware(['auth', 'organizer'])->group(function () {
+    Route::get('rendiconto', [StatementController::class, 'show'])->name('statement.show');
+    Route::get('rendiconto/csv', [StatementController::class, 'csv'])->name('statement.csv');
+    Route::get('rendiconto/pdf', [StatementController::class, 'pdf'])->name('statement.pdf');
 });
 
 // Switch the current event (D20).
