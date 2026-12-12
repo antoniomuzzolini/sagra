@@ -8,6 +8,9 @@ export interface PendingSale<Line> {
     tillId: number | null;
     cartId: string;
     cart: Line[];
+    // Step 4.4; missing in a sale kept by a page from before it.
+    paymentMethod?: string;
+    receiptNumber?: string;
     savedAt: number;
 }
 

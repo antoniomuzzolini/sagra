@@ -2,11 +2,14 @@
 
 namespace Tests\Feature\Architecture;
 
+use App\Actions\ChangeOrderPayment;
 use App\Actions\RegisterOrder;
 use App\Console\Commands\ReportOrphanedAttachments;
+use App\Enums\PaymentMethod;
 use App\Http\Controllers\KitchenController;
 use App\Http\Controllers\Manage\ShiftManagementController;
 use App\Http\Controllers\OrderController;
+use App\Http\Controllers\OrderSummaryController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\SupplyAttachmentController;
@@ -14,6 +17,7 @@ use App\Http\Controllers\SupplyController;
 use App\Http\Controllers\TillController;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\OrderPaymentChange;
 use App\Models\Product;
 use App\Models\Supplier;
 use App\Models\Supply;
@@ -58,6 +62,10 @@ final class Modules
             TillController::class,
             OrdersServiceProvider::class,
             RegisterOrder::class,
+            ChangeOrderPayment::class,
+            OrderPaymentChange::class,
+            OrderSummaryController::class,
+            PaymentMethod::class,
         ],
     ];
 

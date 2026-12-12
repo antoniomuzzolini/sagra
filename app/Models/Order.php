@@ -27,6 +27,9 @@ class Order extends Model
         'notes',
         'created_by',
         'client_uuid',
+        'paid_at',
+        'paid_by',
+        'receipt_number',
     ];
 
     protected function casts(): array
@@ -34,6 +37,7 @@ class Order extends Model
         return [
             'total' => 'decimal:2',
             'paid' => 'boolean',
+            'paid_at' => 'datetime',
         ];
     }
 
@@ -55,6 +59,23 @@ class Order extends Model
     public function till(): BelongsTo
     {
         return $this->belongsTo(Till::class);
+    }
+
+    /**
+     * Who took the money: the cashier for an order paid at the till, or
+     * whoever marked it paid later (step 4.4).
+     */
+    public function payer(): BelongsTo
+    {
+        return $this->belongsTo(Person::class, 'paid_by')->withTrashed();
+    }
+
+    /**
+     * Every change of the payment after the sale, with its author.
+     */
+    public function paymentChanges(): HasMany
+    {
+        return $this->hasMany(OrderPaymentChange::class);
     }
 
     public function creator(): BelongsTo

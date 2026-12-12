@@ -1,7 +1,7 @@
 import { reloadPage } from '@/lib/pendingSale';
 import { mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, nextTick, reactive } from 'vue';
+import { defineComponent, h, nextTick, reactive } from 'vue';
 import Cassa from './Cassa.vue';
 
 /**
@@ -19,6 +19,13 @@ let listeners: { type: string; callback: (event: InvalidEvent) => void }[] = [];
 
 vi.mock('@inertiajs/vue3', () => ({
     Head: { render: () => null },
+    Link: defineComponent({
+        props: ['href'],
+        setup:
+            (linkProps, { slots }) =>
+            () =>
+                h('a', { href: linkProps.href }, slots.default?.()),
+    }),
     router,
     useForm: (data: Record<string, unknown>) =>
         reactive({ ...data, errors: {}, processing: false, post: vi.fn(), put: vi.fn(), reset: vi.fn(), clearErrors: vi.fn() }),
@@ -50,6 +57,12 @@ const props = {
     tills: [],
     currentTillId: null,
     listino: [],
+    externalReceipts: false,
+    paymentMethods: [
+        { value: 'cash', label: 'Contanti' },
+        { value: 'card', label: 'Carta' },
+        { value: 'mixed', label: 'Misto' },
+    ],
 };
 
 type Options = {
@@ -161,6 +174,8 @@ describe('Cassa', () => {
                     { product_id: 2, quantity: 1 },
                 ],
                 paid: true,
+                payment_method: 'cash',
+                receipt_number: null,
                 client_uuid: expect.stringMatching(UUID),
             });
             expect(options.preserveScroll).toBe(true);
@@ -329,6 +344,37 @@ describe('Cassa', () => {
             expect(localStorage.getItem(KEY)).toBeNull();
         });
 
+        // Step 4.4: the sale comes back as it was rung up.
+        it('keeps the method and the receipt number across the reload', async () => {
+            const first = mount(Cassa, { props: { ...props, externalReceipts: true } });
+            await tap(first, 'Panino');
+            await first
+                .findAll('[aria-pressed]')
+                .find((b) => b.text() === 'Carta')!
+                .trigger('click');
+            await first.find('#sale-receipt').setValue('0042-0017');
+            await checkoutButton(first).trigger('click');
+
+            answer(419);
+            lastPost()[2].onFinish();
+            expect(JSON.parse(localStorage.getItem(KEY)!)).toMatchObject({ paymentMethod: 'card', receiptNumber: '0042-0017' });
+            first.unmount();
+
+            mount(Cassa, { props: { ...props, externalReceipts: true } });
+            await nextTick();
+
+            expect(lastPost()[1]).toMatchObject({ payment_method: 'card', receipt_number: '0042-0017' });
+        });
+
+        it('sends a sale kept before the method existed as cash', async () => {
+            keep({});
+
+            mount(Cassa, { props });
+            await nextTick();
+
+            expect(lastPost()[1]).toMatchObject({ payment_method: 'cash', receipt_number: null });
+        });
+
         it('leaves any other answer that is not a page to Inertia', async () => {
             const wrapper = mount(Cassa, { props });
             await tap(wrapper, 'Panino');
@@ -431,15 +477,20 @@ describe('Cassa', () => {
     // Step 1.1: who runs the order's till changes its payment, and a till
     // with orders stays.
     describe('recent orders', () => {
-        const order = (id: number, canChangePayment: boolean) => ({
+        const order = (id: number, canChangePayment: boolean, more: Record<string, unknown> = {}) => ({
             id,
             number: id,
             total: '3.50',
             paid: true,
+            paymentMethod: 'cash',
+            receiptNumber: null,
             canChangePayment,
+            ...more,
             createdAt: '2027-06-12T19:30:00+02:00',
             items: [{ name: 'Panino', quantity: 1 }],
         });
+        // Like a sale (step 4.3), a correction reloads the orders and keeps the cart.
+        const update = { only: ['orders'], preserveScroll: true, preserveState: true };
         const paidState = (wrapper: VueWrapper) =>
             wrapper
                 .findAll('li')
@@ -453,7 +504,47 @@ describe('Cassa', () => {
             expect(state.element.tagName).toBe('BUTTON');
             await state.trigger('click');
 
-            expect(router.put).toHaveBeenCalledWith('orders.update', { paid: false }, { preserveScroll: true });
+            expect(router.put).toHaveBeenCalledWith('orders.update', { paid: false }, update);
+        });
+
+        it('keeps the cart being rung up while an order is marked', async () => {
+            const wrapper = mount(Cassa, { props: { ...props, orders: [order(7, true)] } });
+            await tap(wrapper, 'Panino');
+
+            await paidState(wrapper)[0].trigger('click');
+
+            expect(router.put.mock.calls[0][2]).toEqual(update);
+            expect(cartLines(wrapper)).toEqual(['Panino ×1']);
+        });
+
+        // Step 4.4: how it was paid, corrected by whoever runs the till.
+        it('lets whoever runs the till correct the payment method', async () => {
+            const wrapper = mount(Cassa, { props: { ...props, orders: [order(7, true, { paymentMethod: 'card' })] } });
+
+            const select = wrapper.find('select[aria-label="Pagamento dell\'ordine 7"]');
+            expect((select.element as HTMLSelectElement).value).toBe('card');
+            expect(select.findAll('option').map((o) => o.text())).toEqual(['Contanti', 'Carta', 'Misto']);
+
+            await select.setValue('mixed');
+
+            expect(router.put).toHaveBeenCalledWith('orders.update', { payment_method: 'mixed' }, update);
+        });
+
+        it('shows the others how a paid order was paid, and nothing to change', () => {
+            const wrapper = mount(Cassa, {
+                props: { ...props, orders: [order(8, false, { paymentMethod: 'card' }), order(9, false, { paid: false })] },
+            });
+
+            expect(wrapper.find('select').exists()).toBe(false);
+            const rows = wrapper.findAll('li').filter((li) => li.text().startsWith('#'));
+            expect(rows[0].text()).toContain('Carta');
+            expect(rows[1].text()).not.toContain('Contanti');
+        });
+
+        it("shows the number of the register's receipt", () => {
+            const wrapper = mount(Cassa, { props: { ...props, orders: [order(7, false, { receiptNumber: '0042-0017' })] } });
+
+            expect(wrapper.text()).toContain('Scontrino n. 0042-0017');
         });
 
         it('shows the others the state, not a button', async () => {
@@ -465,6 +556,106 @@ describe('Cassa', () => {
             await state.trigger('click');
 
             expect(router.put).not.toHaveBeenCalled();
+        });
+    });
+
+    // Step 4.4: how the customer pays, and the receipt of an external register.
+    describe('payment', () => {
+        const methodButton = (wrapper: VueWrapper, label: string) => wrapper.findAll('[aria-pressed]').find((b) => b.text() === label)!;
+        const sent = () => lastPost()[1] as { payment_method: string; receipt_number: string | null; client_uuid: string };
+
+        it('is cash unless the cashier picks another method', async () => {
+            const wrapper = mount(Cassa, { props });
+            await tap(wrapper, 'Panino');
+
+            expect(methodButton(wrapper, 'Contanti').attributes('aria-pressed')).toBe('true');
+            expect(methodButton(wrapper, 'Carta').attributes('aria-pressed')).toBe('false');
+
+            await methodButton(wrapper, 'Carta').trigger('click');
+            expect(methodButton(wrapper, 'Carta').attributes('aria-pressed')).toBe('true');
+            expect(methodButton(wrapper, 'Contanti').attributes('aria-pressed')).toBe('false');
+
+            await checkoutButton(wrapper).trigger('click');
+            expect(sent().payment_method).toBe('card');
+        });
+
+        it('goes back to cash after the sale, and stays as picked after an error', async () => {
+            const wrapper = mount(Cassa, { props });
+            await tap(wrapper, 'Panino');
+            await methodButton(wrapper, 'Misto').trigger('click');
+
+            await checkoutButton(wrapper).trigger('click');
+            lastPost()[2].onError({ items: 'Aggiungi almeno un prodotto.' });
+            lastPost()[2].onFinish();
+            await nextTick();
+            expect(methodButton(wrapper, 'Misto').attributes('aria-pressed')).toBe('true');
+
+            await checkoutButton(wrapper).trigger('click');
+            lastPost()[2].onSuccess();
+            lastPost()[2].onFinish();
+            await nextTick();
+            expect(methodButton(wrapper, 'Contanti').attributes('aria-pressed')).toBe('true');
+        });
+
+        // The cart's id is the sale's: a sale that went through with cash
+        // isn't rung up again as card, it's corrected in the list.
+        it('keeps the cart id when only the method changes', async () => {
+            const wrapper = mount(Cassa, { props });
+            await tap(wrapper, 'Panino');
+            await checkoutButton(wrapper).trigger('click');
+            const first = sent().client_uuid;
+            lastPost()[2].onFinish();
+
+            await methodButton(wrapper, 'Carta').trigger('click');
+            await checkoutButton(wrapper).trigger('click');
+
+            expect(sent().client_uuid).toBe(first);
+            expect(sent().payment_method).toBe('card');
+        });
+
+        it('asks no receipt number unless the association prints its own', () => {
+            const wrapper = mount(Cassa, { props });
+
+            expect(wrapper.find('#sale-receipt').exists()).toBe(false);
+        });
+
+        it("sends the register's receipt number, trimmed, and clears it after the sale", async () => {
+            const wrapper = mount(Cassa, { props: { ...props, externalReceipts: true } });
+            expect(wrapper.find('label[for="sale-receipt"]').text()).toContain('N. scontrino del registratore');
+            await tap(wrapper, 'Panino');
+
+            await wrapper.find('#sale-receipt').setValue('  0042-0017 ');
+            await checkoutButton(wrapper).trigger('click');
+            expect(sent().receipt_number).toBe('0042-0017');
+
+            lastPost()[2].onSuccess();
+            lastPost()[2].onFinish();
+            await nextTick();
+            expect((wrapper.find('#sale-receipt').element as HTMLInputElement).value).toBe('');
+        });
+
+        it('sends no receipt number when the field is left empty', async () => {
+            const wrapper = mount(Cassa, { props: { ...props, externalReceipts: true } });
+            await tap(wrapper, 'Panino');
+
+            await wrapper.find('#sale-receipt').setValue('   ');
+            await checkoutButton(wrapper).trigger('click');
+
+            expect(sent().receipt_number).toBeNull();
+        });
+
+        it('says the page is not a fiscal document', () => {
+            const wrapper = mount(Cassa, { props });
+
+            expect(wrapper.text()).toContain('Documento non fiscale.');
+        });
+
+        it('links the summary for the organizer only', () => {
+            expect(mount(Cassa, { props }).find('a[href="orders.summary"]').exists()).toBe(false);
+
+            const organizer = mount(Cassa, { props: { ...props, canManageListino: true }, global: { mocks: { route: (name: string) => name } } });
+            const link = organizer.find('a[href="orders.summary"]');
+            expect(link.text()).toBe('Riepilogo per cassa');
         });
     });
 

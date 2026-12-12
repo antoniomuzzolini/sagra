@@ -113,4 +113,9 @@ describe('Comande', () => {
             expect(text).toContain('Pronto da consegnare (1)');
         });
     });
+
+    // D32: what Fieste shows and prints is never a fiscal document (step 4.4).
+    it('says the screen is not a fiscal document', () => {
+        expect(mount(Comande, { props }).text()).toContain('Documento non fiscale.');
+    });
 });

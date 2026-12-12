@@ -88,6 +88,9 @@ class ModuleAccessMatrixTest extends TestCase
 
             // Cassa: selling is open to any staff of the current event.
             'GET cassa' => ['get', 'cassa', $none, $page(self::bug(200, 403, '9.4'))],
+            // What the till took (step 4.4): the organizer's.
+            'GET cassa/riepilogo' => ['get', 'cassa/riepilogo', $none,
+                ['organizer' => 200, 'cucina' => 403, 'bar' => 403, 'ex' => 403, 'volunteer' => 403, 'stranger' => 200]],
             'POST orders' => ['post', 'orders', fn (array $r) => ['items' => [['product_id' => $r['product']->id, 'quantity' => 1]], 'paid' => true],
                 $areaCreate('items.0.product_id', 302)],
             // The payment of an order (step 1.1): at a till of an area, its

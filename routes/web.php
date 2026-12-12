@@ -9,6 +9,7 @@ use App\Http\Controllers\Manage\AreaManagementController;
 use App\Http\Controllers\Manage\ManagerAreaController;
 use App\Http\Controllers\Manage\ShiftManagementController;
 use App\Http\Controllers\OrderController;
+use App\Http\Controllers\OrderSummaryController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\SupplierController;
@@ -117,6 +118,8 @@ Route::middleware(['auth', 'staff', 'module:orders'])->group(function () {
     Route::post('current-till', [TillController::class, 'select'])->name('tills.select');
 });
 Route::middleware(['auth', 'organizer', 'module:orders'])->group(function () {
+    // What the till took, per serata and per till (step 4.4).
+    Route::get('cassa/riepilogo', OrderSummaryController::class)->name('orders.summary');
     Route::post('products', [ProductController::class, 'store'])->name('products.store');
     Route::put('products/{product}', [ProductController::class, 'update'])->name('products.update');
     Route::delete('products/{product}', [ProductController::class, 'destroy'])->name('products.destroy');

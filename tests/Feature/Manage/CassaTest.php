@@ -254,7 +254,7 @@ class CassaTest extends TestCase
 
         $shared = ['errors', 'name', 'quote', 'auth', 'flash', 'eventContext', 'modules'];
         $this->assertEqualsCanonicalizing(
-            ['event', 'canManageListino', 'tills', 'currentTillId', 'listino', 'areas', 'products', 'orders'],
+            ['event', 'canManageListino', 'tills', 'currentTillId', 'externalReceipts', 'paymentMethods', 'listino', 'areas', 'products', 'orders'],
             array_values(array_diff(array_keys($response->viewData('page')['props']), $shared)),
         );
 
@@ -263,6 +263,12 @@ class CassaTest extends TestCase
             ->where('event', ['id' => $this->event->id, 'name' => $this->event->name])
             ->where('canManageListino', true)
             ->where('currentTillId', $till->id)
+            ->where('externalReceipts', false)
+            ->where('paymentMethods', [
+                ['value' => 'cash', 'label' => 'Contanti'],
+                ['value' => 'card', 'label' => 'Carta'],
+                ['value' => 'mixed', 'label' => 'Misto'],
+            ])
             ->has('tills', 1, fn (Assert $t) => $t
                 ->where('id', $till->id)->where('name', 'Cassa 1')->where('areaId', null)
                 ->where('canManage', true)->where('productIds', [$panino->id]))
@@ -273,7 +279,8 @@ class CassaTest extends TestCase
                 ->where('areaId', $cucina->id)->where('area', 'Cucina')->where('subAreaId', null))
             ->has('orders', 1, fn (Assert $o) => $o
                 ->where('id', Order::firstOrFail()->id)->where('number', 1)->where('total', '7.00')
-                ->where('paid', true)->where('canChangePayment', true)->has('createdAt')
+                ->where('paid', true)->where('paymentMethod', 'cash')->where('receiptNumber', null)
+                ->where('canChangePayment', true)->has('createdAt')
                 ->where('items', [['name' => 'Panino', 'quantity' => 2]])));
     }
 

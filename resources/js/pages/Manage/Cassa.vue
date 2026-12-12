@@ -8,8 +8,8 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import { reloadPage, savePendingSale, takePendingSale } from '@/lib/pendingSale';
 import { uuid } from '@/lib/uuid';
 import { type BreadcrumbItem } from '@/types';
-import { Head, router, useForm } from '@inertiajs/vue3';
-import { Minus, Pencil, Plus, Trash2 } from 'lucide-vue-next';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import { ChartColumn, Minus, Pencil, Plus, Trash2 } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
 
 interface SubAreaOpt {
@@ -34,7 +34,11 @@ interface OrderRow {
     number: number;
     total: string;
     paid: boolean;
-    // Only whoever runs the order's till marks it paid or unpaid.
+    paymentMethod: string;
+    // The number of the receipt printed by the association's register (D32).
+    receiptNumber: string | null;
+    // Only whoever runs the order's till marks it paid or unpaid, and
+    // corrects how it was paid.
     canChangePayment: boolean;
     createdAt: string;
     items: { name: string; quantity: number }[];
@@ -57,6 +61,8 @@ const props = defineProps<{
     tills: TillRow[];
     currentTillId: number | null;
     listino: { id: number; name: string; price: string }[];
+    externalReceipts: boolean;
+    paymentMethods: { value: string; label: string }[];
 }>();
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Cassa', href: '/cassa' }];
@@ -102,6 +108,16 @@ function addToCart(p: ProductRow) {
     if (line) line.quantity++;
     else cart.value.push({ productId: p.id, name: p.name, price: Number(p.price), quantity: 1 });
 }
+// How the customer pays (step 4.4): cash unless the cashier says otherwise,
+// and back to cash after every sale. Not part of the cart: changing it keeps
+// the cart's id, so a sale that did go through isn't rung up twice. If it
+// did, the order shows up in the list with its method, to correct there.
+const paymentMethod = ref(pending?.paymentMethod ?? 'cash');
+// The receipt the association's own register printed (D32), if it uses one.
+const receiptNumber = ref(pending?.receiptNumber ?? '');
+
+const methodLabel = (value: string) => props.paymentMethods.find((m) => m.value === value)?.label ?? value;
+
 function dec(line: Line) {
     line.quantity--;
     if (line.quantity <= 0) cart.value = cart.value.filter((l) => l !== line);
@@ -119,13 +135,27 @@ function checkout() {
         if (event.detail.response.status !== 419) return;
         event.preventDefault();
         if (props.event) {
-            savePendingSale({ eventId: props.event.id, tillId: props.currentTillId, cartId, cart: cart.value, savedAt: Date.now() });
+            savePendingSale({
+                eventId: props.event.id,
+                tillId: props.currentTillId,
+                cartId,
+                cart: cart.value,
+                paymentMethod: paymentMethod.value,
+                receiptNumber: receiptNumber.value,
+                savedAt: Date.now(),
+            });
         }
         reloadPage();
     });
     router.post(
         route('orders.store'),
-        { items: cart.value.map((l) => ({ product_id: l.productId, quantity: l.quantity })), paid: true, client_uuid: cartId },
+        {
+            items: cart.value.map((l) => ({ product_id: l.productId, quantity: l.quantity })),
+            paid: true,
+            payment_method: paymentMethod.value,
+            receipt_number: props.externalReceipts && receiptNumber.value.trim() !== '' ? receiptNumber.value.trim() : null,
+            client_uuid: cartId,
+        },
         {
             // Only the orders change with a sale: the server computes nothing else.
             only: ['orders'],
@@ -133,7 +163,11 @@ function checkout() {
             // Without it Inertia remounts the page on every answer, and a
             // refused sale would take the cart with it.
             preserveState: true,
-            onSuccess: () => (cart.value = []),
+            onSuccess: () => {
+                cart.value = [];
+                paymentMethod.value = 'cash';
+                receiptNumber.value = '';
+            },
             onError: (errors) => (saleError.value = Object.values(errors)[0] ?? null),
             onFinish: () => {
                 checkingOut.value = false;
@@ -155,8 +189,16 @@ onMounted(() => {
     }
 });
 
+// Like a sale, a correction only changes the orders, and keeps the cart
+// being rung up on screen.
+const orderUpdate = { only: ['orders'], preserveScroll: true, preserveState: true };
+
 function togglePaid(order: OrderRow) {
-    router.put(route('orders.update', order.id), { paid: !order.paid }, { preserveScroll: true });
+    router.put(route('orders.update', order.id), { paid: !order.paid }, orderUpdate);
+}
+
+function changeMethod(order: OrderRow, value: string) {
+    router.put(route('orders.update', order.id), { payment_method: value }, orderUpdate);
 }
 
 const paidClass = (order: OrderRow) =>
@@ -254,13 +296,18 @@ function deleteProduct(p: ProductRow) {
 
     <AppLayout :breadcrumbs="breadcrumbs">
         <div class="flex h-full flex-1 flex-col gap-4 p-4">
-            <div>
-                <h1 class="text-xl font-semibold">Cassa</h1>
-                <p class="text-sm text-muted-foreground">
-                    Batti gli ordini di <span v-if="event" class="font-medium">{{ event.name }}</span
-                    ><span v-else>questo evento</span><span v-if="currentTill"> · sei alla {{ currentTill.name }}</span
-                    >.
-                </p>
+            <div class="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                    <h1 class="text-xl font-semibold">Cassa</h1>
+                    <p class="text-sm text-muted-foreground">
+                        Batti gli ordini di <span v-if="event" class="font-medium">{{ event.name }}</span
+                        ><span v-else>questo evento</span><span v-if="currentTill"> · sei alla {{ currentTill.name }}</span
+                        >.
+                    </p>
+                </div>
+                <Button v-if="canManageListino && event" variant="outline" size="sm" as-child>
+                    <Link :href="route('orders.summary')"><ChartColumn class="h-4 w-4" /> Riepilogo per cassa</Link>
+                </Button>
             </div>
 
             <p v-if="!event" class="text-sm text-muted-foreground">Nessun evento selezionato. Creane uno da <strong>Eventi</strong>.</p>
@@ -324,8 +371,31 @@ function deleteProduct(p: ProductRow) {
                             <span class="text-sm text-muted-foreground">Totale</span>
                             <span class="text-lg font-semibold">{{ euro(cartTotal) }}</span>
                         </div>
+                        <div class="grid gap-1">
+                            <span id="sale-method" class="text-xs text-muted-foreground">Pagamento</span>
+                            <div class="grid grid-cols-3 gap-1" role="group" aria-labelledby="sale-method">
+                                <Button
+                                    v-for="m in paymentMethods"
+                                    :key="m.value"
+                                    type="button"
+                                    size="sm"
+                                    :variant="paymentMethod === m.value ? 'secondary' : 'outline'"
+                                    :aria-pressed="paymentMethod === m.value"
+                                    @click="paymentMethod = m.value"
+                                >
+                                    {{ m.label }}
+                                </Button>
+                            </div>
+                        </div>
+                        <div v-if="externalReceipts" class="grid gap-1">
+                            <Label for="sale-receipt" class="text-xs font-normal text-muted-foreground"
+                                >N. scontrino del registratore <span>(facoltativo)</span></Label
+                            >
+                            <Input id="sale-receipt" v-model="receiptNumber" maxlength="50" autocomplete="off" class="h-9" />
+                        </div>
                         <Button :disabled="cart.length === 0 || checkingOut" @click="checkout">Incassa {{ euro(cartTotal) }}</Button>
                         <InputError :message="saleError ?? undefined" />
+                        <p class="text-xs text-muted-foreground">Documento non fiscale.</p>
                     </div>
                 </div>
             </template>
@@ -344,7 +414,18 @@ function deleteProduct(p: ProductRow) {
                             <p class="truncate text-sm text-muted-foreground">
                                 {{ order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ') }}
                             </p>
+                            <p v-if="order.receiptNumber" class="text-xs text-muted-foreground">Scontrino n. {{ order.receiptNumber }}</p>
                         </div>
+                        <select
+                            v-if="order.canChangePayment"
+                            :value="order.paymentMethod"
+                            :aria-label="`Pagamento dell'ordine ${order.number}`"
+                            class="h-7 rounded-md border border-input bg-transparent px-2 text-xs"
+                            @change="changeMethod(order, ($event.target as HTMLSelectElement).value)"
+                        >
+                            <option v-for="m in paymentMethods" :key="m.value" :value="m.value">{{ m.label }}</option>
+                        </select>
+                        <span v-else-if="order.paid" class="text-xs text-muted-foreground">{{ methodLabel(order.paymentMethod) }}</span>
                         <button
                             v-if="order.canChangePayment"
                             type="button"

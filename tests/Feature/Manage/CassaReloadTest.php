@@ -148,9 +148,13 @@ class CassaReloadTest extends TestCase
             ->assertSessionHasNoErrors();
     }
 
+    /**
+     * Each request with the manager as loaded from the database, as a real
+     * request has it: no relation left loaded by the previous one.
+     */
     private function page(): TestResponse
     {
-        return $this->actingAs($this->manager)->withSession(['current_event_id' => $this->event->id])->get('/cassa');
+        return $this->actingAs($this->manager->fresh())->withSession(['current_event_id' => $this->event->id])->get('/cassa');
     }
 
     /**
@@ -158,7 +162,7 @@ class CassaReloadTest extends TestCase
      */
     private function reloadOrders(): TestResponse
     {
-        return $this->actingAs($this->manager)->withSession(['current_event_id' => $this->event->id])->get('/cassa', [
+        return $this->actingAs($this->manager->fresh())->withSession(['current_event_id' => $this->event->id])->get('/cassa', [
             'X-Inertia' => 'true',
             'X-Inertia-Version' => (string) app(HandleInertiaRequests::class)->version(Request::create('/')),
             'X-Inertia-Partial-Component' => 'Manage/Cassa',

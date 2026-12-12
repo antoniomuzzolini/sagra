@@ -12,7 +12,7 @@ import { Bell, Check, Send } from 'lucide-vue-next';
 import { ref } from 'vue';
 
 const props = defineProps<{
-    organization: { name: string; notifySeatFreed: boolean; notifyNewShifts: boolean; privacyContact: string | null };
+    organization: { name: string; notifySeatFreed: boolean; notifyNewShifts: boolean; privacyContact: string | null; externalReceipts: boolean };
     channels: { push: boolean; email: boolean };
     vapidConfigured: boolean;
     vapidPublicKey: string | null;
@@ -25,6 +25,7 @@ const form = useForm({
     notify_seat_freed: props.organization.notifySeatFreed,
     notify_new_shifts: props.organization.notifyNewShifts,
     privacy_contact: props.organization.privacyContact ?? '',
+    external_receipts: props.organization.externalReceipts,
 });
 
 const saved = ref(false);
@@ -109,6 +110,21 @@ function sendTest() {
                         </span>
                     </Label>
                     <InputError :message="form.errors.notify_new_shifts" />
+                </div>
+
+                <div class="grid gap-3 rounded-xl border p-4">
+                    <p class="text-sm font-medium">Cassa</p>
+                    <Label class="flex items-start gap-3 font-normal">
+                        <Checkbox v-model:checked="form.external_receipts" class="mt-0.5" />
+                        <span>
+                            Lo scontrino lo emette il vostro registratore di cassa
+                            <span class="block text-sm text-muted-foreground">
+                                Fieste non emette scontrini fiscali: stampa solo documenti non fiscali. Se battete lo scontrino con il vostro
+                                registratore, la cassa chiede il suo numero e lo salva con l'ordine.
+                            </span>
+                        </span>
+                    </Label>
+                    <InputError :message="form.errors.external_receipts" />
                 </div>
 
                 <div class="flex items-center gap-3">

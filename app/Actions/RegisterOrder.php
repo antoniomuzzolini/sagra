@@ -3,6 +3,7 @@
 namespace App\Actions;
 
 use App\Enums\OrderItemStatus;
+use App\Enums\PaymentMethod;
 use App\Models\Event;
 use App\Models\Order;
 use App\Models\Person;
@@ -28,7 +29,7 @@ use Illuminate\Validation\ValidationException;
 final class RegisterOrder
 {
     /**
-     * @param  array<string, mixed>  $input  as the till sends it: items (product_id, quantity), paid, notes, client_uuid
+     * @param  array<string, mixed>  $input  as the till sends it: items (product_id, quantity), paid, payment_method, receipt_number, notes, client_uuid
      * @return Order the new order, or the one already registered with the same client_uuid
      *
      * @throws AuthorizationException when $actor doesn't sell at $event
@@ -69,23 +70,33 @@ final class RegisterOrder
             ],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:999'],
             'paid' => ['boolean'],
+            'payment_method' => ['nullable', Rule::enum(PaymentMethod::class)],
+            // The receipt printed by the association's own register (D32).
+            'receipt_number' => ['nullable', 'string', 'max:50'],
             'notes' => ['nullable', 'string', 'max:1000'],
         ], [
             'items.required' => 'Aggiungi almeno un prodotto.',
             // Switched off, or taken off this till's menu, while it sold.
             'items.*.product_id.exists' => 'Un prodotto del carrello non è più in vendita a questa cassa: toglilo e riprova.',
             'items.*.product_id.in' => 'Un prodotto del carrello non è più in vendita a questa cassa: toglilo e riprova.',
+            'payment_method' => 'Scegli contanti, carta o misto.',
+            'receipt_number.max' => 'Il numero dello scontrino è al massimo di 50 caratteri.',
         ])->validate();
 
         return DB::transaction(function () use ($actor, $event, $till, $data, $uuid) {
             $products = Product::query()->whereIn('id', collect($data['items'])->pluck('product_id'))->get()->keyBy('id');
 
+            $paid = $data['paid'] ?? true;
             $values = [
                 'event_id' => $event->id,
                 'till_id' => $till?->id,
                 'number' => (int) Order::where('event_id', $event->id)->max('number') + 1,
-                'paid' => $data['paid'] ?? true,
-                'payment_method' => 'cash',
+                'paid' => $paid,
+                'payment_method' => $data['payment_method'] ?? PaymentMethod::Cash->value,
+                // Paid at the till: the cashier took the money, now (step 4.4).
+                'paid_at' => $paid ? now() : null,
+                'paid_by' => $paid ? $actor->id : null,
+                'receipt_number' => $data['receipt_number'] ?? null,
                 'notes' => $data['notes'] ?? null,
                 'created_by' => $actor->id,
                 'total' => 0,

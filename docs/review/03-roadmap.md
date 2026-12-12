@@ -4567,13 +4567,16 @@ staging da fare)** · Dipende da: 4.1, 0.12 · Stima: 1 giorno
     accessi (`GET cassa · stranger`).
 - **Le suite:** SQLite e PostgreSQL 1481 test, concorrenza 9, frontend
   139. Pint, ESLint e Prettier puliti; `npm run build` passa.
+- **In CI**, sul commit `d2ec232` (annotato dal 4.4, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1481 test e i 9 di
+  concorrenza; `:d2ec232…` è su GHCR.
 
 *Completato quando*
 - **«Incassa» dopo una sessione scaduta produce un solo ordine e nessun
   modale:** provato in locale nel browser, cancellando la riga della
   sessione, che per Laravel equivale alla sessione scaduta. Anche con due
   casse e senza cookie remember.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):** la prova in staging con `SESSION_LIFETIME=1` e
   «Incassa» dopo due minuti; il deploy.
 
@@ -4627,8 +4630,261 @@ staging da fare)** · Dipende da: 4.1, 0.12 · Stima: 1 giorno
 - *Completato quando:* in staging con `SESSION_LIFETIME=1`, "Incassa" dopo due
   minuti di inattività produce un solo ordine e nessun modale.
 
-**4.4 — Traccia dei pagamenti e riepilogo per cassa** · Dipende da: 4.1, 1.1,
-0.10 · Decisione: D29, D32 · Stima: 1 giorno
+**4.4 — Traccia dei pagamenti e riepilogo per cassa ✔ fatto (12/12/2026)** ·
+Dipende da: 4.1, 1.1, 0.10 · Decisione: D29, D32 · Stima: 1 giorno
+
+**Esito.**
+- **Ogni pagamento ha un autore.** Un ordine pagato alla cassa registra chi
+  ha incassato e quando (`paid_at`, `paid_by`). Ogni cambio dopo la vendita
+  lascia una riga in `order_payment_changes` con l'autore e il pagamento
+  com'è dopo il cambio: pagato o da pagare, e metodo.
+- **Il metodo di pagamento.** Sopra «Incassa» si sceglie contanti, carta o
+  misto; parte da contanti e ci torna dopo ogni vendita. Chi gestisce la
+  cassa lo corregge dalla lista degli ordini.
+- **La modalità affiancata (D32).** Un interruttore nelle impostazioni
+  dell'organizzazione: se lo scontrino lo emette il registratore
+  dell'associazione, la cassa chiede il suo numero, facoltativo, e lo salva
+  con l'ordine.
+- **Il riepilogo per cassa e per serata**, in `/cassa/riepilogo`, per
+  l'organizzatore: ordini, pagato, da pagare, pagato per metodo e cambi di
+  pagamento. Una tabella per serata, una riga per cassa; si stampa. Una
+  serata finisce alle 5 del mattino.
+- **«Documento non fiscale»** su cassa, comande e riepilogo.
+- **Test.** 19 PHP nuovi, 1 di concorrenza e 23 Vitest. Le suite:
+  SQLite e PostgreSQL 1506 test, concorrenza 10, frontend 162.
+
+*Codice*
+- **La migrazione** `2026_12_12_000001_track_order_payments`, additiva:
+  - su `orders`: `paid_at` (`timestamp`, ora locale come `created_at`,
+    D36), `paid_by` (verso `people`, `nullOnDelete`) e `receipt_number`
+    (50 caratteri);
+  - la tabella `order_payment_changes`: `tenant_id`, `order_id`, `paid`,
+    `payment_method`, `person_id` nullable, `created_at`. La colonna
+    `device_id` arriva con l'11.2.
+- **`App\Enums\PaymentMethod`:** contanti, carta, misto, con le etichette.
+  La colonna `payment_method` resta una stringa, com'era dallo 0.10.
+- **`RegisterOrder`:** valida il metodo (l'enum) e il numero dello
+  scontrino, con i messaggi italiani. Un ordine che nasce pagato ha
+  `paid_at` e `paid_by` del cassiere; uno da pagare li ha vuoti.
+- **`App\Actions\ChangeOrderPayment`** (D23), nuova:
+  - `allows()` è la regola dell'1.1, spostata dal controller, più il
+    controllo che l'ordine sia della stessa associazione;
+  - `__invoke()` cambia `paid`, il metodo o entrambi. Legge l'ordine con
+    `lockForUpdate()`: una richiesta che non cambia niente, come il secondo
+    di due tocchi, non scrive niente. Se cambia `paid`, aggiorna `paid_at` e
+    `paid_by` (adesso e l'autore, oppure vuoti); un metodo corretto lascia
+    com'era chi ha incassato. Poi scrive la riga del cambio.
+- **`OrderController`:** `update` passa dall'Action; `store` passa metodo e
+  scontrino; le righe degli ordini hanno `paymentMethod` e `receiptNumber`;
+  due prop nuove, `externalReceipts` e `paymentMethods`.
+- **`OrderSummaryController`**, nuovo, e la rotta `orders.summary`, nel
+  gruppo dell'organizzatore con il modulo Ordini. Conta in centesimi, così
+  i totali tornano al centesimo.
+- **`OrganizationController`:** l'impostazione `external_receipts`. Un
+  modulo che non la manda la lascia com'è.
+- **Il frontend:**
+  - `Cassa.vue`: il metodo sopra «Incassa»; il numero dello scontrino se
+    l'organizzazione lo usa; nella lista il metodo, un `select` per chi
+    gestisce la cassa, e il numero dello scontrino; il link al riepilogo
+    per l'organizzatore. Pagato, da pagare e metodo ricaricano solo gli
+    ordini e tengono lo stato, come la vendita del 4.3;
+  - la vendita salvata del 4.3 tiene anche metodo e scontrino;
+  - `CassaSummary.vue`, nuova; `Organization.vue`, l'interruttore;
+    `Comande.vue`, la scritta.
+- **Il resto:** le quattro classi nuove nella lista del modulo ordini di
+  `Modules.php`; D23 (l'elenco delle Action), D29 e D32: lo stato.
+
+*Test nuovi*
+- **`OrderPaymentTest`** (15):
+  - una vendita pagata ha `paid_by` uguale al cassiere e `paid_at` adesso,
+    e nessuna riga di cambio; una da pagare non ha né l'uno né l'altro;
+  - il metodo è salvato, contanti se manca; uno sconosciuto è rifiutato con
+    il messaggio italiano;
+  - il numero dello scontrino è salvato, al massimo 50 caratteri;
+  - la cassa mostra metodo e scontrino di ogni ordine;
+  - da pagato a da pagare e di nuovo pagato: due righe, ognuna con il suo
+    autore, e `paid_at`/`paid_by` che seguono;
+  - un metodo corretto è un cambio, e lascia chi ha incassato;
+  - `paid` e metodo insieme fanno una riga sola;
+  - chiedere ciò che c'è già non scrive niente;
+  - senza `paid` né metodo, o con valori sbagliati, il messaggio italiano;
+  - l'Action rifiuta un organizzatore di un'altra associazione, e segue
+    l'area della cassa come l'1.1;
+  - l'interruttore dell'organizzazione accende e spegne il numero dello
+    scontrino in cassa.
+- **`CassaSummaryTest`** (4), su dati di factory: due casse, due serate e
+  ordini senza cassa; un ordine alle 00:30 e uno alle 04:59 vanno nella
+  serata prima, uno alle 05:00 nella sua; metodi, da pagare, cambi e somme
+  al centesimo (0,10 + 0,20); un altro evento resta fuori; un evento senza
+  ordini; un organizzatore senza eventi.
+- **`OrderPaymentRaceTest`** (concorrenza): 4 processi segnano da pagare
+  gli stessi 20 ordini. Ognuno aspetta tra la lettura e la scrittura: senza
+  il lock tutti leggerebbero «pagato». Risultato: 20 righe, una per ordine.
+- **Vitest:**
+  - `Cassa.test.ts` (14): il metodo (contanti all'inizio, quello
+    scelto nella vendita, di nuovo contanti dopo, invariato dopo un
+    errore); lo stesso id del carrello se cambia solo il metodo; il numero
+    dello scontrino (nascosto senza l'impostazione, pulito degli spazi,
+    vuoto dopo la vendita, `null` se vuoto); metodo e scontrino attraverso
+    il ricaricamento del 4.3, e una vendita salvata prima del 4.4 che parte
+    in contanti; il `select` del metodo; il metodo per gli altri solo sugli
+    ordini pagati; lo scontrino nella lista; pagato senza perdere il
+    carrello; la scritta; il link solo per l'organizzatore;
+  - `CassaSummary.test.ts` (6): le tabelle, i nomi delle serate, i totali
+    dell'evento, la scritta e la stampa, nessun ordine, nessun evento;
+  - `Organization.test.ts` (2), nuovo: l'interruttore;
+  - `Comande.test.ts` (1): la scritta.
+
+*Test aggiornati*
+- **`CassaTest::test_the_pos_props_shape`:** le prop `externalReceipts` e
+  `paymentMethods`, e metodo e scontrino nella riga dell'ordine.
+- **`CassaReloadTest`:** ogni richiesta usa il responsabile riletto dal
+  database (`fresh()`). Con lo stesso oggetto, dalla seconda richiesta la
+  relazione `tenant` era già caricata, e la pagina intera costava una query
+  in meno: 30 contro 31.
+- **`Cassa.test.ts`:** il payload della vendita ha `payment_method` e
+  `receipt_number`; pagato e da pagare con `only` e `preserveState`.
+- **Le matrici:** la riga `GET cassa/riepilogo` in `ModuleAccessMatrixTest`
+  (200 solo all'organizzatore); un cambio di pagamento nel fixture di
+  `TwoTenants`, e `order_payment_changes` tra i tipi che lo snapshot deve
+  avere; `cassa/riepilogo` tra le pagine che l'organizzatore di
+  `ListingIsolationTest` deve aprire.
+
+- **Sul codice di prima** (il codice messo da parte con `git stash`, i test
+  di adesso):
+  - falliscono 14 dei 15 test di `OrderPaymentTest`. Passa quello della
+    vendita da pagare: sul codice di prima `paid_at` e `paid_by` non
+    esistono, quindi sono vuoti;
+  - falliscono i 4 di `CassaSummaryTest`, il test delle prop di
+    `CassaTest` e le 6 righe nuove della matrice dei moduli;
+  - falliscono tutti i test tra associazioni (`CrossTenantMatrixTest`,
+    `ListingIsolationTest`), ma solo perché il fixture crea un
+    `OrderPaymentChange`;
+  - `CassaReloadTest` passa: `fresh()` serve al codice nuovo, dove la
+    pagina legge l'impostazione dell'organizzazione;
+  - Vitest: falliscono 13 dei 14 test nuovi della cassa (passa «nessun
+    numero di scontrino senza l'impostazione») e i 2 aggiornati, i test
+    nuovi di `Organization.test.ts` e di `Comande.test.ts`, e
+    `CassaSummary.test.ts` non trova la pagina.
+
+  Verificato.
+
+*Verifiche (in locale)*
+- **La migrazione** avanti, indietro e di nuovo avanti, su SQLite e su
+  PostgreSQL.
+- **Mutazioni: 71 su 71 uccise**, le PHP su SQLite e PostgreSQL:
+  - in `RegisterOrder` (10): chi ha incassato e l'ora sempre messi o mai
+    messi; il metodo ignorato o non validato; il numero dello scontrino non
+    salvato o con un altro limite; senza uno dei due messaggi;
+  - in `ChangeOrderPayment` (15):
+    - senza il controllo dell'associazione;
+    - una richiesta che non cambia niente registrata;
+    - un metodo corretto che toglie il «pagato», o ignorato;
+    - chi ha incassato o l'ora non aggiornati, o una correzione del metodo
+      che cambia chi ha incassato;
+    - nessuna riga, una riga senza autore, con il `paid` di prima o
+      sempre in contanti;
+    - senza il messaggio;
+    - la cassa senza area o l'ordine senza cassa aperti a tutti;
+    - **senza il lock**: lo prende `OrderPaymentRaceTest`;
+  - in `OrderController` (6): l'impostazione sempre spenta; metodo o
+    scontrino tolti dalla riga dell'ordine, dalla vendita o dal cambio;
+  - nel riepilogo (9): la serata che finisce alle 4 o alle 6; il metodo
+    sommato anche sugli ordini da pagare; nessun cambio; le casse non
+    ordinate, o «Senza cassa» per prima; le serate non ordinate; gli ordini
+    di tutta l'associazione; il pagato al posto del da pagare;
+  - nelle impostazioni (4): non salvata, qualunque valore, spenta da un
+    modulo che non la manda, sempre spenta nella pagina;
+  - nel frontend (27): in `Cassa.vue` il metodo non inviato o non
+    riportato a contanti; lo scontrino non svuotato, non pulito, inviato
+    vuoto, o il campo sempre visibile; il metodo che rinnova l'id del
+    carrello; metodo o scontrino persi nella vendita salvata; pagato e
+    metodo senza `preserveState` o senza `only`; il `select` che manda
+    `paid`, o visibile a tutti; il metodo per gli altri anche sugli ordini
+    da pagare; lo scontrino non elencato; il link per tutti; senza la
+    scritta. In `CassaSummary.vue`: senza la scritta, senza la stampa, la
+    stampa anche senza ordini, il totale della serata con una cassa sola,
+    senza «Senza cassa», i metodi dell'evento sbagliati, il pagato al posto
+    del da pagare. La scritta in `Comande.vue`; l'interruttore in
+    `Organization.vue`.
+- **Due correzioni durante le mutazioni:**
+  - «serate non ordinate» sopravviveva su SQLite. SQLite legge gli ordini
+    dall'indice `(event_id, number)`, e la factory dà numeri a caso: a
+    volte venerdì era già primo. Ora il test numera gli ordini nell'ordine
+    in cui li crea;
+  - la prima versione di «`select` per tutti» rompeva la compilazione del
+    template (un `v-else-if` senza `v-if`), quindi non provava niente.
+    Ora è `v-if="true"`.
+- **Nel browser** (Chromium a 390 px, `php artisan serve` su un database
+  di prova):
+  - l'interruttore nelle impostazioni si salva;
+  - una vendita con carta e scontrino « 0042-0017 » salva `card` e il
+    numero senza spazi, con chi ha incassato e l'ora; poi la cassa torna su
+    contanti, con il campo vuoto;
+  - con un carrello in corso, la correzione a «Misto» e il badge «Pagato»
+    → «Da pagare» lasciano il carrello, e scrivono due righe di cambio con
+    l'autore;
+  - il riepilogo, dal link, ha la riga della cassa, e la pagina non scorre
+    in orizzontale: scorre solo la tabella, nel suo riquadro. L'intestazione
+    «Da pagare» andava a capo; ora resta su una riga.
+- **Le suite:** SQLite e PostgreSQL 1506 test, concorrenza 10, frontend
+  162. Pint, ESLint e Prettier puliti; `npm run build` passa.
+
+*Completato quando*
+- **Un ordine creato pagato ha `paid_by` uguale al cassiere:**
+  `test_a_paid_sale_records_the_cashier_and_the_time`.
+- **Ogni cambio di `paid` lascia una riga con l'autore:**
+  `test_marking_unpaid_and_paid_again_leaves_a_row_each_with_its_author`.
+- **Il metodo di pagamento è salvato e sommato nel riepilogo:**
+  `test_the_payment_method_is_saved_and_cash_is_the_default` e
+  `test_it_adds_up_per_serata_per_till_and_per_method`.
+- **Il riepilogo su dati di factory:** `CassaSummaryTest`.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):** il deploy, fuori dalle fasi di servizio. La
+  migrazione è additiva: gli ordini di prima restano senza `paid_at` né
+  `paid_by`.
+
+*Deviazioni dal piano*
+1. **La riga del cambio tiene anche il metodo.** Il piano aveva `order_id`,
+   `paid`, `person_id` e `created_at`. Ho aggiunto `payment_method` e
+   `tenant_id`: una correzione del metodo cambia ciò che il riepilogo somma
+   per metodo, quindi è un cambio da tracciare come `paid`. `tenant_id`,
+   come tutte le tabelle dell'associazione, la fa entrare negli snapshot
+   dei test tra associazioni.
+2. **Un'Action per il cambio (D23).** Il piano non la chiedeva. Il cambio
+   ora scrive due tabelle, e avrà un secondo ingresso con il blocco 11
+   (i dispositivi). La regola dell'1.1 si è spostata dal controller
+   all'Action, con un controllo in più sull'associazione dell'ordine.
+3. **Il lock e i doppi tocchi.** Due tocchi insieme sul badge, o su due
+   tablet, avrebbero scritto due righe per un solo cambio. L'ordine si
+   legge con `lockForUpdate()`, e una richiesta che non cambia niente non
+   scrive. Lo prova `OrderPaymentRaceTest`.
+4. **Una serata finisce alle 5 del mattino.** Il piano non diceva dove
+   finisce una serata. Un ordine alle 00:30 è della sera prima, e un ordine
+   sta nella serata in cui è stato battuto, anche se pagato dopo. La costante
+   `SERATA_ENDS_AT_HOUR` è nel controller, e la pagina lo scrive.
+5. **Lo scontrino è un'impostazione dell'organizzazione**, spenta di
+   default: chi non certifica non vede il campo. Si scrive alla vendita, e
+   dopo non si corregge: per correggerlo servirebbe un'altra traccia.
+6. **Misto senza importi.** Un pagamento misto non dice quanto in contanti
+   e quanto con carta: nel riepilogo è una colonna sua. Dividerlo
+   chiederebbe due importi alla cassa per ogni vendita mista.
+7. **Gli ordini di prima.** Niente riempimento di `paid_at` e `paid_by`
+   (D41): `created_at` e `created_by` dicono già quando e chi ha battuto
+   l'ordine, e il riepilogo non usa `paid_at`.
+8. **Il metodo non rinnova l'id del carrello.** Se la prima vendita è
+   passata in contanti e il cassiere cambia in carta e ritocca «Incassa»,
+   torna l'ordine in contanti, che si corregge dalla lista. Rinnovare l'id
+   farebbe un secondo ordine.
+9. **Pagato e da pagare tengono il carrello.** Prima il badge ricaricava
+   la pagina intera e la rimontava: un carrello in corso spariva. Ora,
+   come la vendita del 4.3, ricarica solo gli ordini con `preserveState`.
+10. **«Documento non fiscale»** su cassa, comande e riepilogo, le
+    schermate che esistono. Non ci sono altre stampe: i tagliandi sono il
+    4.7.
+
+**Il piano originale**
+
 - *Cosa:*
   - `paid_at` e `paid_by`, valorizzati anche in `RegisterOrder` quando
     l'ordine nasce pagato;

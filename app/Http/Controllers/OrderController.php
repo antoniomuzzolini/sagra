@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\ChangeOrderPayment;
 use App\Actions\RegisterOrder;
+use App\Enums\PaymentMethod;
 use App\Models\Event;
 use App\Models\Order;
 use App\Models\Person;
@@ -24,7 +26,7 @@ use Inertia\Response;
  */
 class OrderController extends Controller
 {
-    public function index(Request $request): Response
+    public function index(Request $request, ChangeOrderPayment $changePayment): Response
     {
         $person = $request->user();
         $current = CurrentEvent::resolve($person, $request->session()->get('current_event_id'));
@@ -41,6 +43,10 @@ class OrderController extends Controller
             'canManageListino' => fn () => $person->isOrganizer(),
             'tills' => fn () => $this->tillRows($person, $tills),
             'currentTillId' => fn () => $till?->id,
+            // The association prints its receipts on a register of its own
+            // (D32): the till asks for the receipt's number.
+            'externalReceipts' => fn () => (bool) $person->tenant?->setting('external_receipts', false),
+            'paymentMethods' => fn () => PaymentMethod::options(),
             // The whole listino, to compose a till's menu from.
             'listino' => fn () => $current
                 ? Product::query()->where('event_id', $current->id)->orderBy('name')->get()
@@ -58,7 +64,7 @@ class OrderController extends Controller
                 'area' => $p->area?->name,
                 'subAreaId' => $p->sub_area_id,
             ]),
-            'orders' => fn () => $this->orderRows($person, $current, $till),
+            'orders' => fn () => $this->orderRows($person, $current, $till, $changePayment),
         ]);
     }
 
@@ -75,18 +81,21 @@ class OrderController extends Controller
             $request->user(),
             $current,
             $this->currentTill($request, $this->tills($current)),
-            $request->only(['items', 'paid', 'notes', 'client_uuid']),
+            $request->only(['items', 'paid', 'payment_method', 'receipt_number', 'notes', 'client_uuid']),
         );
 
         return back();
     }
 
-    public function update(Request $request, Order $order): RedirectResponse
+    /**
+     * Marking an order paid or unpaid, or correcting its method: who may,
+     * and the trace it leaves, are ChangeOrderPayment's (step 4.4).
+     */
+    public function update(Request $request, Order $order, ChangeOrderPayment $changePayment): RedirectResponse
     {
         $this->authorizeTenant($request, $order);
-        abort_unless($this->canChangePayment($request->user(), $order), 403);
 
-        $order->update($request->validate(['paid' => ['required', 'boolean']]));
+        $changePayment($request->user(), $order, $request->only(['paid', 'payment_method']));
 
         return back();
     }
@@ -156,7 +165,7 @@ class OrderController extends Controller
      *
      * @return Collection<int, array<string, mixed>>
      */
-    private function orderRows(Person $person, ?Event $event, ?Till $till): Collection
+    private function orderRows(Person $person, ?Event $event, ?Till $till, ChangeOrderPayment $changePayment): Collection
     {
         if ($event === null) {
             return collect();
@@ -170,8 +179,8 @@ class OrderController extends Controller
         // The orders on the page share their till, or have none: one check per
         // till, not per order.
         $paymentByTill = [];
-        $canChangePayment = function (Order $order) use ($person, &$paymentByTill): bool {
-            return $paymentByTill[$order->till_id ?? 0] ??= $this->canChangePayment($person, $order);
+        $canChangePayment = function (Order $order) use ($person, $changePayment, &$paymentByTill): bool {
+            return $paymentByTill[$order->till_id ?? 0] ??= $changePayment->allows($person, $order);
         };
 
         return $orders->map(fn (Order $o) => [
@@ -179,32 +188,11 @@ class OrderController extends Controller
             'number' => $o->number,
             'total' => $o->total,
             'paid' => $o->paid,
+            'paymentMethod' => $o->payment_method,
+            'receiptNumber' => $o->receipt_number,
             'canChangePayment' => $canChangePayment($o),
             'createdAt' => $o->created_at->toIso8601String(),
             'items' => $o->items->map(fn ($i) => ['name' => $i->name, 'quantity' => $i->quantity])->values(),
         ]);
-    }
-
-    /**
-     * Who marks an order paid or unpaid: the organizer; at a till of an
-     * area, that area's responsabile; at a till with no area, the organizer
-     * only; with no till (an event without tills, or older orders), anyone
-     * with a role in the order's event.
-     *
-     * @see docs/review/03-roadmap.md step 1.1
-     */
-    private function canChangePayment(Person $person, Order $order): bool
-    {
-        if ($person->isOrganizer()) {
-            return true;
-        }
-
-        $till = $order->till;
-
-        return match (true) {
-            $till === null => $person->roles()->where('event_id', $order->event_id)->exists(),
-            $till->area_id === null => false,
-            default => $person->managesArea($till->area_id),
-        };
     }
 }

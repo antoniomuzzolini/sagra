@@ -7,6 +7,7 @@ use App\Models\Area;
 use App\Models\Event;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\OrderPaymentChange;
 use App\Models\Person;
 use App\Models\PersonRole;
 use App\Models\Phase;
@@ -100,6 +101,14 @@ trait TwoTenants
             'status' => 'pending',
             'area_id' => $area->id,
             'sub_area_id' => $subArea->id,
+        ]);
+        // Its payment changed once after the sale (step 4.4).
+        OrderPaymentChange::create([
+            'tenant_id' => $tenant->id,
+            'order_id' => $order->id,
+            'paid' => true,
+            'payment_method' => 'card',
+            'person_id' => $manager->id,
         ]);
 
         $supplier = Supplier::factory()->create(['tenant_id' => $tenant->id, 'name' => "Fornitore {$marker}", 'email' => "fornitore.{$marker}@example.com", 'notes' => "Note {$marker}"]);

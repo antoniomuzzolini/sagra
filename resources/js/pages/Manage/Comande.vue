@@ -81,6 +81,7 @@ function waitedMinutes(iso: string | null): number | null {
                     ><span v-if="event"> · {{ event.name }}</span
                     >. La pagina si aggiorna da sola.
                 </p>
+                <p class="text-xs text-muted-foreground">Documento non fiscale.</p>
             </div>
 
             <p v-if="!event" class="text-sm text-muted-foreground">Nessun evento selezionato.</p>
