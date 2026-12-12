@@ -164,7 +164,7 @@ class CrossTenantMatrixTest extends TestCase
         $before = $this->snapshot($this->a);
 
         foreach (['people', 'events', 'areas', 'sub_areas', 'shifts', 'shift_signups', 'person_roles', 'magic_links', 'products',
-            'tills', 'orders', 'order_items', 'order_payment_changes', 'pos_telemetry_reports', 'suppliers', 'supplies', 'supply_attachments', 'tenants', 'product_till', 'files'] as $kind) {
+            'tills', 'orders', 'order_items', 'order_payment_changes', 'event_order_counters', 'pos_telemetry_reports', 'suppliers', 'supplies', 'supply_attachments', 'tenants', 'product_till', 'files'] as $kind) {
             $this->assertNotEmpty($before[$kind], $kind);
         }
         $this->assertEmpty(array_filter($before, fn ($rows) => collect($rows)->contains(fn ($row) => str_contains(json_encode($row), 'mrkb'))));

@@ -4343,6 +4343,9 @@ registra.
   - nel log, una riga `POS telemetry` per invio, senza la persona.
 - **Le suite:** SQLite e PostgreSQL 1560 test, concorrenza 10, frontend
   199. Pint, ESLint e Prettier puliti; `npm run build` passa.
+- **In CI**, sul commit `d923ddf` (annotato dal 4.2, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1560 test e i 10 di
+  concorrenza; `:d923ddf…` è su GHCR.
 
 *Completato quando* (il piano non lo diceva: sono i suoi test e D31)
 - **Dopo un 419 simulato e un nuovo mount il contatore viene inviato e
@@ -4354,7 +4357,7 @@ registra.
   `test_an_event_of_another_association_is_refused`.
 - **L'export per evento ha le colonne attese:**
   `test_the_export_has_a_row_per_report_with_the_expected_columns`.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):**
   - il deploy con la migrazione, fuori dalle fasi di servizio e **prima
     del primo evento piccolo** con la cassa di Fieste: D31 vuole la
@@ -4529,7 +4532,8 @@ quest'ordine:
    (strumentazione, per le misure di D31). **✔ codice completo** con il 3.2
    (12/12/2026); deploy e migrazioni da fare (maintainer);
 2. **prima di un evento con due o più casse:** 4.2 (numerazione sotto
-   concorrenza);
+   concorrenza). **✔ codice completo** (12/12/2026); deploy e migrazione da
+   fare (maintainer);
 3. **prima di un evento con tagliandi stampati o display:** 4.7 e 4.8, sulle
    stampanti e sul display scelti;
 4. **prima di sostituire la cassa a noleggio (2028):** 4.5, la prova generale
@@ -4737,8 +4741,184 @@ quest'ordine:
     stesso ordine → `Order::count() === 25`, nessun 500, ogni ordine con le
     righe di un solo invio.
 
-**4.2 — Numerazione sotto concorrenza** · Dipende da: 4.1, 0.11 · Decisione:
-D29 (⚠ conferma prima di iniziare) · Stima: 1 giorno
+**4.2 — Numerazione sotto concorrenza ✔ fatto (12/12/2026)** · Dipende da:
+4.1, 0.11 · Decisione: D29 (✔ confermata il 16/10/2026, vedi §11) · Stima:
+1 giorno
+
+**Esito.**
+- **Due casse che vendono insieme non si contendono più il numero.** Ogni
+  vendita blocca il contatore del suo evento: le vendite dello stesso
+  evento si mettono in fila per il tempo di scrivere l'ordine, e nessuna
+  fallisce perché un'altra ha preso lo stesso numero. Sul codice di prima,
+  4 casse × 25 vendite ne perdevano 6 su 100 con un errore 500, e 8 casse
+  dall'11 al 14%.
+- **I numeri restano contigui** e ripartono da dove l'evento era arrivato:
+  contano anche gli ordini di prima della migrazione, quindi non c'è niente
+  da riempire.
+- **Un carrello rimandato mentre il primo invio è ancora in corso** aspetta
+  il suo turno e ritrova l'ordine, senza consumare un numero.
+- **Un numero non torna**, nemmeno se il suo ordine sparisse: il contatore
+  ricorda l'ultimo dato.
+- **Ogni ordine ha ancora un numero.** Il numero solo agli ordini con piatti
+  da preparare (D29) è dello step 4.7, che userà questo contatore.
+- **Test.** 8 PHP nuovi e 3 di concorrenza; aggiornate le matrici tra
+  associazioni. Le suite: SQLite e PostgreSQL 1568 test, concorrenza 13,
+  frontend 199.
+
+*Codice*
+- **La migrazione `2026_12_12_000003_create_event_order_counters_table`:**
+  la tabella `event_order_counters`, con `event_id` come chiave primaria e
+  chiave esterna in cascata sull'evento, e `last_number`. È additiva: la
+  riga nasce con la prima vendita dopo la migrazione, e la versione
+  precedente continua a vendere (§4).
+- **`RegisterOrder`**, nella transazione:
+  - `insertOrIgnore` della riga del contatore (ON CONFLICT DO NOTHING), poi
+    `lockForUpdate` sulla riga;
+  - di nuovo il controllo del `client_uuid`, sotto il lock: in read
+    committed vede l'ordine del primo invio, appena confermato, e lo
+    restituisce;
+  - numero = `max(last_number, max(orders.number) dell'evento) + 1`;
+  - `Order::create`, poi l'aggiornamento del contatore;
+  - il `createOrFirst` del 4.1 non c'è più (deviazione 1).
+
+*Test nuovi*
+- **`tests/Feature/Manage/OrderNumberTest.php`** (8, su SQLite e
+  PostgreSQL):
+  - `test_an_event_without_orders_starts_from_1`;
+  - `test_orders_from_before_the_counter_go_on_from_their_last_number`;
+  - `test_an_order_that_bypassed_the_counter_does_not_block_the_next_sale`:
+    un ordine con il massimo + 1, come lo scrive la versione di prima dopo
+    la migrazione;
+  - `test_a_number_never_comes_back_when_its_order_is_gone`;
+  - `test_each_event_counts_its_own_orders`;
+  - `test_a_refused_sale_takes_no_number`;
+  - `test_the_counter_goes_with_its_event`;
+  - `test_a_cart_sent_again_takes_no_number`.
+- **`tests/Feature/Concurrency/OrderNumberRaceTest.php`** (3, gruppo
+  `pgsql`). Ogni processo tiene aperti 20 ms tra il numero e l'inserimento
+  (`Order::creating`), dove senza il lock due vendite si incontrano:
+  - `test_four_tills_selling_25_carts_each_lose_no_sale`: 100 risposte 302,
+    100 ordini con i loro carrelli, numeri da 1 a 100, contatore a 100;
+  - `test_the_first_sales_of_an_event_at_the_same_moment_all_go_through`: 8
+    prime vendite insieme, su un evento senza riga di contatore;
+  - `test_the_same_cart_sent_again_while_the_first_is_running_takes_no_number`:
+    il secondo invio parte mentre il primo è nella transazione, quando
+    l'ordine non è ancora visibile. Un solo ordine, il numero 1, e la
+    vendita dopo prende il 2.
+
+*Test aggiornati*
+- **`TwoTenants` e `CrossTenantMatrixTest`:** la fotografia di
+  un'associazione comprende i contatori dei suoi eventi. La tabella non ha
+  `tenant_id`, quindi la fotografia li segue dagli eventi, come il menù
+  delle casse. La fixture ha una riga di contatore per associazione.
+- **`OrderIdempotencyRaceTest`:** il commento spiega il meccanismo nuovo
+  (il lock e il ricontrollo, non più `createOrFirst`); il test è lo stesso
+  e passa.
+
+**Sul codice di prima.**
+- **Senza la migrazione**, i test nuovi falliscono per la tabella che
+  manca, e con loro le matrici tra associazioni (241 test), perché la
+  fixture scrive un contatore.
+- **Con la migrazione e il `RegisterOrder` di prima**, cioè una versione
+  precedente dopo la migrazione:
+  - 4 casse × 25 vendite: 19 vendite su 100 finiscono in un 500;
+  - 8 prime vendite insieme: 6 su 8 in un 500;
+  - un numero torna: dopo l'ordine 2 cancellato, la vendita successiva
+    prende di nuovo il 2;
+  - lo stesso carrello rimandato fa un solo ordine anche prima (lo
+    garantiva `createOrFirst`): il test fallisce solo sul contatore, che la
+    versione di prima non scrive. Lo stesso per gli altri 5 test feature;
+  - passano «una vendita rifiutata non prende un numero» e «il contatore va
+    con il suo evento», che controllano quello che il codice non deve
+    fare;
+  - `OrderIdempotencyTest` (10) e `OrderIdempotencyRaceTest` passano prima e
+    dopo.
+
+Verificato.
+
+*Verifiche (in locale)*
+- **La migrazione** gira su SQLite e PostgreSQL. Sul database di prova
+  (QA) il rollback toglie la tabella, e la migrazione successiva la rimette
+  vuota: la prima vendita dopo riparte dal massimo degli ordini.
+- **La misura sul codice di prima**, senza ritardi, 3 giri per caso: 4
+  casse × 25 vendite ne perdono 6 su 100 ogni volta; 8 casse × 25 ne
+  perdono da 22 a 28 su 200 (11-14%). Il piano diceva dal 6 al 9%, e 13%
+  con 8 processi.
+- **Mutazioni:** 14 su 14 uccise, su SQLite, PostgreSQL e il gruppo di
+  concorrenza:
+  - nel lock (2): senza `lockForUpdate`, che solo la concorrenza prende (4 ×
+    25, prime vendite, idempotenza del 4.1); il lock sulla riga di un
+    altro evento;
+  - nella riga del contatore (3): senza la riga, `insert` al posto di
+    `insertOrIgnore`, partenza da 1;
+  - nel ricontrollo (2): senza, che solo la concorrenza prende (lo stesso
+    carrello, l'idempotenza del 4.1); il ricontrollo in qualunque
+    associazione;
+  - nel calcolo (3): senza gli ordini, senza il contatore, con gli ordini
+    di tutti gli eventi;
+  - nell'aggiornamento (3): nessun aggiornamento, tutti i contatori
+    aggiornati, il contatore uno avanti;
+  - nella migrazione (1): la chiave esterna senza cascata.
+- **Correzione ai test durante le mutazioni:** la chiave esterna senza
+  cascata è sopravvissuta alla prima passata, perché oggi un contatore
+  senza ordini non si raggiunge: gli ordini non si cancellano, e un evento
+  con ordini non si cancella (D33). La cascata garantisce che il contatore
+  da solo non trattenga mai un evento. Ho aggiunto
+  `test_the_counter_goes_with_its_event` e rifatto la mutazione.
+- **Nel browser** (Chromium, `php artisan serve` con 4 worker, cioè
+  richieste davvero in parallelo, su un database di prova PostgreSQL):
+  - due casse, in due sessioni a 390 px, su un evento con 3 ordini di prima
+    del contatore, fanno 12 vendite ciascuna nello stesso momento;
+  - 24 risposte 302 e nessun errore. I numeri vanno da 4 a 27, senza buchi
+    né doppioni, alternati tra le due casse, e il contatore è a 27;
+  - ogni cassa elenca i suoi ordini con gli stessi numeri del database;
+  - nessun errore nella pagina e nel log, nessuno scorrimento orizzontale.
+- **Le suite:** SQLite e PostgreSQL 1568 test, concorrenza 13, frontend
+  199. Pint pulito; il frontend non cambia.
+
+*Completato quando* (il piano non lo diceva: sono i suoi test)
+- **4 processi × 25 vendite: zero fallimenti, numeri unici e contigui:**
+  `test_four_tills_selling_25_carts_each_lose_no_sale`.
+- **Stesso UUID mentre il primo è in corso: un ordine, nessun buco:**
+  `test_the_same_cart_sent_again_while_the_first_is_running_takes_no_number`.
+- **Prima vendita concorrente senza riga di contatore:**
+  `test_the_first_sales_of_an_event_at_the_same_moment_all_go_through`.
+- **Un ordine che scavalca il contatore non blocca:**
+  `test_an_order_that_bypassed_the_counter_does_not_block_the_next_sale`.
+- **Ordini 1..N di prima: la vendita dopo ha N+1; un evento vuoto parte da
+  1:** `test_orders_from_before_the_counter_go_on_from_their_last_number` e
+  `test_an_event_without_orders_starts_from_1`.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):** il deploy con la migrazione, fuori dalle fasi
+  di servizio e prima di un evento con due o più casse. Tra la migrazione
+  e il cambio dei container la versione vecchia vende ancora con il
+  massimo + 1, senza contatore; la nuova riparte dal massimo. Lo stesso
+  vale dopo un rollback (2.2b).
+
+*Deviazioni dal piano*
+1. **Niente più `createOrFirst`.** Sotto il lock le vendite dello stesso
+   evento sono in fila, e il ricontrollo trova l'ordine del primo invio:
+   era il caso coperto dal savepoint del 4.1. Restava solo lo stesso
+   carrello in due eventi nello stesso istante, che una cassa non manda,
+   perché un carrello è di un evento. Se capitasse, il secondo invio
+   avrebbe un errore, e il suo nuovo tentativo ritroverebbe l'ordine. Un
+   meccanismo solo si legge e si prova meglio. D41 resta rispettata:
+   nessun `try/catch`, e l'unico conflitto gestito è l'ON CONFLICT della
+   riga del contatore.
+2. **I casi senza concorrenza sono nella suite principale.** Il piano
+   metteva tutti i test nel gruppo `pgsql`. Gli ordini di prima, l'evento
+   vuoto e l'ordine che scavalca il contatore non hanno bisogno di
+   processi in parallelo: girano su SQLite e PostgreSQL a ogni push.
+3. **Cinque test in più:**
+   - «un numero non torna», che è la ragione per tenere `last_number` nel
+     calcolo: sotto il lock basterebbe il massimo degli ordini;
+   - «il contatore va con il suo evento» (le mutazioni);
+   - «ogni evento conta i suoi ordini»;
+   - «una vendita rifiutata» e «un carrello rimandato» non prendono un
+     numero.
+
+**Il piano originale**
+
 - *Cosa:*
   - tabella `event_order_counters` (`event_id` come PK, `last_number`);
   - nella transazione: `insertOrIgnore` della riga (ON CONFLICT DO NOTHING),

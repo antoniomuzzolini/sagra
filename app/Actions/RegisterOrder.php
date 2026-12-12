@@ -22,9 +22,11 @@ use Illuminate\Validation\ValidationException;
  * (`client_uuid`, made by the till): a sale sent again, because the answer
  * got lost on the way, gets the order the first one made, and never a
  * second one. A sale without an id is always a new order (clients from
- * before step 4.1).
+ * before step 4.1). Numbers come from a per-event counter, locked for the
+ * sale: tills selling at once take turns, and none loses its sale to a
+ * number another one drew (step 4.2).
  *
- * @see docs/review/03-roadmap.md step 4.1
+ * @see docs/review/03-roadmap.md steps 4.1 and 4.2
  */
 final class RegisterOrder
 {
@@ -86,11 +88,35 @@ final class RegisterOrder
         return DB::transaction(function () use ($actor, $event, $till, $data, $uuid) {
             $products = Product::query()->whereIn('id', collect($data['items'])->pluck('product_id'))->get()->keyBy('id');
 
+            // One sale at a time per event: the first sale since the
+            // migration makes the row (ON CONFLICT DO NOTHING), and every
+            // sale waits here for the one before to commit.
+            DB::table('event_order_counters')->insertOrIgnore(['event_id' => $event->id, 'last_number' => 0]);
+            $last = (int) DB::table('event_order_counters')->where('event_id', $event->id)->lockForUpdate()->value('last_number');
+
+            // The same cart sent twice at once: the second one waited for
+            // the lock, and the first one's order, committed by now, is
+            // visible (read committed). It takes no number.
+            if ($uuid !== null) {
+                $existing = Order::query()->where('tenant_id', $event->tenant_id)->where('client_uuid', $uuid)->first();
+                if ($existing !== null) {
+                    return $existing;
+                }
+            }
+
+            // The orders count too: an order a version from before step 4.2
+            // sold after the migration, bypassing the counter, never blocks
+            // the next sale. The counter alone keeps a number from coming
+            // back if its order is gone.
+            $number = max($last, (int) Order::query()->where('event_id', $event->id)->max('number')) + 1;
+
             $paid = $data['paid'] ?? true;
-            $values = [
+            $order = Order::create([
+                'tenant_id' => $event->tenant_id,
+                'client_uuid' => $uuid,
                 'event_id' => $event->id,
                 'till_id' => $till?->id,
-                'number' => (int) Order::where('event_id', $event->id)->max('number') + 1,
+                'number' => $number,
                 'paid' => $paid,
                 'payment_method' => $data['payment_method'] ?? PaymentMethod::Cash->value,
                 // Paid at the till: the cashier took the money, now (step 4.4).
@@ -100,18 +126,9 @@ final class RegisterOrder
                 'notes' => $data['notes'] ?? null,
                 'created_by' => $actor->id,
                 'total' => 0,
-            ];
+            ]);
 
-            // The same cart sent twice at once: the second insert hits the
-            // unique index, and createOrFirst hands back the first one's
-            // order, with its lines, from a savepoint (D41).
-            $order = $uuid === null
-                ? Order::create(['tenant_id' => $event->tenant_id, ...$values])
-                : Order::query()->createOrFirst(['tenant_id' => $event->tenant_id, 'client_uuid' => $uuid], $values);
-
-            if (! $order->wasRecentlyCreated) {
-                return $order;
-            }
+            DB::table('event_order_counters')->where('event_id', $event->id)->update(['last_number' => $number]);
 
             $total = 0;
             foreach ($data['items'] as $line) {

@@ -111,6 +111,8 @@ trait TwoTenants
             'payment_method' => 'card',
             'person_id' => $manager->id,
         ]);
+        // The counter its sales draw their numbers from (step 4.2).
+        DB::table('event_order_counters')->insert(['event_id' => $event->id, 'last_number' => $order->number]);
         // What its till counted of the connection (step 3.2).
         PosTelemetryReport::create([
             'tenant_id' => $tenant->id,
@@ -148,8 +150,8 @@ trait TwoTenants
 
     /**
      * Everything tenant $tenant owns: every row of every table with a
-     * tenant_id, its till menus, its people's push subscriptions, its own
-     * tenants row and its attachment files.
+     * tenant_id, its till menus, its events' order counters, its people's
+     * push subscriptions, its own tenants row and its attachment files.
      *
      * @param  array<string, mixed>  $tenant
      * @return array<string, mixed>
@@ -168,6 +170,9 @@ trait TwoTenants
 
         $snapshot['tenants'] = $rows(DB::table('tenants')->where('id', $id));
         $snapshot['product_till'] = $rows(DB::table('product_till')->whereIn('till_id', DB::table('tills')->where('tenant_id', $id)->select('id')));
+        $snapshot['event_order_counters'] = DB::table('event_order_counters')
+            ->whereIn('event_id', DB::table('events')->where('tenant_id', $id)->select('id'))
+            ->orderBy('event_id')->get()->map(fn ($row) => (array) $row)->all();
         $snapshot['push_subscriptions'] = $rows(DB::table('push_subscriptions')
             ->where('subscribable_type', (new Person)->getMorphClass())
             ->whereIn('subscribable_id', DB::table('people')->where('tenant_id', $id)->select('id')));

@@ -14,12 +14,12 @@ use Tests\ConcurrencyTestCase;
 /**
  * The same carts sent by four tills at once (ADR-008, ADR-012): a till that
  * retries while the first request is still running. Each child holds its
- * transaction open for a moment after the order is in, so the others hit
- * the unique index on the cart's id while it is still uncommitted; they
- * wait, then get the first one's order (createOrFirst) instead of a 500 or
- * a second order.
+ * transaction open for a moment after the order is in, while the others
+ * wait for the event's counter. Once it commits, the next one checks the
+ * cart's id again under the lock and gets the first one's order instead of
+ * a 500 or a second order.
  *
- * @see docs/review/03-roadmap.md step 4.1
+ * @see docs/review/03-roadmap.md steps 4.1 and 4.2
  */
 #[Group('pgsql')]
 class OrderIdempotencyRaceTest extends ConcurrencyTestCase
