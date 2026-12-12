@@ -2,7 +2,7 @@
 
 namespace App\Http\Middleware;
 
-use App\Enums\Role;
+use App\Support\Access;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -16,12 +16,7 @@ class EnsureStaff
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $person = $request->user();
-
-        abort_unless(
-            $person !== null && ($person->isOrganizer() || $person->roles()->where('role', Role::AreaManager)->exists()),
-            403,
-        );
+        abort_unless(Access::of($request)->isStaff(), 403);
 
         return $next($request);
     }

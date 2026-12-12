@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Event;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use App\Support\Statement\Amount;
 use App\Support\Statement\EventStatement;
 use App\Support\Statement\StatementCsv;
@@ -68,7 +68,7 @@ class StatementController extends Controller
 
     private function event(Request $request): ?Event
     {
-        return CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id'));
+        return Access::of($request)->currentEvent();
     }
 
     private function eventOrFail(Request $request): Event

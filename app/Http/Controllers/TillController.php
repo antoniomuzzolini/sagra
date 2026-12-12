@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Till;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -17,9 +17,9 @@ use Illuminate\Validation\ValidationException;
  */
 class TillController extends Controller
 {
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, Access $access): RedirectResponse
     {
-        $current = CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id'));
+        $current = $access->currentEvent();
         abort_if($current === null, 404);
 
         $data = $this->validated($request, $current->id);
@@ -86,9 +86,9 @@ class TillController extends Controller
      * Which till the operator is working at, kept in session like the current
      * event (D20).
      */
-    public function select(Request $request): RedirectResponse
+    public function select(Request $request, Access $access): RedirectResponse
     {
-        $current = CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id'));
+        $current = $access->currentEvent();
 
         $data = $request->validate([
             'till_id' => ['nullable', Rule::exists('tills', 'id')->where('event_id', $current?->id)],
@@ -124,10 +124,10 @@ class TillController extends Controller
      */
     private function authorizeArea(Request $request, ?int $areaId): void
     {
-        $person = $request->user();
+        $access = Access::of($request);
 
         abort_unless(
-            $areaId === null ? $person->isOrganizer() : $person->managesArea($areaId),
+            $areaId === null ? $access->isOrganizer() : $access->managesArea($areaId),
             404,
         );
     }

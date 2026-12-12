@@ -4,7 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\Module;
 use App\Models\Shift;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use App\Support\ManagerScope;
 use App\Support\NotificationReach;
 use Illuminate\Http\Request;
@@ -19,10 +19,10 @@ use Inertia\Response;
  */
 class DashboardController extends Controller
 {
-    public function __invoke(Request $request): Response
+    public function __invoke(Request $request, Access $access): Response
     {
         // Panoramica is scoped to the current event (D20).
-        $currentEvent = CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id'));
+        $currentEvent = $access->currentEvent();
         $eventAreaIds = $currentEvent ? $currentEvent->areas()->pluck('id') : collect();
 
         // "Do shifts exist for this edition" — not date-bound, or a past

@@ -4,7 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\SignupStatus;
 use App\Models\Area;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use App\Support\ManagerScope;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -17,9 +17,9 @@ use Inertia\Response;
  */
 class CalendarController extends Controller
 {
-    public function __invoke(Request $request): Response
+    public function __invoke(Request $request, Access $access): Response
     {
-        $current = CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id'));
+        $current = $access->currentEvent();
 
         $areas = Area::query()
             ->where('tenant_id', $request->user()->tenant_id)

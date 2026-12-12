@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Support\Access;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -14,7 +15,7 @@ class EnsureManager
 {
     public function handle(Request $request, Closure $next): Response
     {
-        abort_unless($request->user()?->managedAreaIds()->isNotEmpty(), 403);
+        abort_unless(Access::of($request)->managesAnyArea(), 403);
 
         return $next($request);
     }

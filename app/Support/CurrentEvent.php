@@ -6,6 +6,7 @@ use App\Enums\Role;
 use App\Models\Event;
 use App\Models\Person;
 use App\Models\PersonRole;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 
 /**
@@ -22,19 +23,33 @@ class CurrentEvent
      */
     public static function options(Person $person): Collection
     {
-        $query = Event::query()->where('tenant_id', $person->tenant_id)->with('phases');
+        $eventIds = $person->isOrganizer() ? null : PersonRole::query()
+            ->where('person_id', $person->id)
+            ->where('role', Role::AreaManager)
+            ->distinct()
+            ->pluck('event_id');
 
-        if (! $person->isOrganizer()) {
-            $eventIds = PersonRole::query()
-                ->where('person_id', $person->id)
-                ->where('role', Role::AreaManager)
-                ->distinct()
-                ->pluck('event_id');
+        return self::editions($person->tenant_id, $eventIds);
+    }
 
-            $query->whereIn('id', $eventIds);
+    /**
+     * The association's editions, oldest first: all of them, or only
+     * $eventIds (none, without a query, when it's empty).
+     *
+     * @param  Collection<int, int>|null  $eventIds
+     * @return Collection<int, Event>
+     */
+    public static function editions(?int $tenantId, ?Collection $eventIds = null): Collection
+    {
+        if ($eventIds !== null && $eventIds->isEmpty()) {
+            return new EloquentCollection;
         }
 
-        return $query->get()
+        return Event::query()
+            ->where('tenant_id', $tenantId)
+            ->when($eventIds !== null, fn ($query) => $query->whereIn('id', $eventIds))
+            ->with('phases')
+            ->get()
             ->sortBy(fn (Event $event) => $event->startsOn()?->toDateString() ?? '9999-12-31')
             ->values();
     }
@@ -46,8 +61,16 @@ class CurrentEvent
      */
     public static function resolve(Person $person, ?int $selectedId): ?Event
     {
-        $options = self::options($person);
+        return self::pick(self::options($person), $selectedId);
+    }
 
+    /**
+     * The same choice among options already loaded (Access).
+     *
+     * @param  Collection<int, Event>  $options
+     */
+    public static function pick(Collection $options, mixed $selectedId): ?Event
+    {
         if ($selectedId !== null) {
             $chosen = $options->firstWhere('id', $selectedId);
 

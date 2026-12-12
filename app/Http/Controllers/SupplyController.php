@@ -6,10 +6,9 @@ use App\Enums\SupplyType;
 use App\Models\Area;
 use App\Models\Supplier;
 use App\Models\Supply;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -22,17 +21,15 @@ use Inertia\Response;
  */
 class SupplyController extends Controller
 {
-    public function index(Request $request): Response
+    public function index(Request $request, Access $access): Response
     {
         $person = $request->user();
-        $current = CurrentEvent::resolve($person, $request->session()->get('current_event_id'));
+        $current = $access->currentEvent();
 
-        $areaIds = $this->managedEventAreaIds($request, $current);
+        $areaIds = $access->currentAreaIds();
 
         $supplies = $current
-            ? Supply::query()
-                ->where('event_id', $current->id)
-                ->when(! $person->isOrganizer(), fn ($q) => $q->whereIn('area_id', $areaIds))
+            ? $access->scope(Supply::query()->where('event_id', $current->id))
                 ->with(['area', 'subArea', 'supplier', 'attachments'])
                 ->orderByDesc('acquired_on')
                 ->orderByDesc('id')
@@ -48,7 +45,7 @@ class SupplyController extends Controller
                     'subAreas' => $area->subAreas->map(fn ($sa) => ['id' => $sa->id, 'name' => $sa->name])->values(),
                 ]),
             // Any staff adds a supplier; the organizer edits and removes them.
-            'canManageSuppliers' => $person->isOrganizer(),
+            'canManageSuppliers' => $access->isOrganizer(),
             'suppliers' => $person->tenant->suppliers()->orderBy('name')->get()
                 ->map(fn (Supplier $s) => ['id' => $s->id, 'name' => $s->name, 'phone' => $s->phone, 'email' => $s->email, 'notes' => $s->notes]),
             'supplies' => $supplies->map(fn (Supply $supply) => [
@@ -73,9 +70,9 @@ class SupplyController extends Controller
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, Access $access): RedirectResponse
     {
-        $current = CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id'));
+        $current = $access->currentEvent();
         abort_if($current === null, 404);
 
         $data = $this->validated($request, $current->id);
@@ -139,28 +136,11 @@ class SupplyController extends Controller
      */
     private function authorizeArea(Request $request, ?int $areaId): void
     {
-        $person = $request->user();
+        $access = Access::of($request);
 
         abort_unless(
-            $areaId === null ? $person->isOrganizer() : $person->managesArea($areaId),
+            $areaId === null ? $access->isOrganizer() : $access->managesArea($areaId),
             404,
         );
-    }
-
-    /**
-     * The current event's areas the person runs (organizer: all).
-     *
-     * @return Collection<int, int>
-     */
-    private function managedEventAreaIds(Request $request, $current): Collection
-    {
-        if ($current === null) {
-            return collect();
-        }
-
-        return Area::query()
-            ->whereIn('id', $request->user()->managedAreaIds())
-            ->where('event_id', $current->id)
-            ->pluck('id');
     }
 }

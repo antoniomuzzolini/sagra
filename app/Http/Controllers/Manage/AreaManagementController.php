@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Manage;
 use App\Http\Controllers\Controller;
 use App\Models\Area;
 use App\Models\Person;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -17,10 +17,10 @@ use Inertia\Response;
  */
 class AreaManagementController extends Controller
 {
-    public function __invoke(Request $request): Response
+    public function __invoke(Request $request, Access $access): Response
     {
         $person = $request->user();
-        $current = CurrentEvent::resolve($person, $request->session()->get('current_event_id'));
+        $current = $access->currentEvent();
 
         $areas = $current
             ? Area::query()

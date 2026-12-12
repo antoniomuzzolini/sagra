@@ -6,6 +6,7 @@ use App\Enums\SignupStatus;
 use App\Models\Person;
 use App\Models\Shift;
 use App\Notifications\ShiftCancelled;
+use App\Support\Access;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 
@@ -25,9 +26,12 @@ final class CancelShifts
     public function __invoke(Person $actor, iterable $shifts): void
     {
         // Entry check (D23): the actor runs the area of every shift.
-        // managesArea() keeps an organizer to their own association.
+        // managesArea() keeps an organizer to their own association; the
+        // actor's areas are read once for the whole day.
+        $access = Access::forPerson($actor);
+
         foreach ($shifts as $shift) {
-            if (! $actor->managesArea($shift->area_id)) {
+            if (! $access->managesArea($shift->area_id)) {
                 throw new AuthorizationException;
             }
         }

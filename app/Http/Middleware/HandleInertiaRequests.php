@@ -4,7 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Enums\Module;
 use App\Models\Person;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
@@ -49,7 +49,7 @@ class HandleInertiaRequests extends Middleware
                 'user' => $this->user($request->user()),
                 // Drives the role-aware sidebar (D19): one shell, the nav
                 // items depend on what the person is.
-                'role' => $this->role($request->user()),
+                'role' => $this->role(Access::of($request)),
             ],
             'flash' => [
                 'magicLink' => fn () => $request->session()->get('magicLink'),
@@ -74,13 +74,13 @@ class HandleInertiaRequests extends Middleware
      */
     private function modules(Request $request): array
     {
-        $person = $request->user();
+        $access = Access::of($request);
 
-        if ($person === null || $person->tenant_id === null) {
+        if ($access->person()?->tenant_id === null) {
             return [];
         }
 
-        $current = CurrentEvent::resolve($person, $request->session()->get('current_event_id'));
+        $current = $access->currentEvent();
 
         // Without an event there's nothing configured yet: show everything, so
         // the shell doesn't look broken while setting up.
@@ -92,23 +92,23 @@ class HandleInertiaRequests extends Middleware
      */
     private function eventContext(Request $request): ?array
     {
-        $person = $request->user();
+        $access = Access::of($request);
 
-        if ($person === null || $person->tenant_id === null) {
+        if ($access->person()?->tenant_id === null) {
             return null;
         }
 
-        if (! $person->isOrganizer() && $person->managedAreaIds()->isEmpty()) {
+        if (! $access->isOrganizer() && ! $access->managesAnyArea()) {
             return null;
         }
 
-        $options = CurrentEvent::options($person);
+        $options = $access->eventOptions();
 
         if ($options->isEmpty()) {
             return null;
         }
 
-        $current = CurrentEvent::resolve($person, $request->session()->get('current_event_id'));
+        $current = $access->currentEvent();
 
         return [
             'current' => $current ? ['id' => $current->id, 'name' => $current->name] : null,
@@ -142,16 +142,13 @@ class HandleInertiaRequests extends Middleware
      * The person's role, orthogonal to identity (D19): organizer (tenant-wide
      * flag), area manager (runs at least one area), or plain volunteer.
      */
-    private function role(?Person $person): ?string
+    private function role(Access $access): ?string
     {
-        if ($person === null) {
-            return null;
-        }
-
-        if ($person->isOrganizer()) {
-            return 'organizer';
-        }
-
-        return $person->managedAreaIds()->isNotEmpty() ? 'manager' : 'volunteer';
+        return match (true) {
+            $access->person() === null => null,
+            $access->isOrganizer() => 'organizer',
+            $access->managesAnyArea() => 'manager',
+            default => 'volunteer',
+        };
     }
 }

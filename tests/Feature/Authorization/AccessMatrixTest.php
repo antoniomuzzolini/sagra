@@ -10,6 +10,7 @@ use App\Models\ShiftSignup;
 use Closure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Routing\Route;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -173,6 +174,113 @@ class AccessMatrixTest extends TestCase
             $this->actingAs($manager)->get('/manage/people')
                 ->assertInertia(fn (Assert $page) => $page->where('people', fn ($people) => collect($people)->pluck('name')->contains("Candidato {$area}")
                     && ! collect($people)->pluck('name')->contains($edition === 'past' ? 'Candidato Cucina' : 'Candidato Cucina passata')));
+        }
+    }
+
+    // D27 at its edges (block 9, prima del cambio): the 30 days after the
+    // last day end at midnight, and two editions open at once.
+
+    /**
+     * The past role at the end of its 30 days: days after the last day,
+     * time, method, uri, record set, outcome now, target, step.
+     *
+     * @return array<string, array{int, string, string, string, ?string, int, int, ?string}>
+     */
+    public static function window(): array
+    {
+        $cells = [];
+        foreach (['day 30, 23:59:59' => [30, '23:59:59', false], 'day 31, 00:00' => [31, '00:00:00', true]] as $moment => [$days, $time, $over]) {
+            $cells["GET cassa · {$moment}"] = [$days, $time, 'get', 'cassa', null, 200, $over ? 403 : 200, $over ? '9.4' : null];
+            // Reading stays (9.4): the manager pages of the past edition.
+            $cells["GET manage/overview · {$moment}"] = [$days, $time, 'get', 'manage/overview', null, 200, 200, null];
+            $cells["POST me/areas/{area}/shifts · {$moment}"] = [$days, $time, 'post', 'me/areas/{area}/shifts', 'past', 302, $over ? 403 : 302, $over ? '9.4' : null];
+        }
+
+        return $cells;
+    }
+
+    #[DataProvider('window')]
+    public function test_the_past_role_at_the_end_of_its_30_days(int $days, string $time, string $method, string $uri, ?string $set, int $now, int $target, ?string $step)
+    {
+        $lastDay = $this->sets['past']['event']->phases()->max('ends_on');
+        $this->travelTo(Carbon::parse($lastDay)->addDays($days)->setTimeFromTimeString($time));
+        $records = $set ? $this->sets[$set] : $this->sets['cucina'];
+        $body = $method === 'post' ? ['date' => $records['day'], 'start_time' => '10:00', 'end_time' => '12:00', 'needed_people' => 2] : [];
+
+        $this->assertOutcome($now, $this->send($this->actors['ex'], $method, $uri, $records, $body), "{$method} {$uri} as ex (target {$target})");
+    }
+
+    public function test_every_window_target_names_the_step_that_changes_it()
+    {
+        foreach (self::window() as $name => [, , , , , $now, $target, $step]) {
+            $this->assertSame($step === null, $now === $target, $name);
+        }
+    }
+
+    /**
+     * A second edition running now, next to the current one (which starts
+     * in a week): the Griglia, run by its own responsabile.
+     *
+     * @return array<string, mixed>
+     */
+    private function runningEdition(): array
+    {
+        $griglia = Person::factory()->withPassword()->create(['tenant_id' => $this->actors['organizer']->tenant_id, 'name' => 'Responsabile griglia']);
+        $event = $this->edition($this->actors['organizer']->tenant, 'Sagra di primavera', today()->subDays(2), today()->addDays(3));
+
+        return ['manager' => $griglia] + $this->areaSet($event, 'Griglia', $griglia);
+    }
+
+    private function addShift(Person $person, array $records): int
+    {
+        return $this->send($person, 'post', 'me/areas/{area}/shifts', $records, [
+            'date' => $records['day'], 'start_time' => '10:00', 'end_time' => '12:00', 'needed_people' => 2,
+        ])->getStatusCode();
+    }
+
+    /**
+     * Step 9.4 doesn't change it: both editions are open.
+     */
+    public function test_with_two_editions_open_the_one_that_comes_first_is_current()
+    {
+        $this->runningEdition();
+
+        $this->actingAs($this->actors['organizer'])->get('/dashboard')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('eventContext.current.name', 'Sagra di primavera')
+                ->where('eventContext.options', fn ($options) => collect($options)->pluck('name')->all() === ['Sagra passata', 'Sagra di primavera', 'Sagra corrente']));
+    }
+
+    /**
+     * Step 9.4 doesn't change it: a role in an open edition runs its area,
+     * and only that.
+     */
+    public function test_with_two_editions_open_a_manager_runs_their_own_and_not_the_other()
+    {
+        $griglia = $this->runningEdition();
+
+        $this->assertSame(302, $this->addShift($griglia['manager'], $griglia));
+        $this->assertSame(404, $this->addShift($griglia['manager'], $this->sets['cucina']));
+        $this->actingAs($griglia['manager'])->get('/cassa')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('event.name', 'Sagra di primavera'));
+    }
+
+    /**
+     * Step 9.4 doesn't change it: roles in two open editions both run,
+     * whichever edition is selected.
+     */
+    public function test_with_two_editions_open_roles_in_both_run_both()
+    {
+        $griglia = $this->runningEdition();
+        $manager = $this->actors['cucina'];
+        PersonRole::factory()->create(['person_id' => $manager->id, 'area_id' => $griglia['area']->id]);
+
+        foreach ([$griglia['event'], $this->sets['cucina']['event']] as $selected) {
+            $this->actingAs($manager)->post('/current-event', ['event_id' => $selected->id])->assertRedirect();
+
+            $this->assertSame(302, $this->addShift($manager, $griglia), "Griglia, with {$selected->name} selected");
+            $this->assertSame(302, $this->addShift($manager, $this->sets['cucina']), "Cucina, with {$selected->name} selected");
         }
     }
 

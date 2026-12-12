@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Supply;
 use App\Models\SupplyAttachment;
+use App\Support\Access;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -66,11 +67,11 @@ class SupplyAttachmentController extends Controller
      */
     private function authorizeSupply(Request $request, Supply $supply): void
     {
-        $person = $request->user();
+        $access = Access::of($request);
 
-        abort_unless($supply->tenant_id === $person->tenant_id, 404);
+        abort_unless($supply->tenant_id === $request->user()->tenant_id, 404);
         abort_unless(
-            $supply->area_id === null ? $person->isOrganizer() : $person->managesArea($supply->area_id),
+            $supply->area_id === null ? $access->isOrganizer() : $access->managesArea($supply->area_id),
             404,
         );
     }

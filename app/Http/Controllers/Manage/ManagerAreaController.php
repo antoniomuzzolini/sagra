@@ -3,9 +3,8 @@
 namespace App\Http\Controllers\Manage;
 
 use App\Http\Controllers\Controller;
-use App\Models\Area;
 use App\Models\Person;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use App\Support\ManagerScope;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -73,16 +72,6 @@ class ManagerAreaController extends Controller
      */
     private function scopedAreaIds(Request $request): Collection
     {
-        $managed = $request->user()->managedAreaIds();
-        $current = CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id'));
-
-        if ($current === null) {
-            return $managed;
-        }
-
-        return Area::query()
-            ->whereIn('id', $managed)
-            ->where('event_id', $current->id)
-            ->pluck('id');
+        return Access::of($request)->currentAreaIds();
     }
 }

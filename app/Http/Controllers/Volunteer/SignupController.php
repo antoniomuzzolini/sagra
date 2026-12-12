@@ -10,6 +10,7 @@ use App\Models\ShiftSignup;
 use App\Notifications\AssignmentConfirmed;
 use App\Notifications\AvailabilityReceived;
 use App\Notifications\SubstitutionRequested;
+use App\Support\Access;
 use App\Support\SeatFreedNotifier;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -26,13 +27,13 @@ class SignupController extends Controller
      * their "ci sono" is confirmed on the spot — they're the one who would
      * confirm it anyway, so it needs no further moderation.
      */
-    public function store(Request $request, Shift $shift): RedirectResponse
+    public function store(Request $request, Shift $shift, Access $access): RedirectResponse
     {
         $person = $request->user();
 
         abort_unless($shift->tenant_id === $person->tenant_id, 404);
 
-        $confirmed = $person->managesArea($shift->area_id);
+        $confirmed = $access->managesArea($shift->area_id);
         $status = $confirmed ? SignupStatus::Assigned : SignupStatus::Available;
 
         $signup = $person->signups()->firstOrCreate(
@@ -180,13 +181,13 @@ class SignupController extends Controller
      * An area manager puts a person straight onto a shift of their
      * area ("ti metto io"): the everyday workflow at a sagra.
      */
-    public function assign(Request $request, Shift $shift): RedirectResponse
+    public function assign(Request $request, Shift $shift, Access $access): RedirectResponse
     {
         $manager = $request->user();
 
         abort_unless(
             $shift->tenant_id === $manager->tenant_id
-                && $manager->managesArea($shift->area_id),
+                && $access->managesArea($shift->area_id),
             404,
         );
 
@@ -235,7 +236,7 @@ class SignupController extends Controller
 
         abort_unless(
             $signup->tenant_id === $person->tenant_id
-                && $person->managesArea($signup->shift->area_id),
+                && Access::of($request)->managesArea($signup->shift->area_id),
             404,
         );
 

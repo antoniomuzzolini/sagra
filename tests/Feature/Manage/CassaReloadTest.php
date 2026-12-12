@@ -120,6 +120,29 @@ class CassaReloadTest extends TestCase
         $this->assertFalse($tills['B2']['canManage']);
     }
 
+    /**
+     * Step 9.1: the page measured 30 queries after step 4.3, five of them on
+     * `events` to work out the same current event again. With the request's
+     * Access it reads the events once, and stays within 30 - 4.
+     */
+    public function test_the_page_reads_the_events_once_and_stays_within_26_queries()
+    {
+        foreach ([1, 10] as $tills) {
+            if ($tills === 10) {
+                $this->nineMoreTills();
+            }
+
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->page()->assertOk();
+            DB::disableQueryLog();
+            $log = collect(DB::getQueryLog())->pluck('query');
+
+            $this->assertLessThanOrEqual(26, $log->count(), "with {$tills} tills");
+            $this->assertCount(1, $log->filter(fn (string $sql) => preg_match('/from [`"]?events[`"]?\b/', $sql)), "with {$tills} tills");
+        }
+    }
+
     private function till(string $name, ?Area $area): Till
     {
         $till = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => $name, 'area_id' => $area?->id]);

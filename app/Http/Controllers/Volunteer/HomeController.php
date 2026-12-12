@@ -6,7 +6,7 @@ use App\Enums\SignupStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Area;
 use App\Models\Shift;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -18,13 +18,13 @@ use Inertia\Response;
  */
 class HomeController extends Controller
 {
-    public function __invoke(Request $request): Response
+    public function __invoke(Request $request, Access $access): Response
     {
         $person = $request->user();
 
         // Account holders follow the current-event selector like every other
         // page (D20); plain volunteers have no selector and see everything.
-        $current = CurrentEvent::resolve($person, $request->session()->get('current_event_id'));
+        $current = $access->currentEvent();
 
         $shifts = Shift::query()
             ->where('tenant_id', $person->tenant_id)
@@ -48,7 +48,7 @@ class HomeController extends Controller
             ->toBase()
             ->map(fn ($signup) => $signup->shift?->area_id)
             ->filter()
-            ->merge($person->managedAreaIds())
+            ->merge($access->managedAreaIds())
             ->unique();
         $myDepartmentIds = Area::query()->whereIn('id', $myAreaIds)->whereNotNull('department_id')->pluck('department_id');
         $isMine = fn (Area $area) => $myAreaIds->contains($area->id) || $myDepartmentIds->contains($area->department_id);

@@ -4875,6 +4875,9 @@ Verificato.
   - nessun errore nella pagina e nel log, nessuno scorrimento orizzontale.
 - **Le suite:** SQLite e PostgreSQL 1568 test, concorrenza 13, frontend
   199. Pint pulito; il frontend non cambia.
+- **In CI**, sul commit `347c6dc` (annotato dal 9.1, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1568 test e i 13 di
+  concorrenza; `:347c6dc…` è su GHCR.
 
 *Completato quando* (il piano non lo diceva: sono i suoi test)
 - **4 processi × 25 vendite: zero fallimenti, numeri unici e contigui:**
@@ -4888,7 +4891,7 @@ Verificato.
 - **Ordini 1..N di prima: la vendita dopo ha N+1; un evento vuoto parte da
   1:** `test_orders_from_before_the_counter_go_on_from_their_last_number` e
   `test_an_event_without_orders_starts_from_1`.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):** il deploy con la migrazione, fuori dalle fasi
   di servizio e prima di un evento con due o più casse. Tra la migrazione
   e il cambio dei container la versione vecchia vende ancora con il
@@ -7442,8 +7445,234 @@ Decisione: D26, D27 · Stima complessiva: 5-6 giorni
   mezzanotte dell'ultimo giorno più 30 giorni" e "due edizioni aperte
   insieme".
 
-**9.1 — Access per richiesta, senza cambi di comportamento** · Dipende da:
-0.3, 0.6 · Stima: 1 giorno
+*(Scritti con il 9.1, prima del suo cambio: vedi il suo Esito.)*
+
+**9.1 — Access per richiesta, senza cambi di comportamento ✔ fatto
+(12/12/2026)** · Dipende da: 0.3, 0.6 · Stima: 1 giorno
+
+**Esito.**
+- **Ogni richiesta sa una volta sola chi chiede e cosa vede.** `Access`
+  calcola l'evento corrente, le edizioni tra cui scegliere e le aree della
+  persona alla prima domanda, e le tiene nella richiesta. Middleware
+  (pagina Inertia, modulo, staff, responsabile) e controller chiedono a lui
+  invece di rifare la domanda al database.
+- **Le pagine leggono `events` una volta per il contesto**, più i loro dati.
+  Prima ogni pagina rifaceva la stessa domanda da 3 a 6 volte. Un
+  volontario senza selettore ora non la fa affatto.
+- **Le pagine costano meno.** Le query, prima → dopo, sulla fixture della
+  matrice:
+
+  | Pagina | Organizzatrice | Responsabile |
+  |---|---|---|
+  | `/cassa` | 24 → 16 | 33 → 17 |
+  | `/comande` | 17 → 9 | 25 → 9 |
+  | `/forniture` | 21 → 13 | 29 → 13 |
+  | `/manage/shifts` | 25 → 17 | 33 → 17 |
+  | `/manage/overview` | 20 → 13 | 26 → 13 |
+  | `/me` | 19 → 13 | 25 → 13 |
+  | `/settings/profile` | 7 → 3 | 12 → 4 |
+
+  `/cassa` come responsabile, sulla fixture del 4.3: 32 → 16 query, con 1 e
+  con 10 casse.
+- **Nessun comportamento cambia.** Le matrici (accessi, isolamento tra
+  associazioni, rotte dei moduli) sono identiche. I test «prima del cambio»
+  del blocco erano verdi sul codice di prima e lo restano.
+- **Test.** 62 nuovi:
+  - 28 scritti prima del cambio e verdi sul codice di prima: i 7 casi di
+    `ManagedAreasTest` chiesti alla persona, 11 di `DayOperationsTest`, 10
+    nella matrice;
+  - 34 con il cambio, rossi sul codice di prima: gli stessi 7 casi chiesti
+    ad `Access`, 20 di `AccessTest`, 4 sulle letture di `events`, 1 in
+    `CassaReloadTest` e 2 architetturali.
+
+  Le suite: SQLite e PostgreSQL 1630 test, concorrenza 13, frontend
+  199.
+
+*Codice*
+- **`app/Support/Access.php`** (nuovo):
+  - `Access::of($request)` lo calcola e lo tiene negli attributi della
+    richiesta. Lo ricalcola se cambiano la persona (un login, un logout) o
+    l'evento scelto in sessione;
+  - `Access::forPerson()` serve fuori da una richiesta (Action, job, test);
+  - il container lo risolve con `Access::of()` della richiesta, quindi i
+    controller lo ricevono come parametro;
+  - domande: `person()`, `isOrganizer()`, `isStaff()`, `managesAnyArea()`,
+    `eventOptions()`, `currentEvent()`, `managedAreaIds()`,
+    `managesArea()`, `currentAreaIds()`;
+  - `scope($query, $colonna = 'area_id')` per gli elenchi: tutto per
+    l'organizzatrice, le aree dell'evento corrente per gli altri. Il filtro
+    sull'evento resta a chi chiama.
+- **`CurrentEvent`** resta la regola (D15, D20). Ne escono `editions()`,
+  che carica le edizioni senza query se non ce ne sono, e `pick()`, che
+  sceglie tra edizioni già caricate. `options()` e `resolve()` le usano.
+- **Chiamate sostituite:**
+  - quattro middleware;
+  - 21 controller: Cassa e riepilogo, comande, casse, prodotti,
+    telemetria, Forniture e allegati, rendiconto, turni e giorni,
+    iscrizioni, Prenotazione turni, Gestione turni, aree, pagine del
+    responsabile, Panoramica, calendario, cambio evento, login;
+  - `CancelShifts` chiede le aree una volta per tutti i turni del giorno,
+    invece di una query per turno;
+  - le query fatte a mano per «le aree dell'evento corrente» (Forniture,
+    comande, Gestione turni, pagine del responsabile) ora sono
+    `currentAreaIds()`;
+  - tolto `ManagerScope::areaIds`, non usato.
+
+*Prima del cambio* (i test P1 del blocco; tutti verdi sul codice di prima)
+- **`tests/Feature/Authorization/ManagedAreasTest.php`** (7 casi, ciascuno
+  chiesto alla persona e ad `Access`):
+  - organizzatrice, responsabile, ruoli in due edizioni, volontario,
+    organizzatore di un'altra associazione, area che non esiste;
+  - `test_bug_adr005_past_role_still_runs_its_past_area`: il ruolo passato
+    gestisce ancora la sua area. Lo inverte il 9.4.
+- **`tests/Feature/Shifts/DayOperationsTest.php`** (11): copiare e
+  cancellare un giorno di turni.
+  - La copia porta orari, postazione, persone richieste e note, non le
+    iscrizioni. Cancellare tocca solo quel giorno di quell'area.
+  - Chi non gestisce l'area riceve 404 e non cambia niente; anche una data
+    sbagliata dà 404; la copia sullo stesso giorno è rifiutata.
+  - `test_bug_adr005_past_role_copies_a_day_of_its_past_edition` e
+    `…_deletes_a_day_of_its_past_edition`: li inverte il 9.4.
+- **In `AccessMatrixTest`**:
+  - **mezzanotte più 30 giorni**: l'ex responsabile al giorno 30 alle
+    23:59:59 e al giorno 31 alle 00:00, su Cassa, Panoramica e la
+    creazione di un turno. Il target del giorno 31 è 403 per Cassa e per
+    la creazione di un turno (9.4); la lettura resta;
+  - `test_every_window_target_names_the_step_that_changes_it`;
+  - **due edizioni aperte insieme**: è corrente quella che viene prima;
+    un responsabile gestisce la sua e non l'altra; con ruoli in tutte e due
+    le gestisce tutte e due, qualunque sia quella scelta. Il 9.4 non le
+    cambia;
+  - «record di un evento non corrente» c'è dallo 0.3 (deviazione 6 dello
+    0.3).
+
+*Test nuovi* (rossi sul codice di prima)
+- **`tests/Feature/Authorization/AccessTest.php`** (20):
+  - una richiesta calcola tutto una volta: due giri di tutte le domande
+    leggono `person_roles`, `events`, `phases` e `areas` una volta ciascuna
+    (l'organizzatrice `areas` due volte e `person_roles` mai);
+  - un login, un logout o un altro evento scelto lo ricalcolano;
+  - una richiesta a cavallo della mezzanotte dell'ultimo giorno tiene il
+    suo evento; la richiesta dopo passa all'edizione successiva;
+  - un ospite, anche senza sessione, non gestisce niente e non elenca
+    niente;
+  - per sei persone e cinque scelte in sessione (nessuna, passata,
+    corrente, di un'altra associazione, l'id come stringa), evento corrente
+    ed edizioni sono quelli di `CurrentEvent`;
+  - `currentAreaIds()`: i ruoli in due edizioni si sommano in
+    `managedAreaIds()`, ma le aree correnti sono quelle dell'edizione
+    scelta; l'organizzatrice ha tutte quelle dell'evento;
+  - `scope()` sulle casse: tutte per l'organizzatrice, anche quella senza
+    area; quelle della propria area per il responsabile; nessuna di
+    un'altra edizione; nessuna per il volontario. Anche con un'altra
+    colonna;
+  - un controller riceve l'`Access` della sua richiesta.
+- **`tests/Feature/Authorization/EventsReadOncePerRequestTest.php`** (4
+  attori, 17 pagine): ogni pagina legge `events` una volta per il contesto
+  (nessuna per un volontario), più i suoi dati, elencati pagina per pagina
+  con la loro origine. Una pagina rifiutata con 403 non legge `events`.
+  Sul codice di prima: 5 letture al posto di 2.
+- **In `CassaReloadTest`**,
+  `test_the_page_reads_the_events_once_and_stays_within_26_queries`: con 1
+  e con 10 casse, al massimo 26 query e una sola lettura di `events`. Sul
+  codice di prima: 32.
+- **`tests/Feature/Architecture/HttpAsksAccessTest.php`** (2): in
+  `app/Http` nessuna chiamata a `CurrentEvent::`, e `managesArea()` e
+  `managedAreaIds()` solo su `$access` o su `Access::of(...)`. Legge i
+  token, quindi commenti e stringhe non contano. Un secondo test prova che
+  la scansione trova ogni forma.
+
+Verificato.
+
+*Verifiche (in locale)*
+- **Mutazioni:** 51, su SQLite con la suite intera; 49 uccise al primo
+  giro:
+  - in `Access` (22): la richiesta che non tiene il risultato, il login e
+    il cambio di evento ignorati, la sessione data per scontata; ogni
+    domanda sbagliata o calcolata di nuovo; `scope()` che restringe
+    l'organizzatrice, non restringe nessuno o ignora la colonna; i ruoli di
+    chiunque;
+  - in `CurrentEvent` (2): le edizioni del ruolo ignorate, la query per
+    nessuna edizione;
+  - nel container (1): un `Access` nuovo per ogni controller;
+  - nelle chiamate (26): middleware, controller e `CancelShifts`, ognuno
+    con il controllo tolto, allargato a tutte le edizioni o a tutte le
+    aree.
+- **Le due sopravvissute:**
+  - **l'evento corrente calcolato di nuovo a ogni domanda.** Nessun test
+    lo vedeva, ma l'evento dipende da oggi: una richiesta a cavallo della
+    mezzanotte dell'ultimo giorno cambierebbe evento a metà. Ho aggiunto
+    `test_a_request_across_midnight_keeps_its_event`, che la uccide;
+  - **le pagine del responsabile senza evento corrente**, equivalente. Il
+    ramo che ripiegava su tutte le aree non si raggiunge: senza edizioni
+    tra cui scegliere non ci sono nemmeno aree, perché le aree stanno negli
+    eventi e i ruoli nelle aree. L'ho tolto: ora è `currentAreaIds()`, come
+    nelle altre pagine.
+- **Nel browser** (Chromium a 390 px, su un database di prova PostgreSQL
+  con due edizioni):
+  - organizzatrice e responsabile, con ruoli in tutte e due, aprono 14 e 9
+    pagine sull'edizione corrente, poi le stesse dopo aver scelto la
+    passata dal selettore;
+  - lo stesso giro sul codice di prima, sullo stesso database: le 50
+    letture sono identiche. Cambiano solo l'ora di aggiornamento delle
+    comande, i minuti di attesa di una comanda e il token del link
+    d'invito, generato alla prima visita;
+  - il login porta l'organizzatrice alla Panoramica e il responsabile alla
+    sua; tutte le pagine rispondono 200 con l'edizione scelta nel
+    selettore. Nessun errore nella pagina, nessuno scorrimento
+    orizzontale.
+- **Le suite:** SQLite e PostgreSQL 1630 test, concorrenza 13, frontend
+  199. Pint pulito; il frontend non cambia.
+
+*Completato quando*
+- **Una sola query su `events` per richiesta:**
+  `EventsReadOncePerRequestTest`, con le letture dei dati di ogni pagina
+  elencate (deviazione 3).
+- **`GET /cassa` come responsabile, con 1 e con 10 casse, al massimo N
+  query:** N = 30 − 4 = 26. 30 è la misura dopo il 4.3 (vedi il suo
+  Esito); 4 sono le letture di `events` ridondanti, 5 meno quella che
+  resta. Oggi la pagina ne fa 16; prima del cambio 32, due in più degli
+  step dopo il 4.3. Il test conta con il log delle query, come gli altri
+  test di costo del 4.3 (deviazione 4).
+- **La matrice resta identica:** `AccessMatrixTest`,
+  `ModuleAccessMatrixTest`, `CrossTenantMatrixTest`, `ModuleRoutesTest` e
+  `ListingIsolationTest` passano senza modifiche alle celle.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):** niente di particolare. Non ci sono migrazioni,
+  e il comportamento non cambia: può andare in produzione da solo (§8).
+
+*Deviazioni dal piano*
+1. **L'attore è una persona o nessuno.** Il piano voleva un attore
+   generico (persona, dispositivo, sistema). Oggi esistono solo persone:
+   il dispositivo arriva con il blocco 11, e il «sistema» non ha chi lo
+   usi, perché le Action fuori da una richiesta usano
+   `Access::forPerson()`. La classe non espone la persona oltre
+   `person()`, quindi il dispositivo si aggiunge senza toccare chi la
+   usa. Per lo stesso motivo non ci sono `canSell` e `canPrepare`
+   (ADR-008): sono domande del dispositivo.
+2. **`managedAreaIds()` resta su tutte le edizioni.** ADR-005 lo vuole
+   dell'evento corrente, ma sarebbe un cambio di comportamento: è il 9.4
+   (D27). Le aree dell'evento corrente sono `currentAreaIds()`, che prende
+   il posto delle query scritte a mano in quattro controller.
+3. **«Una sola query su `events`» vale per il contesto.** Alcune pagine
+   leggono `events` come dati: l'elenco delle edizioni, l'evento delle aree
+   caricato con le fasi, le edizioni dei veterani. Il test elenca queste
+   letture pagina per pagina, con la loro origine. Una lettura di contesto
+   in più fa fallire il test.
+4. **Il conteggio usa il log delle query, non `DB::listen`.** È lo stesso
+   meccanismo, ed è quello dei test di costo del 4.3 nello stesso file.
+5. **Le Action restano sulla persona.** `ChangeOrderPayment::allows` chiama
+   ancora `Person::managesArea`: una query per cassa elencata, già tenuta
+   per cassa nella pagina. La sua Policy è del 9.2. `CancelShifts` invece
+   usa `Access::forPerson()`: una query per giorno invece di una per turno.
+   Il test architetturale guarda solo `app/Http`.
+6. **`CurrentEvent::resolve()` e `options()` restano**, anche se `app/` non
+   le usa più: `CurrentEventResolutionTest` prova la regola attraverso di
+   loro, e `AccessTest` controlla che `Access` dia la stessa risposta. Si
+   possono togliere quando quel test chiederà ad `Access`.
+
+**Il piano originale**
+
 - *Cosa:*
   - `Access` come attore generico (persona, dispositivo, sistema), calcolato
     una volta per richiesta;

@@ -21,14 +21,6 @@ class ManagerScope
     public const VETERAN_EDITIONS = 3;
 
     /**
-     * @return Collection<int, int>
-     */
-    public static function areaIds(Person $person): Collection
-    {
-        return $person->managedAreaIds();
-    }
-
-    /**
      * The managed areas, eager-loaded for coverage and the schedule.
      *
      * @param  Collection<int, int>  $areaIds

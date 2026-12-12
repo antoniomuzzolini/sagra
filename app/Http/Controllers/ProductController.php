@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Product;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -13,9 +13,9 @@ use Illuminate\Validation\Rule;
  */
 class ProductController extends Controller
 {
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, Access $access): RedirectResponse
     {
-        $current = CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id'));
+        $current = $access->currentEvent();
         abort_if($current === null, 404);
 
         Product::create([

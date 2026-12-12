@@ -5,7 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Event;
 use App\Models\Order;
 use App\Models\PosTelemetryReport;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use App\Support\SpreadsheetCsv;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -77,9 +77,9 @@ class PosTelemetryController extends Controller
     /**
      * The reports of the current event as a CSV, oldest first.
      */
-    public function export(Request $request): Response
+    public function export(Access $access): Response
     {
-        $event = CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id')) ?? abort(404);
+        $event = $access->currentEvent() ?? abort(404);
 
         $reports = PosTelemetryReport::query()
             ->where('event_id', $event->id)

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Volunteer;
 
 use App\Http\Controllers\Controller;
 use App\Models\Person;
+use App\Support\Access;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -14,11 +15,11 @@ use Illuminate\Validation\Rule;
  */
 class ManagerPeopleController extends Controller
 {
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, Access $access): RedirectResponse
     {
         $manager = $request->user();
 
-        abort_if($manager->managedAreaIds()->isEmpty(), 404);
+        abort_unless($access->managesAnyArea(), 404);
 
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],

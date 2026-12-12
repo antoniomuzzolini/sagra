@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreShiftRequest;
 use App\Models\Area;
 use App\Models\Shift;
+use App\Support\Access;
 use App\Support\NewShiftsNotifier;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -71,7 +72,7 @@ class ManagerShiftController extends Controller
         $person = $request->user();
 
         abort_unless(
-            $tenantId === $person->tenant_id && $person->managesArea($areaId),
+            $tenantId === $person->tenant_id && Access::of($request)->managesArea($areaId),
             404,
         );
     }

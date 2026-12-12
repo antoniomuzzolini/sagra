@@ -8,7 +8,7 @@ use App\Models\Area;
 use App\Models\Person;
 use App\Models\Shift;
 use App\Models\ShiftSignup;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -21,14 +21,12 @@ use Inertia\Response;
  */
 class ShiftManagementController extends Controller
 {
-    public function __invoke(Request $request): Response
+    public function __invoke(Request $request, Access $access): Response
     {
         $person = $request->user();
-        $current = CurrentEvent::resolve($person, $request->session()->get('current_event_id'));
+        $current = $access->currentEvent();
 
-        $areaIds = $current
-            ? Area::query()->whereIn('id', $person->managedAreaIds())->where('event_id', $current->id)->pluck('id')
-            : collect();
+        $areaIds = $access->currentAreaIds();
 
         $shifts = Shift::query()
             ->whereIn('area_id', $areaIds)

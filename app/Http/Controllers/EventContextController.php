@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
@@ -12,11 +12,11 @@ use Illuminate\Http\Request;
  */
 class EventContextController extends Controller
 {
-    public function update(Request $request): RedirectResponse
+    public function update(Request $request, Access $access): RedirectResponse
     {
         $data = $request->validate(['event_id' => ['required', 'integer']]);
 
-        $allowed = CurrentEvent::options($request->user())->pluck('id');
+        $allowed = $access->eventOptions()->pluck('id');
         abort_unless($allowed->contains($data['event_id']), 403);
 
         $request->session()->put('current_event_id', $data['event_id']);

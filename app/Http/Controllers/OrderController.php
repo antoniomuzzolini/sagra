@@ -10,7 +10,7 @@ use App\Models\Order;
 use App\Models\Person;
 use App\Models\Product;
 use App\Models\Till;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -26,10 +26,10 @@ use Inertia\Response;
  */
 class OrderController extends Controller
 {
-    public function index(Request $request, ChangeOrderPayment $changePayment): Response
+    public function index(Request $request, ChangeOrderPayment $changePayment, Access $access): Response
     {
         $person = $request->user();
-        $current = CurrentEvent::resolve($person, $request->session()->get('current_event_id'));
+        $current = $access->currentEvent();
 
         // With no tills configured the page sells the whole listino, as before.
         // Up front, because the orders need the current till. Every prop is a
@@ -40,8 +40,8 @@ class OrderController extends Controller
 
         return Inertia::render('Manage/Cassa', [
             'event' => fn () => $current ? ['id' => $current->id, 'name' => $current->name] : null,
-            'canManageListino' => fn () => $person->isOrganizer(),
-            'tills' => fn () => $this->tillRows($person, $tills),
+            'canManageListino' => fn () => $access->isOrganizer(),
+            'tills' => fn () => $this->tillRows($access, $tills),
             'currentTillId' => fn () => $till?->id,
             // The association prints its receipts on a register of its own
             // (D32): the till asks for the receipt's number.
@@ -72,9 +72,9 @@ class OrderController extends Controller
      * A sale from the point of sale, at the till the page shows (D29).
      * RegisterOrder makes it idempotent on the cart's client_uuid.
      */
-    public function store(Request $request, RegisterOrder $registerOrder): RedirectResponse
+    public function store(Request $request, RegisterOrder $registerOrder, Access $access): RedirectResponse
     {
-        $current = CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id'));
+        $current = $access->currentEvent();
         abort_if($current === null, 404);
 
         $registerOrder(
@@ -129,17 +129,17 @@ class OrderController extends Controller
      * @param  EloquentCollection<int, Till>  $tills
      * @return Collection<int, array<string, mixed>>
      */
-    private function tillRows(Person $person, EloquentCollection $tills): Collection
+    private function tillRows(Access $access, EloquentCollection $tills): Collection
     {
         $tills->load(['products' => fn ($q) => $q->select('products.id')]);
-        $managed = $person->managedAreaIds();
+        $managed = $access->managedAreaIds();
 
         return $tills->map(fn (Till $t) => [
             'id' => $t->id,
             'name' => $t->name,
             'areaId' => $t->area_id,
             // Only the area's responsabile (or the organizer) configures it.
-            'canManage' => $t->area_id === null ? $person->isOrganizer() : $managed->contains($t->area_id),
+            'canManage' => $t->area_id === null ? $access->isOrganizer() : $managed->contains($t->area_id),
             'productIds' => $t->products->pluck('id'),
         ]);
     }

@@ -3,7 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Enums\Module;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -16,7 +16,7 @@ class EnsureModuleEnabled
 {
     public function handle(Request $request, Closure $next, string $module): Response
     {
-        $current = CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id'));
+        $current = Access::of($request)->currentEvent();
 
         // No event at all: let the page render its own "nessun evento" state.
         if ($current === null) {

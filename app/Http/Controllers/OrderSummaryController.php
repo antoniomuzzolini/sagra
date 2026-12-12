@@ -5,7 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\PaymentMethod;
 use App\Models\Order;
 use App\Models\Till;
-use App\Support\CurrentEvent;
+use App\Support\Access;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Inertia\Inertia;
@@ -20,9 +20,9 @@ use Inertia\Response;
  */
 class OrderSummaryController extends Controller
 {
-    public function __invoke(Request $request): Response
+    public function __invoke(Request $request, Access $access): Response
     {
-        $event = CurrentEvent::resolve($request->user(), $request->session()->get('current_event_id'));
+        $event = $access->currentEvent();
 
         $orders = $event
             ? Order::query()->where('event_id', $event->id)->withCount('paymentChanges')
