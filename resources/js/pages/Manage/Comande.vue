@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { Button } from '@/components/ui/button';
 import AppLayout from '@/layouts/AppLayout.vue';
+import { usePosTelemetry } from '@/lib/posTelemetry';
 import { type BreadcrumbItem } from '@/types';
 import { Head, router } from '@inertiajs/vue3';
-import { Check, Undo2 } from 'lucide-vue-next';
+import { Check, TriangleAlert, Undo2 } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 interface SubAreaOpt {
@@ -52,16 +53,48 @@ function setStatus(item: ItemRow, status: ItemRow['status']) {
 let timer: number | undefined;
 const paused = ref(false);
 
+// When the queue last came from the server, and the clock that ages it
+// (ADR-008): the kitchen sees when the screen has stopped updating.
+const STALE_AFTER_MS = 45_000;
+const updatedAt = ref(Date.now());
+const now = ref(Date.now());
+let clock: number | undefined;
+
 function tick() {
     if (!document.hidden && !paused.value) {
-        router.reload({ only: ['items'] });
+        router.reload({ only: ['items'], onSuccess: () => (updatedAt.value = Date.now()) });
+    }
+}
+
+// Back on screen (a tablet waking up): update now, not in up to 15 seconds.
+function onVisibility() {
+    if (!document.hidden) {
+        now.value = Date.now();
+        tick();
     }
 }
 
 onMounted(() => {
     timer = window.setInterval(tick, 15000);
+    clock = window.setInterval(() => (now.value = Date.now()), 5000);
+    document.addEventListener('visibilitychange', onVisibility);
 });
-onBeforeUnmount(() => window.clearInterval(timer));
+onBeforeUnmount(() => {
+    window.clearInterval(timer);
+    window.clearInterval(clock);
+    document.removeEventListener('visibilitychange', onVisibility);
+});
+
+const updatedAtLabel = computed(() => new Date(updatedAt.value).toLocaleTimeString('it-IT'));
+const stale = computed(() => now.value - updatedAt.value >= STALE_AFTER_MS);
+const staleFor = computed(() => {
+    const minutes = Math.floor((now.value - updatedAt.value) / 60_000);
+
+    return minutes < 1 ? 'meno di un minuto' : minutes === 1 ? '1 minuto' : `${minutes} minuti`;
+});
+
+// How this screen reaches the server, for the decision on an offline till (D31).
+usePosTelemetry('comande', () => ({ eventId: props.event?.id ?? null, areaId: props.areaId }));
 
 function waitedMinutes(iso: string | null): number | null {
     if (!iso) return null;
@@ -79,9 +112,22 @@ function waitedMinutes(iso: string | null): number | null {
                 <p class="text-sm text-muted-foreground">
                     Cosa preparare<span v-if="currentArea"> in {{ currentArea.name }}</span
                     ><span v-if="event"> · {{ event.name }}</span
-                    >. La pagina si aggiorna da sola.
+                    >. La pagina si aggiorna da sola ogni 15 secondi<span v-if="event">: l'ultima volta alle {{ updatedAtLabel }}</span
+                    >.
                 </p>
                 <p class="text-xs text-muted-foreground">Documento non fiscale.</p>
+            </div>
+
+            <div
+                v-if="event && stale"
+                role="alert"
+                class="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-100"
+            >
+                <TriangleAlert class="mt-0.5 h-4 w-4 shrink-0" />
+                <p>
+                    <span class="font-medium">Lo schermo non si aggiorna da {{ staleFor }}</span> (ultimo aggiornamento alle {{ updatedAtLabel }}).
+                    Controlla la connessione del tablet: le comande nuove non compaiono finché non torna.
+                </p>
             </div>
 
             <p v-if="!event" class="text-sm text-muted-foreground">Nessun evento selezionato.</p>

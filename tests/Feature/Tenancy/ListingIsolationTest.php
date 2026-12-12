@@ -30,7 +30,7 @@ class ListingIsolationTest extends TestCase
     public static function roles(): array
     {
         return [
-            'organizer' => ['organizer', ['dashboard', 'calendar', 'events', 'people', 'manage/areas', 'manage/shifts', 'organization', 'forniture', 'cassa', 'cassa/riepilogo', 'comande', 'rendiconto', 'rendiconto/csv', 'rendiconto/pdf', 'me']],
+            'organizer' => ['organizer', ['dashboard', 'calendar', 'events', 'people', 'manage/areas', 'manage/shifts', 'organization', 'forniture', 'cassa', 'cassa/riepilogo', 'cassa/connessione.csv', 'comande', 'rendiconto', 'rendiconto/csv', 'rendiconto/pdf', 'me']],
             'area manager' => ['manager', ['manage/overview', 'manage/calendar', 'manage/people', 'manage/shifts', 'forniture', 'cassa', 'comande', 'me']],
             'volunteer' => ['volunteer', ['me', 'settings/profile']],
         ];

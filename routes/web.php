@@ -11,6 +11,7 @@ use App\Http\Controllers\Manage\ShiftManagementController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\OrderSummaryController;
 use App\Http\Controllers\OrganizationController;
+use App\Http\Controllers\PosTelemetryController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\StatementController;
 use App\Http\Controllers\SupplierController;
@@ -125,10 +126,19 @@ Route::middleware(['auth', 'staff', 'module:orders'])->group(function () {
     Route::delete('tills/{till}', [TillController::class, 'destroy'])->name('tills.destroy');
     Route::put('tills/{till}/menu', [TillController::class, 'updateMenu'])->name('tills.menu');
     Route::post('current-till', [TillController::class, 'select'])->name('tills.select');
+
+    // How the till and the kitchen screen reach the server (step 3.2): the
+    // browser's counts, sent when the network is back and at the next page
+    // load. Throttled: a device sends at most once every few minutes.
+    Route::post('telemetry/pos', [PosTelemetryController::class, 'store'])
+        ->middleware('throttle:30,1')
+        ->name('telemetry.pos');
 });
 Route::middleware(['auth', 'organizer', 'module:orders'])->group(function () {
     // What the till took, per serata and per till (step 4.4).
     Route::get('cassa/riepilogo', OrderSummaryController::class)->name('orders.summary');
+    // The same counts per event, for the decision on an offline till (D31).
+    Route::get('cassa/connessione.csv', [PosTelemetryController::class, 'export'])->name('telemetry.export');
     Route::post('products', [ProductController::class, 'store'])->name('products.store');
     Route::put('products/{product}', [ProductController::class, 'update'])->name('products.update');
     Route::delete('products/{product}', [ProductController::class, 'destroy'])->name('products.destroy');

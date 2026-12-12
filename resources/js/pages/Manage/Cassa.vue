@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { reloadPage, savePendingSale, takePendingSale } from '@/lib/pendingSale';
+import { usePosTelemetry } from '@/lib/posTelemetry';
 import { uuid } from '@/lib/uuid';
 import { type BreadcrumbItem } from '@/types';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
@@ -66,6 +67,9 @@ const props = defineProps<{
 }>();
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Cassa', href: '/cassa' }];
+
+// How this till reaches the server, for the decision on an offline till (D31).
+usePosTelemetry('cassa', () => ({ eventId: props.event?.id ?? null, tillId: props.currentTillId }));
 
 const euro = (v: number | string) => `€ ${Number(v).toFixed(2)}`;
 

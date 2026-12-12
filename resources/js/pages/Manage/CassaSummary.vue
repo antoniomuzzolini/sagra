@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { type BreadcrumbItem } from '@/types';
 import { Head } from '@inertiajs/vue3';
-import { Printer } from 'lucide-vue-next';
+import { Download, Printer } from 'lucide-vue-next';
 
 interface Figures {
     orders: number;
@@ -145,6 +145,20 @@ function print() {
                     </div>
                 </section>
             </template>
+
+            <!-- How the tablets reached the server (step 3.2, D31) -->
+            <section v-if="event" class="grid gap-2 print:hidden" aria-labelledby="summary-connection">
+                <h2 id="summary-connection" class="font-medium">Connessione di cassa e comande</h2>
+                <p class="text-sm text-muted-foreground">
+                    Ogni tablet conta quante richieste non arrivano al server, ci mettono più di 10 secondi o trovano la sessione scaduta. Sono i dati
+                    per decidere se la cassa deve funzionare anche senza rete.
+                </p>
+                <div>
+                    <Button variant="outline" size="sm" as-child>
+                        <a href="/cassa/connessione.csv"><Download class="h-4 w-4" /> Scarica i dati di connessione (CSV)</a>
+                    </Button>
+                </div>
+            </section>
         </div>
     </AppLayout>
 </template>

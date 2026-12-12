@@ -1,5 +1,5 @@
 import { reloadPage } from '@/lib/pendingSale';
-import { mount, type VueWrapper } from '@vue/test-utils';
+import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick, reactive } from 'vue';
 import Cassa from './Cassa.vue';
@@ -93,6 +93,9 @@ const lastPost = () => router.post.mock.calls.at(-1) as [string, unknown, Option
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const sentId = () => (lastPost()[1] as { client_uuid: string }).client_uuid;
+
+// Each test's till goes away with it, and stops listening.
+enableAutoUnmount(afterEach);
 
 describe('Cassa', () => {
     beforeEach(() => {
@@ -685,5 +688,19 @@ describe('Cassa', () => {
 
             expect(wrapper.text()).toContain(message);
         });
+    });
+
+    // D31: how this till reaches the server is counted for it (step 3.2).
+    it('counts its requests for the till it sells from', () => {
+        mount(Cassa, { props: { ...props, currentTillId: 7 } });
+
+        const visit = {};
+        document.dispatchEvent(new CustomEvent('inertia:start', { detail: { visit } }));
+        document.dispatchEvent(new CustomEvent('inertia:invalid', { detail: { response: { status: 419 } } }));
+        document.dispatchEvent(new CustomEvent('inertia:finish', { detail: { visit } }));
+
+        expect(JSON.parse(localStorage.getItem('fieste.posTelemetry')!)).toMatchObject([
+            { eventId: 1, page: 'cassa', tillId: 7, areaId: null, requests: 1, expiredSessions: 1 },
+        ]);
     });
 });

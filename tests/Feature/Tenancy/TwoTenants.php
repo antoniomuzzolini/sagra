@@ -11,6 +11,7 @@ use App\Models\OrderPaymentChange;
 use App\Models\Person;
 use App\Models\PersonRole;
 use App\Models\Phase;
+use App\Models\PosTelemetryReport;
 use App\Models\Product;
 use App\Models\Shift;
 use App\Models\ShiftSignup;
@@ -109,6 +110,21 @@ trait TwoTenants
             'paid' => true,
             'payment_method' => 'card',
             'person_id' => $manager->id,
+        ]);
+        // What its till counted of the connection (step 3.2).
+        PosTelemetryReport::create([
+            'tenant_id' => $tenant->id,
+            'event_id' => $event->id,
+            'page' => 'cassa',
+            'till_id' => $till->id,
+            'device' => '0a1b2c3d',
+            'requests' => 40,
+            'network_errors' => 1,
+            'slow_requests' => 2,
+            'expired_sessions' => 0,
+            'server_errors' => 0,
+            'started_at' => now()->subMinutes(5),
+            'ended_at' => now(),
         ]);
 
         $supplier = Supplier::factory()->create(['tenant_id' => $tenant->id, 'name' => "Fornitore {$marker}", 'email' => "fornitore.{$marker}@example.com", 'notes' => "Note {$marker}"]);

@@ -91,6 +91,17 @@ class ModuleAccessMatrixTest extends TestCase
             // What the till took (step 4.4): the organizer's.
             'GET cassa/riepilogo' => ['get', 'cassa/riepilogo', $none,
                 ['organizer' => 200, 'cucina' => 403, 'bar' => 403, 'ex' => 403, 'volunteer' => 403, 'stranger' => 200]],
+            // The connection data of the current event (step 3.2): the
+            // organizer's; with no event, nothing to download.
+            'GET cassa/connessione.csv' => ['get', 'cassa/connessione.csv', $none,
+                ['organizer' => 200, 'cucina' => 403, 'bar' => 403, 'ex' => 403, 'volunteer' => 403, 'stranger' => 404]],
+            // What a till or a kitchen screen counted (step 3.2): any staff,
+            // for an event of its association.
+            'POST telemetry/pos' => ['post', 'telemetry/pos', fn (array $r) => [
+                'event_id' => $r['event']->id, 'page' => 'cassa', 'till_id' => $r['till']->id, 'device' => '0a1b2c3d',
+                'requests' => 1, 'network_errors' => 0, 'slow_requests' => 0, 'expired_sessions' => 0, 'server_errors' => 0,
+                'first_seconds_ago' => 60, 'last_seconds_ago' => 60,
+            ], ['organizer' => 204, 'cucina' => 204, 'bar' => 204, 'ex' => 204, 'volunteer' => 403, 'stranger' => 'invalid:event_id']],
             'POST orders' => ['post', 'orders', fn (array $r) => ['items' => [['product_id' => $r['product']->id, 'quantity' => 1]], 'paid' => true],
                 $areaCreate('items.0.product_id', 302)],
             // The payment of an order (step 1.1): at a till of an area, its

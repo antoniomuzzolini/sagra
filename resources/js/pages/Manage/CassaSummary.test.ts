@@ -77,7 +77,12 @@ describe('CassaSummary', () => {
     it('names each serata after the day it starts', () => {
         const wrapper = mount(CassaSummary, { props });
 
-        expect(wrapper.findAll('h2').map((h) => h.text())).toEqual(["Tutto l'evento", 'venerdì 4 giugno', 'sabato 5 giugno']);
+        expect(wrapper.findAll('h2').map((h) => h.text())).toEqual([
+            "Tutto l'evento",
+            'venerdì 4 giugno',
+            'sabato 5 giugno',
+            'Connessione di cassa e comande',
+        ]);
     });
 
     it('sums the whole event, per method too', () => {
@@ -114,5 +119,15 @@ describe('CassaSummary', () => {
 
         expect(wrapper.text()).toContain('Nessun evento selezionato');
         expect(wrapper.find('table').exists()).toBe(false);
+        expect(wrapper.find('a[href="/cassa/connessione.csv"]').exists()).toBe(false);
+    });
+
+    // D31: the data on which an offline till is decided (step 3.2).
+    it('links the connection data of the event, sold or not', () => {
+        for (const serate of [props.serate, []]) {
+            const link = mount(CassaSummary, { props: { ...props, serate } }).find('a[href="/cassa/connessione.csv"]');
+
+            expect(link.text()).toBe('Scarica i dati di connessione (CSV)');
+        }
     });
 });

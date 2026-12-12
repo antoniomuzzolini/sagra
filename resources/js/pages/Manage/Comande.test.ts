@@ -1,13 +1,15 @@
-import { flushPromises, mount } from '@vue/test-utils';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent } from 'vue';
+import { defineComponent, nextTick } from 'vue';
 import Comande from './Comande.vue';
 
 /**
  * The kitchen screen (ADR-008, ADR-013): it reloads its queue every 15
- * seconds while the tab is visible, and moves an item through its states.
+ * seconds while the tab is visible, says when it last did, and moves an
+ * item through its states.
  *
  * @see docs/review/03-roadmap.md step 0.12
+ * @see docs/review/03-roadmap.md step 3.2
  */
 
 const router = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), reload: vi.fn() }));
@@ -36,6 +38,9 @@ const props = {
 
 let hidden = false;
 
+// Each test's screen goes away with it: its timers and listeners too.
+enableAutoUnmount(afterEach);
+
 describe('Comande', () => {
     beforeEach(() => {
         vi.useFakeTimers();
@@ -43,6 +48,7 @@ describe('Comande', () => {
         hidden = false;
         vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
         Object.values(router).forEach((fn) => fn.mockClear());
+        localStorage.clear();
     });
 
     afterEach(() => {
@@ -60,7 +66,7 @@ describe('Comande', () => {
 
             vi.advanceTimersByTime(1);
             expect(router.reload).toHaveBeenCalledTimes(1);
-            expect(router.reload).toHaveBeenCalledWith({ only: ['items'] });
+            expect(router.reload).toHaveBeenCalledWith({ only: ['items'], onSuccess: expect.any(Function) });
 
             vi.advanceTimersByTime(15_000);
             expect(router.reload).toHaveBeenCalledTimes(2);
@@ -86,6 +92,88 @@ describe('Comande', () => {
 
             expect(router.reload).not.toHaveBeenCalled();
         });
+    });
+
+    // ADR-008: the kitchen sees when the screen has stopped updating (step 3.2).
+    describe('last update', () => {
+        // The reload that last went out, answered by the server.
+        const answer = async () => {
+            router.reload.mock.calls.at(-1)![0].onSuccess();
+            await nextTick();
+        };
+        const alert = (wrapper: ReturnType<typeof mount>) => wrapper.find('[role="alert"]');
+
+        beforeEach(() => vi.setSystemTime(new Date(2027, 5, 12, 21, 4, 15)));
+
+        it('says when the queue last came from the server', async () => {
+            const wrapper = mount(Comande, { props });
+            expect(wrapper.text()).toContain("La pagina si aggiorna da sola ogni 15 secondi: l'ultima volta alle 21:04:15.");
+
+            vi.advanceTimersByTime(15_000);
+            await answer();
+
+            expect(wrapper.text()).toContain("l'ultima volta alle 21:04:30.");
+        });
+
+        it('warns after 45 seconds without an update, and clears when one comes', async () => {
+            const wrapper = mount(Comande, { props });
+
+            vi.advanceTimersByTime(40_000);
+            await nextTick();
+            expect(alert(wrapper).exists()).toBe(false);
+
+            vi.advanceTimersByTime(5_000);
+            await nextTick();
+            expect(alert(wrapper).text()).toContain('Lo schermo non si aggiorna da meno di un minuto (ultimo aggiornamento alle 21:04:15).');
+            expect(alert(wrapper).text()).toContain('Controlla la connessione del tablet');
+
+            vi.advanceTimersByTime(15_000);
+            await nextTick();
+            expect(alert(wrapper).text()).toContain('Lo schermo non si aggiorna da 1 minuto (');
+
+            vi.advanceTimersByTime(60_000);
+            await nextTick();
+            expect(alert(wrapper).text()).toContain('Lo schermo non si aggiorna da 2 minuti (');
+
+            await answer();
+            expect(alert(wrapper).exists()).toBe(false);
+            expect(wrapper.text()).toContain("l'ultima volta alle 21:06:15.");
+        });
+
+        it('updates at once when the tablet wakes up', () => {
+            mount(Comande, { props });
+            hidden = true;
+            vi.advanceTimersByTime(60_000);
+            expect(router.reload).not.toHaveBeenCalled();
+
+            hidden = false;
+            document.dispatchEvent(new Event('visibilitychange'));
+
+            expect(router.reload).toHaveBeenCalledTimes(1);
+        });
+
+        it('says nothing without an event', async () => {
+            const wrapper = mount(Comande, { props: { ...props, event: null, areas: [], areaId: null, items: [] } });
+            vi.advanceTimersByTime(60_000);
+            await nextTick();
+
+            expect(wrapper.text()).not.toContain("l'ultima volta");
+            expect(alert(wrapper).exists()).toBe(false);
+        });
+    });
+
+    // D31: how the screen reaches the server is counted for its area (step 3.2).
+    it('counts its requests for the area it shows', () => {
+        mount(Comande, { props });
+
+        const visit = {};
+        document.dispatchEvent(new CustomEvent('inertia:start', { detail: { visit } }));
+        document.dispatchEvent(new CustomEvent('inertia:invalid', { detail: { response: { status: 419 } } }));
+        document.dispatchEvent(new CustomEvent('inertia:finish', { detail: { visit } }));
+
+        expect(JSON.parse(localStorage.getItem('fieste.posTelemetry')!)).toMatchObject([
+            { eventId: 1, page: 'comande', areaId: 10, tillId: null, requests: 1, expiredSessions: 1 },
+        ]);
     });
 
     describe('setStatus', () => {

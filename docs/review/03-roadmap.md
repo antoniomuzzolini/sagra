@@ -4068,8 +4068,340 @@ registra.
 - *Completato quando* `fieste:test-alert` in produzione genera un avviso, e un
   worker fermo genera un avviso entro 10 minuti.
 
-**3.2 — Strumentazione di cassa e cucina** · ADR-008 · Dipende da: 0.12, 4.1,
+**3.2 — Strumentazione di cassa e cucina ✔ fatto (12/12/2026)** · ADR-008 · Dipende da: 0.12, 4.1,
 4.3 · Decisione: D31 · Stima: 1 giorno
+
+**Esito.**
+- **Cassa e comande contano come arrivano al server.** Ogni pagina conta
+  le sue richieste e, tra queste, quelle che:
+  - non arrivano, perché manca la rete;
+  - ci mettono più di 10 secondi;
+  - trovano la sessione scaduta (419);
+  - ricevono un errore del server (5xx).
+
+  Conta e basta: quello che la pagina fa dopo un errore non cambia.
+- **I conteggi restano nel browser** (`localStorage`), divisi per evento,
+  pagina e cassa o area, finché non partono per `POST /telemetry/pos`:
+  - quando torna la rete;
+  - al primo caricamento di pagina successivo, che è quello che arriva
+    dopo un 419;
+  - ogni 5 minuti.
+
+  Se un invio fallisce, i conteggi tornano indietro e si sommano a quelli
+  nuovi.
+- **Il server li salva e li scrive nel log**, una riga per invio, nella
+  tabella nuova `pos_telemetry_reports`. Ogni riga ha l'intervallo
+  contato, secondo l'orologio del server, e un id casuale del dispositivo;
+  la persona non c'è.
+- **L'organizzatore li scarica per evento** dal riepilogo della cassa:
+  «Scarica i dati di connessione (CSV)», `/cassa/connessione.csv`. È il
+  formato del rendiconto, con la serata.
+- **La cucina dice quando si è aggiornata l'ultima volta.** Dopo 45
+  secondi senza aggiornamenti (tre giri persi) avvisa: «Lo schermo non si
+  aggiorna da …», con l'invito a controllare la connessione.
+- **Test.**
+  - Nuovi: 27 PHP, 30 Vitest e 12 celle della matrice d'accesso;
+    aggiornati il menu dei moduli, le matrici tra associazioni e i test
+    di cassa, comande e riepilogo.
+  - Le suite: SQLite e PostgreSQL 1560 test, concorrenza 10, frontend
+    199.
+
+*Codice*
+- **`resources/js/lib/posTelemetry.ts`:** `usePosTelemetry(pagina,
+  dove)`, chiamata da `Cassa.vue` (evento e cassa) e da `Comande.vue`
+  (evento e area).
+  - **Ascolta** gli eventi globali di Inertia sul `document`
+    (`inertia:start`, `finish`, `exception`, `invalid`), senza passare da
+    `router.on`. Così i listener della cassa per il 419 (4.3) restano
+    com'erano.
+  - **Una richiesta lenta** è una richiesta ancora aperta dopo 10
+    secondi, comunque finisca.
+  - **Un errore di rete** è un errore di axios senza risposta. Un bug in
+    una callback della pagina arriva allo stesso evento, ma non conta.
+  - **Un prefetch** non conta.
+  - **L'invio** è una `fetch` con `keepalive` e il token
+    `X-XSRF-TOKEN`, letto dal cookie al momento dell'invio: dopo una
+    ricarica è quello nuovo. Parte una richiesta per ogni gruppo (evento,
+    pagina, cassa o area).
+  - **Gli errori dell'invio:**
+    - un invio fallito (nessuna rete, 401, 419, 429, 5xx) ferma il giro,
+      e i gruppi tornano nello storage;
+    - un rifiuto definitivo (gli altri 4xx: un evento di un'altra
+      associazione, una cassa cancellata) scarta il gruppo.
+  - **Gli invii** si fanno un giro alla volta.
+  - **I tempi** vanno come «secondi fa», così l'orologio sbagliato di un
+    tablet non sposta l'intervallo.
+  - **Il caricamento di pagina** si riconosce da un id del modulo, che
+    cambia solo con un caricamento vero. La cucina rimonta la pagina a ogni
+    cambio di stato, e questo da solo non fa partire un invio.
+  - **Senza storage** (navigazione privata, spazio finito) la pagina
+    funziona e non conta nulla.
+- **`Comande.vue`:**
+  - «La pagina si aggiorna da sola ogni 15 secondi: l'ultima volta alle
+    HH:MM:SS.»: l'ora arriva dalla risposta del ricaricamento;
+  - l'avviso `role="alert"` dopo 45 secondi, con un orologio che avanza
+    ogni 5 secondi;
+  - quando lo schermo torna visibile (un tablet che si risveglia) ricarica
+    subito, invece che entro 15 secondi.
+- **Il server, nel modulo Ordini** (in `Modules.php`):
+  - `PosTelemetryReport` e la migrazione additiva di
+    `pos_telemetry_reports`. La riga resta se la cassa o l'area vengono
+    cancellate, e se ne va con l'evento. Gli orari sono ora locale (D36);
+  - `PosTelemetryController@store`, rotta `telemetry.pos`, dietro `auth`,
+    `staff` e `module:orders`, con `throttle:30,1`.
+    - **Valida** l'evento dell'associazione, la cassa o l'area di
+      quell'evento (la cassa solo per la cassa, l'area solo per le
+      comande), un id di dispositivo esadecimale e i conteggi tra 0 e
+      100.000, con gli errori mai più delle richieste.
+    - **Accetta solo intervalli sensati:** al più di 30 giorni fa, e che
+      non finiscono prima di cominciare.
+    - **Risponde** 204 e scrive `POS telemetry` nel log;
+  - `PosTelemetryController@export`, rotta `telemetry.export`
+    (`cassa/connessione.csv`), dell'organizzatore. Ha una riga per invio,
+    dalla più vecchia, con queste colonne: serata, dal, al, pagina, cassa
+    o area, dispositivo, richieste e i quattro conteggi. Senza evento
+    risponde 404.
+- **Il core:** `App\Support\SpreadsheetCsv`, estratto da `StatementCsv`
+  (4.6). Ha il BOM, il punto e virgola, il CRLF e l'apostrofo davanti a un
+  testo che comincia come una formula. Ora lo usano il rendiconto e
+  l'export della connessione.
+- **`CassaSummary.vue`:** la sezione «Connessione di cassa e comande», che
+  dice a cosa servono i dati e ha il link al CSV.
+
+*Test nuovi*
+- **`PosTelemetryTest`** (27):
+  - **l'invio:**
+    - un invio della cassa e uno delle comande, e uno senza cassa;
+    - l'intervallo secondo l'orologio del server;
+    - la riga del log, con il contesto esatto e senza la persona;
+    - senza sessione 401; un volontario 403, l'organizzatore sì;
+    - il throttle: 30 invii passano, il trentunesimo riceve 429, e un altro
+      account ha i suoi;
+    - un evento di un'altra associazione, una cassa o un'area di un'altra
+      edizione e un'area sulla cassa vengono rifiutati;
+    - dieci casi senza senso: la pagina, la cassa sulle comande, zero
+      richieste, più errori che richieste, un conteggio negativo o
+      assurdo, un intervallo al contrario o più vecchio di un mese, l'id
+      del dispositivo;
+    - con il modulo Ordini spento, 404;
+    - la riga resta senza la cassa cancellata, e se ne va con l'evento;
+  - **l'export:**
+    - il file esatto: intestazione, colonne, righe in ordine di tempo, la
+      serata di una riga dopo mezzanotte, pagina, cassa o area;
+    - restano fuori un'altra edizione e un'altra associazione;
+    - il nome dell'evento e quello della cassa, scritti come formule,
+      restano testo;
+    - un evento senza invii ha solo l'intestazione;
+    - è dell'organizzatore;
+    - senza evento 404.
+- **`posTelemetry.test.ts`** (23):
+  - **il caso del piano:** dopo un 419 e il caricamento successivo i
+    conteggi partono e lo storage si svuota;
+  - un nuovo mount nello stesso caricamento non invia;
+  - **cosa conta:**
+    - errore di rete, richiesta lenta, errore del server;
+    - non contano una richiesta finita in tempo, un bug in una callback,
+      un 403, un prefetch, una pagina senza evento;
+    - un gruppo per cassa;
+    - smette quando la pagina se ne va, anche per una richiesta ancora
+      aperta;
+  - **quando invia:** quando torna la rete; ogni 5 minuti, e non più dopo
+    che la pagina se ne va;
+  - **cosa manda:**
+    - i «secondi fa»;
+    - con l'orologio spostato indietro, mai un intervallo che il server
+      rifiuterebbe;
+    - il token del cookie decodificato, `keepalive` e lo stesso id del
+      dispositivo;
+  - **quando l'invio va male:**
+    - i conteggi restano dopo nessuna rete, 419, 429, 502 e 401, sommati
+      a quelli nuovi e con l'inizio giusto;
+    - un 422 li scarta;
+    - il primo fallimento ferma il giro;
+    - un giro alla volta;
+    - dopo un invio fallito al caricamento, i gruppi vecchi aspettano il
+      giro successivo e non ripartono a ogni mount;
+  - **senza storage** non si rompe nulla.
+- **`Comande.test.ts`** (5):
+  - l'ora dell'ultimo aggiornamento;
+  - l'avviso a 45 secondi, con «meno di un minuto», «1 minuto» e «2
+    minuti», che sparisce con l'aggiornamento;
+  - il ricaricamento al risveglio;
+  - niente senza evento;
+  - i conteggi per l'area.
+- **`Cassa.test.ts`** (1): i conteggi per la cassa.
+- **`CassaSummary.test.ts`** (1): il link al CSV, con o senza vendite.
+- **`ModuleAccessMatrixTest`** (12 celle):
+  - `POST telemetry/pos`: lo staff 204, il volontario 403, un'altra
+    associazione rifiutata dalla validazione;
+  - `GET cassa/connessione.csv`: l'organizzatore 200, gli altri 403;
+    un'altra associazione senza evento 404.
+
+*Test aggiornati*
+- **`Modules.php`:** controller e modello nuovi nel modulo Ordini.
+- **`TwoTenants` e `CrossTenantMatrixTest`:** ogni associazione ha un
+  invio della sua cassa, e lo snapshot controlla anche
+  `pos_telemetry_reports`.
+- **`ListingIsolationTest`:** l'organizzatore deve aprire anche
+  `cassa/connessione.csv`, e il controllo sui dati dell'altra
+  associazione vale anche lì.
+- **`Comande.test.ts`:** il ricaricamento passa anche `onSuccess`. I
+  test di cassa e comande smontano la pagina alla fine
+  (`enableAutoUnmount`): prima le pagine dei test precedenti restavano
+  montate, e i loro listener avrebbero contato nei test successivi.
+- **`CassaSummary.test.ts`:** il titolo della sezione nuova; senza evento
+  il link non c'è.
+
+- **Sul codice di prima** (il codice messo da parte con `git stash`, i test
+  di adesso):
+  - `PosTelemetryTest`: falliscono 25 test su 27. Passano i due 404 (modulo
+    spento, nessun evento), perché senza la rotta la risposta è 404
+    comunque;
+  - le 12 celle nuove della matrice d'accesso falliscono, tranne quella
+    del 404 di un'altra associazione, per lo stesso motivo;
+  - `CrossTenantMatrixTest` e `ListingIsolationTest` falliscono: la
+    fixture scrive in una tabella che non c'è;
+  - Vitest: `posTelemetry.test.ts` non trova il modulo. Falliscono tutti
+    i casi nuovi di comande, cassa e riepilogo, tranne «niente senza
+    evento»: senza indicatore, prima non c'era nulla da nascondere.
+
+  Verificato.
+
+*Verifiche (in locale)*
+- **La migrazione** su PostgreSQL (`migrate:fresh` del database di
+  prova), poi tutte le suite.
+- **Mutazioni: 85 su 85 uccise**, le PHP su SQLite e PostgreSQL:
+  - nell'invio (19):
+    - l'evento di qualunque associazione, la cassa o l'area di qualunque
+      evento;
+    - la cassa sulle comande o l'area sulla cassa; qualunque pagina o
+      dispositivo;
+    - zero richieste, nessun limite ai conteggi o all'età, più errori che
+      richieste, errori negativi, un intervallo al contrario;
+    - l'inizio o la fine adesso, la fine uguale all'inizio;
+    - il log come debug o con la persona; 200 al posto di 204;
+  - nelle rotte (2): senza throttle, o con 31;
+  - nell'export (12): tutta l'associazione; non ordinato; il giorno di
+    calendario al posto della serata; senza i secondi; la pagina grezza;
+    cassa o nome dell'evento non neutralizzati; senza l'area; due colonne
+    scambiate; il nome del file; niente 404; senza la riga che spiega;
+  - nel modello (1) e nella migrazione (2): lente oltre 15 secondi; la
+    riga cancellata con la cassa; l'evento che non si cancella;
+  - nel CSV del core (5): senza BOM, con la virgola, con `\n`, niente
+    neutralizzazione o anche a metà testo;
+  - nel conteggio del client (10):
+    - un prefetch o una pagina senza evento contati; un conteggio doppio;
+    - il caricamento non aggiornato;
+    - `finish` ignorato; la soglia a 11 secondi;
+    - qualunque eccezione come errore di rete;
+    - il 419 perso; i 4xx come errori del server; il 500 perso;
+  - nell'invio del client (23):
+    - i conteggi rimessi senza sommarli, o con l'inizio sbagliato;
+    - l'id del dispositivo non conservato;
+    - il token non decodificato o assente; senza `keepalive`;
+    - secondi negativi; un intervallo al contrario;
+    - 401, 419, 429 o 5xx scartati; i 4xx tenuti;
+    - senza il blocco dei giri; il giro che continua dopo un fallimento;
+    - senza `online`, senza i 5 minuti o con 6;
+    - nessun invio al caricamento, o uno a ogni mount;
+    - listener, intervallo o timer delle richieste lente che restano dopo
+      lo smontaggio;
+  - nelle pagine (11):
+    - in cucina: l'ora non aggiornata, l'avviso a 60 secondi, l'orologio
+      fermo, nessun ricaricamento al risveglio, «1 minuti», l'avviso
+      senza evento, i conteggi come cassa o senza area;
+    - in cassa: senza la cassa;
+    - nel riepilogo: il link senza evento o sbagliato.
+- **Correzioni ai test prima e durante le mutazioni:**
+  - «stesso caricamento, nessun invio» non provava nulla: contava dopo lo
+    smontaggio, quando non ascoltava più. Ora conta prima;
+  - i test usavano le costanti del modulo (10 secondi, 5 minuti), quindi
+    cambiarle non rompeva niente. Ora i valori sono scritti nei test: 10
+    secondi sono anche nell'export;
+  - «un giro alla volta» passava anche senza il blocco: lo storage era
+    già vuoto al secondo invio. Ora si conta in mezzo;
+  - l'intervallo dopo lo smontaggio, l'inizio dopo un invio fallito,
+    l'orologio spostato e «1 minuto» non erano coperti;
+  - due sopravvissuti alla prima passata. I «secondi negativi» non avevano
+    un test con l'orologio spostato indietro prima dell'invio. «Avviso
+    senza evento» aveva un test che guardava il DOM senza aspettare il
+    render. Corretti tutti e due, e le due mutazioni rifatte.
+- **Nel browser** (Chromium, `php artisan serve` su un database di prova
+  PostgreSQL, con il CSRF attivo):
+  - una vendita offline conta un errore di rete. Tornata la rete, parte
+    l'invio: il server risponde 204, cioè accetta il token dal cookie, e
+    la riga è nel database;
+  - un cookie XSRF rotto fa un 419: la cassa ricarica, e il caricamento
+    nuovo manda il conteggio della sessione scaduta;
+  - una vendita ritardata di 11 secondi conta una richiesta lenta;
+  - in cucina, offline per 45 secondi, a 390 px: l'avviso compare, la
+    pagina non scorre in orizzontale, e l'avviso sparisce quando torna la
+    rete. I tre ricaricamenti falliti arrivano come conteggi dell'area;
+  - dal riepilogo, «Scarica i dati di connessione (CSV)» scarica
+    `connessione-sagra-qa-2027.csv` restando sulla pagina. Le righe sono
+    quelle del database, e la cassa `=Cassa 1` è testo;
+  - nel log, una riga `POS telemetry` per invio, senza la persona.
+- **Le suite:** SQLite e PostgreSQL 1560 test, concorrenza 10, frontend
+  199. Pint, ESLint e Prettier puliti; `npm run build` passa.
+
+*Completato quando* (il piano non lo diceva: sono i suoi test e D31)
+- **Dopo un 419 simulato e un nuovo mount il contatore viene inviato e
+  azzerato:** `sends the counts after a 419 and the next page load, then
+  clears them`, e nel browser.
+- **L'endpoint richiede la sessione, ha un throttle e rifiuta un evento di
+  un altro tenant:** `test_it_needs_a_session`,
+  `test_it_is_throttled_per_account` e
+  `test_an_event_of_another_association_is_refused`.
+- **L'export per evento ha le colonne attese:**
+  `test_the_export_has_a_row_per_report_with_the_expected_columns`.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):**
+  - il deploy con la migrazione, fuori dalle fasi di servizio e **prima
+    del primo evento piccolo** con la cassa di Fieste: D31 vuole la
+    strumentazione attiva da quello;
+  - dopo ogni evento piccolo, scaricare il CSV dal riepilogo della
+    cassa. Le righe `POS telemetry` del log ruotano con i log Docker
+    (3.1): il CSV è la fonte;
+  - a ottobre 2027, la decisione su D31 (punto 15 di «Dopo», step 4.5).
+
+*Deviazioni dal piano*
+1. **«Timeout» è «più di 10 secondi».** Inertia non ha un timeout: una
+   richiesta resta aperta finché il browser non la chiude. Conto quelle
+   ancora aperte dopo 10 secondi, comunque finiscano: è il tempo dopo cui
+   chi è in cassa ha già notato il problema.
+2. **Due conteggi in più: le richieste e gli errori del server.** Senza il
+   numero delle richieste, quello degli errori non dice quanto spesso
+   capitano. Un 5xx (anche un 502 o un 504 di un proxy) è l'altra ragione
+   per cui la cassa si ferma.
+3. **Si invia anche ogni 5 minuti.** Con «quando torna la rete» e «al
+   caricamento successivo» soltanto, un tablet che non perde mai la rete
+   manderebbe i conteggi alla riapertura successiva, magari giorni dopo, o
+   mai. Proprio i dati di chi non ha problemi servono a D31.
+4. **«Al caricamento successivo» è un caricamento vero, non ogni mount.**
+   La cucina rimonta la pagina a ogni cambio di stato: con un invio per
+   mount, ogni piatto pronto farebbe partire una richiesta.
+5. **Il token nuovo è il cookie XSRF.** Al momento dell'invio il token si
+   legge dal cookie, che dopo la ricarica è quello nuovo: non serve
+   altro. I test PHP non controllano il CSRF (Laravel lo salta nei test),
+   e infatti l'ho provato nel browser.
+6. **Un id casuale del dispositivo, non la persona.** Basta a distinguere
+   due tablet sulla stessa cassa; la persona non serve a D31 (GDPR). La
+   colonna si chiama `device` ed è testo. I token dei dispositivi della
+   traccia C (11.2) avranno una colonna loro.
+7. **Un invio per gruppo, non uno per pagina.** Ogni gruppo (evento,
+   pagina, cassa o area) è accettato o rifiutato da solo. Una cassa
+   cancellata nel frattempo scarta il suo gruppo, non quelli degli altri.
+8. **L'export è un CSV, senza una pagina.** La decisione si prende a
+   ottobre 2027 sui dati, non durante l'evento: per contarli bastano un
+   foglio di calcolo e la colonna della serata. Il formato è quello del
+   rendiconto, ora nel core (`SpreadsheetCsv`).
+9. **La cucina ricarica appena torna visibile.** Il piano chiedeva
+   l'indicatore e basta. Senza questo, un tablet che si risveglia
+   mostrerebbe per qualche secondo l'avviso di uno schermo fermo, mentre
+   aspetta il giro successivo.
+
+**Il piano originale**
+
 - *Cosa:*
   - contatore lato client di errori di rete, timeout e 419 in `Cassa.vue` e
     `Comande.vue`, conservato in `localStorage`;
@@ -4194,7 +4526,8 @@ quest'ordine:
 
 1. **prima del primo evento piccolo:** 1.1, 4.1 (idempotenza), 4.3 (sessione
    scaduta), 4.4 (traccia e metodo di pagamento), 4.6 (rendiconto), 3.2
-   (strumentazione, per le misure di D31);
+   (strumentazione, per le misure di D31). **✔ codice completo** con il 3.2
+   (12/12/2026); deploy e migrazioni da fare (maintainer);
 2. **prima di un evento con due o più casse:** 4.2 (numerazione sotto
    concorrenza);
 3. **prima di un evento con tagliandi stampati o display:** 4.7 e 4.8, sulle
@@ -5120,6 +5453,9 @@ Stima: 1 giorno
 - **Le suite:** SQLite e PostgreSQL 1521 test, concorrenza 10,
   frontend 169. Pint, ESLint, Prettier e shellcheck puliti; `npm run
   build` passa.
+- **In CI**, sul commit `f7f3ba8` (annotato dal 3.2, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1521 test e i 10 di
+  concorrenza; lo smoke dell'immagine genera il PDF; `:f7f3ba8…` è su GHCR.
 
 *Completato quando*
 - **Rendiconto esportabile in CSV e PDF per evento, con le entrate per
@@ -5134,7 +5470,7 @@ Stima: 1 giorno
 - **Nessun dato di un altro tenant:**
   `test_only_the_current_events_and_associations_data_is_in_it` e
   `ListingIsolationTest`.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):**
   - il deploy, fuori dalle fasi di servizio; non ci sono migrazioni;
   - far vedere CSV e PDF a chi tiene i conti dell'associazione, o al
