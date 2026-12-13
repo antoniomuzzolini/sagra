@@ -80,6 +80,33 @@ class TillTest extends TestCase
             ->put("/tills/{$till->id}/menu", ['products' => []])->assertNotFound();
     }
 
+    /**
+     * Moving a till hands it over: you must run the destination too
+     * (TillPolicy, step 9.2). A till of no area is the organizer's.
+     */
+    public function test_a_responsabile_moves_their_till_only_to_an_area_they_run()
+    {
+        $bar = Area::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => 'Bar']);
+        $till = Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'area_id' => $this->cassa->id, 'name' => 'Cassa centrale']);
+        $manager = $this->managerOf($this->cassa);
+
+        foreach ([$bar->id, null] as $areaId) {
+            $this->actingAs($manager)->withSession($this->evSession())
+                ->put("/tills/{$till->id}", ['name' => 'Ceduta', 'area_id' => $areaId])->assertNotFound();
+        }
+        $this->assertSame(['Cassa centrale', $this->cassa->id], [$till->fresh()->name, $till->fresh()->area_id]);
+
+        // Who runs the bar too hands it over.
+        PersonRole::factory()->create([
+            'tenant_id' => $this->tenant->id, 'person_id' => $manager->id,
+            'event_id' => $this->event->id, 'area_id' => $bar->id, 'role' => Role::AreaManager,
+        ]);
+        $this->actingAs($manager)->withSession($this->evSession())
+            ->put("/tills/{$till->id}", ['name' => 'Cassa del bar', 'area_id' => $bar->id])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(['Cassa del bar', $bar->id], [$till->fresh()->name, $till->fresh()->area_id]);
+    }
+
     public function test_each_reparto_can_run_its_own_till_without_a_cassa_area()
     {
         // The other organisation: no "Cassa" area, one till per reparto.

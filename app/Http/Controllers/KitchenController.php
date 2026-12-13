@@ -8,6 +8,7 @@ use App\Models\OrderItem;
 use App\Support\Access;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -66,12 +67,9 @@ class KitchenController extends Controller
     /**
      * Advance a line: pending → ready → served (or back, if tapped by mistake).
      */
-    public function update(Request $request, OrderItem $item, Access $access): RedirectResponse
+    public function update(Request $request, OrderItem $item): RedirectResponse
     {
-        $person = $request->user();
-
-        abort_unless($item->tenant_id === $person->tenant_id, 404);
-        abort_unless($item->area_id !== null && $access->managesArea($item->area_id), 404);
+        Gate::authorize('update', $item);
 
         $data = $request->validate([
             'status' => ['required', Rule::enum(OrderItemStatus::class)],

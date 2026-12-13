@@ -34,7 +34,9 @@ class CurrentEvent
 
     /**
      * The association's editions, oldest first: all of them, or only
-     * $eventIds (none, without a query, when it's empty).
+     * $eventIds (none, without a query, when it's empty). Editions that
+     * start the same day, and drafts, keep the order they were created in:
+     * the database alone doesn't promise one.
      *
      * @param  Collection<int, int>|null  $eventIds
      * @return Collection<int, Event>
@@ -49,6 +51,7 @@ class CurrentEvent
             ->where('tenant_id', $tenantId)
             ->when($eventIds !== null, fn ($query) => $query->whereIn('id', $eventIds))
             ->with('phases')
+            ->orderBy('id')
             ->get()
             ->sortBy(fn (Event $event) => $event->startsOn()?->toDateString() ?? '9999-12-31')
             ->values();

@@ -6,11 +6,17 @@ use App\Enums\Module;
 use App\Events\StatementRequested;
 use App\Exceptions\DomainRuleException;
 use App\Models\Event;
+use App\Models\Supplier;
 use App\Models\Supply;
+use App\Models\SupplyAttachment;
+use App\Policies\SupplierPolicy;
+use App\Policies\SupplyAttachmentPolicy;
+use App\Policies\SupplyPolicy;
 use App\Support\Statement\Kind;
 use App\Support\Statement\StatementLine;
 use App\Support\Statement\StatementSection;
 use Illuminate\Support\Facades\Event as Events;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -21,6 +27,11 @@ class SuppliesServiceProvider extends ServiceProvider
 {
     public function boot(): void
     {
+        // Who may act on the module's records (ADR-005, step 9.2).
+        Gate::policy(Supplier::class, SupplierPolicy::class);
+        Gate::policy(Supply::class, SupplyPolicy::class);
+        Gate::policy(SupplyAttachment::class, SupplyAttachmentPolicy::class);
+
         // An event's supplies are its expenses, with their invoices: an event
         // that has some can't be deleted (D33). The restricted foreign key is
         // the last guard. Attachments belong to a supply, so they count here.

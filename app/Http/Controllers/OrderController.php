@@ -26,7 +26,7 @@ use Inertia\Response;
  */
 class OrderController extends Controller
 {
-    public function index(Request $request, ChangeOrderPayment $changePayment, Access $access): Response
+    public function index(Request $request, Access $access): Response
     {
         $person = $request->user();
         $current = $access->currentEvent();
@@ -41,7 +41,7 @@ class OrderController extends Controller
         return Inertia::render('Manage/Cassa', [
             'event' => fn () => $current ? ['id' => $current->id, 'name' => $current->name] : null,
             'canManageListino' => fn () => $access->isOrganizer(),
-            'tills' => fn () => $this->tillRows($access, $tills),
+            'tills' => fn () => $this->tillRows($person, $tills),
             'currentTillId' => fn () => $till?->id,
             // The association prints its receipts on a register of its own
             // (D32): the till asks for the receipt's number.
@@ -64,7 +64,7 @@ class OrderController extends Controller
                 'area' => $p->area?->name,
                 'subAreaId' => $p->sub_area_id,
             ]),
-            'orders' => fn () => $this->orderRows($person, $current, $till, $changePayment),
+            'orders' => fn () => $this->orderRows($person, $current, $till),
         ]);
     }
 
@@ -88,13 +88,12 @@ class OrderController extends Controller
     }
 
     /**
-     * Marking an order paid or unpaid, or correcting its method: who may,
-     * and the trace it leaves, are ChangeOrderPayment's (step 4.4).
+     * Marking an order paid or unpaid, or correcting its method: who may is
+     * OrderPolicy's, asked by ChangeOrderPayment, which leaves the trace
+     * (step 4.4).
      */
     public function update(Request $request, Order $order, ChangeOrderPayment $changePayment): RedirectResponse
     {
-        $this->authorizeTenant($request, $order);
-
         $changePayment($request->user(), $order, $request->only(['paid', 'payment_method']));
 
         return back();
@@ -124,22 +123,21 @@ class OrderController extends Controller
 
     /**
      * The tills as the page lists them, each with its menu: the menus in one
-     * query, and the areas this person manages read once, not per till.
+     * query; the Policy answers from the request's Access, not per till.
      *
      * @param  EloquentCollection<int, Till>  $tills
      * @return Collection<int, array<string, mixed>>
      */
-    private function tillRows(Access $access, EloquentCollection $tills): Collection
+    private function tillRows(Person $person, EloquentCollection $tills): Collection
     {
         $tills->load(['products' => fn ($q) => $q->select('products.id')]);
-        $managed = $access->managedAreaIds();
 
         return $tills->map(fn (Till $t) => [
             'id' => $t->id,
             'name' => $t->name,
             'areaId' => $t->area_id,
             // Only the area's responsabile (or the organizer) configures it.
-            'canManage' => $t->area_id === null ? $access->isOrganizer() : $managed->contains($t->area_id),
+            'canManage' => $person->can('update', $t),
             'productIds' => $t->products->pluck('id'),
         ]);
     }
@@ -165,7 +163,7 @@ class OrderController extends Controller
      *
      * @return Collection<int, array<string, mixed>>
      */
-    private function orderRows(Person $person, ?Event $event, ?Till $till, ChangeOrderPayment $changePayment): Collection
+    private function orderRows(Person $person, ?Event $event, ?Till $till): Collection
     {
         if ($event === null) {
             return collect();
@@ -176,13 +174,6 @@ class OrderController extends Controller
             ->with(['items', 'till'])
             ->latest('id')->limit(30)->get();
 
-        // The orders on the page share their till, or have none: one check per
-        // till, not per order.
-        $paymentByTill = [];
-        $canChangePayment = function (Order $order) use ($person, $changePayment, &$paymentByTill): bool {
-            return $paymentByTill[$order->till_id ?? 0] ??= $changePayment->allows($person, $order);
-        };
-
         return $orders->map(fn (Order $o) => [
             'id' => $o->id,
             'number' => $o->number,
@@ -190,7 +181,8 @@ class OrderController extends Controller
             'paid' => $o->paid,
             'paymentMethod' => $o->payment_method,
             'receiptNumber' => $o->receipt_number,
-            'canChangePayment' => $canChangePayment($o),
+            // The till is loaded with the order: the Policy reads nothing.
+            'canChangePayment' => $person->can('changePayment', $o),
             'createdAt' => $o->created_at->toIso8601String(),
             'items' => $o->items->map(fn ($i) => ['name' => $i->name, 'quantity' => $i->quantity])->values(),
         ]);

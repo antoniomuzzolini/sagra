@@ -24,7 +24,7 @@ use Tests\TestCase;
  * changes no answer: the current event is CurrentEvent's, the areas are
  * Person::managedAreaIds() (see ManagedAreasTest for those).
  *
- * @see docs/review/03-roadmap.md step 9.1
+ * @see docs/review/03-roadmap.md steps 9.1 and 9.2
  */
 class AccessTest extends TestCase
 {
@@ -238,10 +238,36 @@ class AccessTest extends TestCase
 
     public function test_a_controller_gets_the_access_of_its_request()
     {
-        $request = $this->request($this->actors['bar']);
-        $this->app->instance('request', $request);
+        $request = $this->bind($this->request($this->actors['bar']));
 
         $this->assertSame(Access::of($request), $this->app->make(Access::class));
+        $this->assertSame($this->actors['bar'], $this->app->make(Access::class)->person());
+    }
+
+    public function test_an_actor_has_the_access_of_the_request_when_they_are_the_one_asking()
+    {
+        $request = $this->bind($this->request($this->actors['bar']));
+
+        $this->assertSame(Access::of($request), Access::forActor($this->actors['bar']));
+
+        // Someone else (a job, Gate::forUser()): their own.
+        $cucina = Access::forActor($this->actors['cucina']);
+        $this->assertNotSame(Access::of($request), $cucina);
+        $this->assertSame($this->actors['cucina'], $cucina->person());
+        $this->assertTrue($cucina->managesArea($this->sets['cucina']['area']->id));
+    }
+
+    public function test_a_role_in_an_event_is_a_role_in_one_of_its_areas()
+    {
+        $current = $this->sets['cucina']['event']->id;
+        $past = $this->sets['past']['event']->id;
+
+        $this->assertSame(
+            ['organizer' => [false, false], 'cucina' => [true, false], 'bar' => [true, false], 'ex' => [false, true], 'volunteer' => [false, false]],
+            collect($this->actors)->except('stranger')
+                ->map(fn (Person $person) => [Access::forPerson($person)->hasRoleIn($current), Access::forPerson($person)->hasRoleIn($past)])
+                ->all(),
+        );
     }
 
     private function request(Person $person, mixed $selected = null): Request
@@ -251,6 +277,19 @@ class AccessTest extends TestCase
         $session->flush();
         $session->put('current_event_id', $selected);
         $request->setLaravelSession($session);
+        $request->setUserResolver(fn () => $person);
+
+        return $request;
+    }
+
+    /**
+     * $request as the app's. Binding a request gives it the guard's user
+     * (AuthServiceProvider): it gets its own back.
+     */
+    private function bind(Request $request): Request
+    {
+        $person = $request->user();
+        $this->app->instance('request', $request);
         $request->setUserResolver(fn () => $person);
 
         return $request;

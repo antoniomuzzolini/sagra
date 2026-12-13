@@ -25,6 +25,13 @@ use App\Models\Supplier;
 use App\Models\Supply;
 use App\Models\SupplyAttachment;
 use App\Models\Till;
+use App\Policies\OrderItemPolicy;
+use App\Policies\OrderPolicy;
+use App\Policies\ProductPolicy;
+use App\Policies\SupplierPolicy;
+use App\Policies\SupplyAttachmentPolicy;
+use App\Policies\SupplyPolicy;
+use App\Policies\TillPolicy;
 use App\Providers\OrdersServiceProvider;
 use App\Providers\SuppliesServiceProvider;
 
@@ -52,6 +59,9 @@ final class Modules
             SupplyAttachmentController::class,
             ReportOrphanedAttachments::class,
             SuppliesServiceProvider::class,
+            SupplierPolicy::class,
+            SupplyPolicy::class,
+            SupplyAttachmentPolicy::class,
         ],
         'orders' => [
             Order::class,
@@ -70,6 +80,10 @@ final class Modules
             PaymentMethod::class,
             PosTelemetryController::class,
             PosTelemetryReport::class,
+            OrderPolicy::class,
+            OrderItemPolicy::class,
+            ProductPolicy::class,
+            TillPolicy::class,
         ],
     ];
 

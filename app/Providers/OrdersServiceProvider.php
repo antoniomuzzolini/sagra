@@ -9,12 +9,18 @@ use App\Events\StatementRequested;
 use App\Exceptions\DomainRuleException;
 use App\Models\Event;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Product;
 use App\Models\Till;
+use App\Policies\OrderItemPolicy;
+use App\Policies\OrderPolicy;
+use App\Policies\ProductPolicy;
+use App\Policies\TillPolicy;
 use App\Support\Statement\Kind;
 use App\Support\Statement\StatementLine;
 use App\Support\Statement\StatementSection;
 use Illuminate\Support\Facades\Event as Events;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -25,6 +31,12 @@ class OrdersServiceProvider extends ServiceProvider
 {
     public function boot(): void
     {
+        // Who may act on the module's records (ADR-005, step 9.2).
+        Gate::policy(Order::class, OrderPolicy::class);
+        Gate::policy(OrderItem::class, OrderItemPolicy::class);
+        Gate::policy(Product::class, ProductPolicy::class);
+        Gate::policy(Till::class, TillPolicy::class);
+
         // An event's orders are its takings: an event that has some can't be
         // deleted (D33). The restricted foreign key is the last guard.
         Event::deleting(function (Event $event) {

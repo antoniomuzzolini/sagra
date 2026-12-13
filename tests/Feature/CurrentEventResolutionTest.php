@@ -131,6 +131,21 @@ class CurrentEventResolutionTest extends TestCase
     }
 
     /**
+     * Two editions that start the same day, or two drafts: the one created
+     * first comes first, whatever order the database returns them in. On
+     * PostgreSQL an updated row comes back after the others.
+     */
+    public function test_editions_on_the_same_day_keep_the_order_they_were_created_in()
+    {
+        $first = $this->edition('Bozza', null);
+        $this->edition('Seconda bozza', null);
+        $first->update(['name' => 'Prima bozza']);
+
+        $this->assertOptions(['Prima bozza', 'Seconda bozza'], $this->organizer);
+        $this->assertResolves('Prima bozza', $this->organizer, null);
+    }
+
+    /**
      * Today a role never expires: last year's manager still lands on last
      * year's edition, with full powers. D27 bounds it (step 9.4).
      */

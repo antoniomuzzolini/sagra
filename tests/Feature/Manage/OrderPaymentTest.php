@@ -15,6 +15,7 @@ use App\Models\Tenant;
 use App\Models\Till;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
@@ -250,7 +251,7 @@ class OrderPaymentTest extends TestCase
         $order = Order::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'paid' => true]);
         $stranger = Person::factory()->organizer()->for(Tenant::factory())->create();
 
-        $this->assertFalse(app(ChangeOrderPayment::class)->allows($stranger, $order));
+        $this->assertFalse(Gate::forUser($stranger)->allows('changePayment', $order));
 
         try {
             app(ChangeOrderPayment::class)($stranger, $order, ['paid' => false]);
@@ -282,11 +283,11 @@ class OrderPaymentTest extends TestCase
         $atCassa = $order(Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'area_id' => $cassa->id]));
         $atNoArea = $order(Till::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'area_id' => null]));
         $loose = $order(null);
-        $action = app(ChangeOrderPayment::class);
+        $allows = fn (Person $p, Order $order) => Gate::forUser($p)->allows('changePayment', $order);
 
         $this->assertSame(
             [[true, true, true], [true, false, true], [false, false, true], [false, false, false]],
-            array_map(fn (Person $p) => [$action->allows($p, $atCassa), $action->allows($p, $atNoArea), $action->allows($p, $loose)],
+            array_map(fn (Person $p) => [$allows($p, $atCassa), $allows($p, $atNoArea), $allows($p, $loose)],
                 [$this->organizer, $cassaManager, $barManager, $nobody]),
         );
     }

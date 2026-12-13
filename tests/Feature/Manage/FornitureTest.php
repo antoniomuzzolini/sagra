@@ -111,6 +111,32 @@ class FornitureTest extends TestCase
         $this->assertSame(1, Supply::count());
     }
 
+    /**
+     * Moving a supply to another area, or to the whole event: you must run
+     * the destination too (SupplyPolicy, step 9.2).
+     */
+    public function test_a_manager_moves_a_supply_only_to_an_area_they_run()
+    {
+        $manager = Person::factory()->for($this->tenant)->create();
+        PersonRole::factory()->create([
+            'tenant_id' => $this->tenant->id, 'person_id' => $manager->id,
+            'event_id' => $this->event->id, 'area_id' => $this->cucina->id, 'role' => Role::AreaManager,
+        ]);
+        $bar = Area::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'name' => 'Bar']);
+        $supply = Supply::factory()->for($this->event)->create(['tenant_id' => $this->tenant->id, 'area_id' => $this->cucina->id, 'description' => 'Farina']);
+        $move = fn (?int $areaId) => ['type' => 'purchase', 'description' => 'Spostata', 'area_id' => $areaId];
+
+        foreach ([$bar->id, null] as $areaId) {
+            $this->actingAs($manager)->withSession(['current_event_id' => $this->event->id])
+                ->put("/supplies/{$supply->id}", $move($areaId))->assertNotFound();
+        }
+        $this->assertSame(['Farina', $this->cucina->id], [$supply->fresh()->description, $supply->fresh()->area_id]);
+
+        // The organizer runs every area.
+        $this->asOrganizer()->put("/supplies/{$supply->id}", $move($bar->id))->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame($bar->id, $supply->fresh()->area_id);
+    }
+
     public function test_the_index_scopes_supplies_by_role()
     {
         $manager = Person::factory()->for($this->tenant)->create();

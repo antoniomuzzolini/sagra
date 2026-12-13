@@ -6,6 +6,7 @@ use App\Models\Product;
 use App\Support\Access;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 /**
@@ -29,16 +30,16 @@ class ProductController extends Controller
 
     public function update(Request $request, Product $product): RedirectResponse
     {
-        $this->authorizeTenant($request, $product);
+        Gate::authorize('update', $product);
 
         $product->update($this->validated($request, $product->event_id));
 
         return back();
     }
 
-    public function destroy(Request $request, Product $product): RedirectResponse
+    public function destroy(Product $product): RedirectResponse
     {
-        $this->authorizeTenant($request, $product);
+        Gate::authorize('delete', $product);
 
         // Past order lines keep their snapshot; the product_id link goes null.
         $product->delete();

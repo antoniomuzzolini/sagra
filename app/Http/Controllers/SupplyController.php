@@ -9,6 +9,7 @@ use App\Models\Supply;
 use App\Support\Access;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -76,7 +77,7 @@ class SupplyController extends Controller
         abort_if($current === null, 404);
 
         $data = $this->validated($request, $current->id);
-        $this->authorizeArea($request, $data['area_id'] ?? null);
+        Gate::authorize('create', [Supply::class, $data['area_id'] ?? null]);
 
         Supply::create([
             'tenant_id' => $request->user()->tenant_id,
@@ -89,21 +90,20 @@ class SupplyController extends Controller
 
     public function update(Request $request, Supply $supply): RedirectResponse
     {
-        $this->authorizeTenant($request, $supply);
-        $this->authorizeArea($request, $supply->area_id);
+        Gate::authorize('update', $supply);
 
         $data = $this->validated($request, $supply->event_id);
-        $this->authorizeArea($request, $data['area_id'] ?? null);
+        // Moving it to another area: you must run that one too.
+        Gate::authorize('create', [Supply::class, $data['area_id'] ?? null]);
 
         $supply->update($data);
 
         return back();
     }
 
-    public function destroy(Request $request, Supply $supply): RedirectResponse
+    public function destroy(Supply $supply): RedirectResponse
     {
-        $this->authorizeTenant($request, $supply);
-        $this->authorizeArea($request, $supply->area_id);
+        Gate::authorize('delete', $supply);
 
         $supply->delete();
 
@@ -128,19 +128,5 @@ class SupplyController extends Controller
             'description.required' => 'Indica cosa è stato preso.',
             'type.required' => 'Scegli il tipo (acquisto, noleggio o prestito).',
         ]);
-    }
-
-    /**
-     * A manager may only touch supplies of areas they run; an event-level
-     * supply (no area) is the organizer's.
-     */
-    private function authorizeArea(Request $request, ?int $areaId): void
-    {
-        $access = Access::of($request);
-
-        abort_unless(
-            $areaId === null ? $access->isOrganizer() : $access->managesArea($areaId),
-            404,
-        );
     }
 }

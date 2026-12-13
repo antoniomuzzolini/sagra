@@ -6,6 +6,7 @@ use App\Models\Till;
 use App\Support\Access;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -23,7 +24,7 @@ class TillController extends Controller
         abort_if($current === null, 404);
 
         $data = $this->validated($request, $current->id);
-        $this->authorizeArea($request, $data['area_id'] ?? null);
+        Gate::authorize('create', [Till::class, $data['area_id'] ?? null]);
 
         Till::create([
             'tenant_id' => $request->user()->tenant_id,
@@ -36,21 +37,21 @@ class TillController extends Controller
 
     public function update(Request $request, Till $till): RedirectResponse
     {
-        $this->authorizeTill($request, $till);
+        Gate::authorize('update', $till);
 
         $data = $this->validated($request, $till->event_id);
         // Moving a till to another area means handing it over: you must run
         // the destination too.
-        $this->authorizeArea($request, $data['area_id'] ?? null);
+        Gate::authorize('create', [Till::class, $data['area_id'] ?? null]);
 
         $till->update($data);
 
         return back();
     }
 
-    public function destroy(Request $request, Till $till): RedirectResponse
+    public function destroy(Till $till): RedirectResponse
     {
-        $this->authorizeTill($request, $till);
+        Gate::authorize('delete', $till);
 
         // An order keeps the till it was rung up at (D29). The foreign key
         // refuses too: this check is there for the message.
@@ -70,7 +71,7 @@ class TillController extends Controller
      */
     public function updateMenu(Request $request, Till $till): RedirectResponse
     {
-        $this->authorizeTill($request, $till);
+        Gate::authorize('update', $till);
 
         $data = $request->validate([
             'products' => ['present', 'array'],
@@ -110,25 +111,5 @@ class TillController extends Controller
         ], [
             'name.required' => 'Il nome della cassa è obbligatorio.',
         ]);
-    }
-
-    private function authorizeTill(Request $request, Till $till): void
-    {
-        abort_unless($till->tenant_id === $request->user()->tenant_id, 404);
-        $this->authorizeArea($request, $till->area_id);
-    }
-
-    /**
-     * The responsabile of the till's area runs it; a till with no area is the
-     * organizer's.
-     */
-    private function authorizeArea(Request $request, ?int $areaId): void
-    {
-        $access = Access::of($request);
-
-        abort_unless(
-            $areaId === null ? $access->isOrganizer() : $access->managesArea($areaId),
-            404,
-        );
     }
 }

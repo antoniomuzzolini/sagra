@@ -4,9 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Supply;
 use App\Models\SupplyAttachment;
-use App\Support\Access;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -19,7 +19,7 @@ class SupplyAttachmentController extends Controller
 {
     public function store(Request $request, Supply $supply): RedirectResponse
     {
-        $this->authorizeSupply($request, $supply);
+        Gate::authorize('create', [SupplyAttachment::class, $supply]);
 
         $data = $request->validate([
             'file' => ['required', 'file', 'max:10240', 'mimes:pdf,jpg,jpeg,png,heic,webp,doc,docx'],
@@ -43,36 +43,21 @@ class SupplyAttachmentController extends Controller
         return back();
     }
 
-    public function download(Request $request, SupplyAttachment $attachment): StreamedResponse
+    public function download(SupplyAttachment $attachment): StreamedResponse
     {
-        $this->authorizeSupply($request, $attachment->supply);
+        Gate::authorize('view', $attachment);
 
         abort_unless(Storage::disk(SupplyAttachment::DISK)->exists($attachment->path), 404);
 
         return Storage::disk(SupplyAttachment::DISK)->download($attachment->path, $attachment->name);
     }
 
-    public function destroy(Request $request, SupplyAttachment $attachment): RedirectResponse
+    public function destroy(SupplyAttachment $attachment): RedirectResponse
     {
-        $this->authorizeSupply($request, $attachment->supply);
+        Gate::authorize('delete', $attachment);
 
         $attachment->delete();
 
         return back();
-    }
-
-    /**
-     * Same gate as the supply itself: the manager of its area, or the
-     * organizer for an event-level supply. Cross-tenant is a 404.
-     */
-    private function authorizeSupply(Request $request, Supply $supply): void
-    {
-        $access = Access::of($request);
-
-        abort_unless($supply->tenant_id === $request->user()->tenant_id, 404);
-        abort_unless(
-            $supply->area_id === null ? $access->isOrganizer() : $access->managesArea($supply->area_id),
-            404,
-        );
     }
 }

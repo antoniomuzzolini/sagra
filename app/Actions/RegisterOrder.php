@@ -11,6 +11,7 @@ use App\Models\Product;
 use App\Models\Till;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -40,12 +41,8 @@ final class RegisterOrder
     public function __invoke(Person $actor, Event $event, ?Till $till, array $input): Order
     {
         // Entry check (D23): the association's organizer, or someone with a
-        // role in this event, as the point of sale lets in.
-        $sells = $actor->tenant_id === $event->tenant_id
-            && ($actor->isOrganizer() || $actor->roles()->where('event_id', $event->id)->exists());
-        if (! $sells) {
-            throw new AuthorizationException;
-        }
+        // role in this event, as the point of sale lets in (OrderPolicy).
+        Gate::forUser($actor)->authorize('create', [Order::class, $event]);
 
         $uuid = Validator::make($input, ['client_uuid' => ['nullable', 'string', 'uuid']], [
             'client_uuid.uuid' => 'Ricarica la pagina e riprova.',

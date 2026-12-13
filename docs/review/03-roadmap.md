@@ -7623,6 +7623,9 @@ Verificato.
     orizzontale.
 - **Le suite:** SQLite e PostgreSQL 1630 test, concorrenza 13, frontend
   199. Pint pulito; il frontend non cambia.
+- **In CI**, sul commit `6b05e7c` (annotato dal 9.2, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1630 test e i 13 di
+  concorrenza; `:6b05e7c…` è su GHCR.
 
 *Completato quando*
 - **Una sola query su `events` per richiesta:**
@@ -7637,7 +7640,7 @@ Verificato.
 - **La matrice resta identica:** `AccessMatrixTest`,
   `ModuleAccessMatrixTest`, `CrossTenantMatrixTest`, `ModuleRoutesTest` e
   `ListingIsolationTest` passano senza modifiche alle celle.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):** niente di particolare. Non ci sono migrazioni,
   e il comportamento non cambia: può andare in produzione da solo (§8).
 
@@ -7686,7 +7689,258 @@ Verificato.
     `events`. Si asserisce con `DB::listen`;
   - la matrice resta identica.
 
-**9.2 — Policy dei moduli** · Dipende da: 9.1, 1.1, 0.2 · Stima: 1,5 giorni
+**9.2 — Policy dei moduli ✔ fatto (13/12/2026)** · Dipende da: 9.1, 1.1,
+0.2 · Stima: 1,5 giorni
+
+**Esito.**
+- **Chi può agire su un record di Forniture, Cassa e Comande lo decide la
+  sua Policy.** Ci sono sette Policy, una per modello: Order, OrderItem,
+  Till, Product, Supply, Supplier e SupplyAttachment. Ciascuna è
+  registrata dal service provider del suo modulo. Controller e Action
+  chiedono al Gate. Gli helper `authorize*` copiati e i controlli scritti
+  a mano sono tolti.
+- **Le risposte non cambiano.** Le matrici dei moduli e cross-tenant
+  passano senza modifiche alle celle, sia sul codice di prima sia su
+  quello nuovo. Un giro nel browser sullo stesso database dà gli stessi 38
+  risultati.
+- **Le Policy non rileggono niente.** Quando l'attore è chi fa la
+  richiesta, usano il suo `Access` (`Access::forActor()`). Quindi i
+  permessi delle righe della Cassa non interrogano più il database. Sulla
+  fixture del 4.3, `/cassa` come responsabile passa da 16 a 15 query, con
+  1 e con 10 casse.
+- **Il controllo dell'associazione resta in ogni Policy fino al 10.2.**
+  Risponde 404 anche per i record senza area (§8) e sta in un punto solo,
+  `Policy::ofAnotherAssociation()`.
+- **Corretto un ordine instabile delle edizioni.** L'ha trovato la suite
+  su PostgreSQL. `CurrentEvent::editions()` ordinava per data d'inizio e
+  lasciava al database l'ordine delle edizioni a pari merito, per esempio
+  due bozze senza fasi. Su PostgreSQL una riga aggiornata torna dopo le
+  altre, quindi l'evento corrente poteva cambiare: `StatementTest` è
+  fallito una volta per questo. Ora a pari merito viene prima l'edizione
+  creata prima (deviazione 6).
+- **Test.** 65 nuovi, di cui 48 rossi sul codice di prima. I 17 verdi
+  sono:
+  - 11 decisioni in cui la risposta di prima era già 403;
+  - i due spostamenti chiesti dalle mutazioni;
+  - la prova della scansione;
+  - tre test che sul codice di prima passano a vuoto: non c'è nessuna
+    Policy da registrare o da interrogare, e su SQLite l'ordine delle
+    edizioni è già quello di creazione.
+
+  Le suite: SQLite e PostgreSQL 1695, concorrenza 13, frontend 199.
+
+*Codice*
+- **`app/Policies/Policy.php`** (base, nel core) contiene le regole che
+  tutte le Policy applicano allo stesso modo:
+  - `ofAnotherAssociation()`: il record di un'altra associazione non si
+    trova (404). Si toglie nel 10.2;
+  - `runsArea()`: un record di un'area è del suo responsabile e
+    dell'organizzatrice. Un record senza area è di tutto l'evento, quindi
+    dell'organizzatrice;
+  - `areaRecord()`: chi non gestisce l'area non trova il record (404);
+  - `organizerRecord()`: un record che cambia solo l'organizzatrice è
+    vietato agli altri (403).
+- **Le Policy dei moduli** (`app/Policies`; il modulo di ciascuna è in
+  `Modules.php`):
+  - `SupplyPolicy`: della sua area;
+  - `SupplyAttachmentPolicy`: l'allegato segue la sua fornitura, per
+    aggiunta, download ed eliminazione;
+  - `SupplierPolicy`, `ProductPolicy`: dell'organizzatrice, 403 agli altri;
+  - `TillPolicy`: della sua area. Nome, area e menù sono `update`;
+  - `OrderItemPolicy`: la riga avanza per chi gestisce la sua area. Una
+    riga senza area non arriva in cucina e nessuno la avanza (404 anche
+    per l'organizzatrice, come prima);
+  - `OrderPolicy::create`: vendere a un evento spetta all'organizzatrice o
+    a chi ha un ruolo nell'evento (altrimenti 403);
+  - `OrderPolicy::changePayment`: vale la regola della cassa; per un
+    ordine senza cassa, quella dell'evento (altrimenti 403);
+  - `create` di forniture e casse riceve l'area. Spostare un record in
+    un'altra area chiede anche `create` sulla nuova.
+- **Controller e Action:**
+  - `SupplyController`, `SupplyAttachmentController`,
+    `SupplierController`, `TillController`, `ProductController` e
+    `KitchenController` usano `Gate::authorize()`. Sostituisce
+    `authorizeArea`, `authorizeTill`, `authorizeSupply`, `authorizeTenant`
+    e i controlli in riga;
+  - `RegisterOrder` e `ChangeOrderPayment` verificano l'ingresso con
+    `Gate::forUser($actor)` (D23). `ChangeOrderPayment::allows()` è tolto:
+    la regola ora sta nella Policy;
+  - in `OrderController` i permessi delle righe chiedono alla Policy:
+    `canManage` per le casse, `canChangePayment` per gli ordini. `update`
+    non ripete più il controllo dell'associazione, perché lo fa l'Action.
+- **`Access`** guadagna due metodi:
+  - `forActor($persona)` restituisce l'`Access` della richiesta se la
+    persona è chi chiede, altrimenti lo calcola (un job,
+    `Gate::forUser()`);
+  - `hasRoleIn($evento)` serve alla vendita e agli ordini senza cassa.
+    Legge gli stessi ruoli di prima: l'unico ruolo che esiste è quello
+    di responsabile.
+- **`CurrentEvent::editions()`** ordina per `id` prima di ordinare per
+  data.
+
+*Test nuovi* (rossi sul codice di prima, salvo dove detto)
+- **`tests/Feature/Authorization/ModulePoliciesTest.php`** (56):
+  - 54 decisioni attore × azione × record, chieste al Gate dentro la
+    richiesta dell'organizzatrice. Tra queste ci sono le risposte che una
+    rotta non mostra, come il prodotto (dietro `organizer`) vietato al
+    responsabile, e il ruolo passato che vale ancora fino al 9.4. Per
+    l'organizzatore di un'altra associazione ci sono anche la cassa senza
+    area e l'ordine senza cassa (404), e la creazione, che avviene nel suo
+    evento. 11 sono verdi anche prima: un Gate senza Policy risponde 403,
+    e in quei casi l'attesa è 403;
+  - una riga senza area non è di nessuno, nemmeno dell'organizzatrice;
+  - dentro la richiesta, chiedere di nuovo alle Policy non legge il
+    database. È verde anche prima, perché senza Policy il Gate non legge
+    niente; il test è rosso se `forActor()` ricalcola.
+- **`tests/Feature/Architecture/ModulesAskTheirPoliciesTest.php`** (4):
+  - ogni record dei moduli ha la sua Policy registrata, e ogni Policy sta
+    nel modulo del suo record;
+  - controller e Action dei moduli non dichiarano helper `authorize*` e
+    non chiamano `authorizeTenant`, `managesArea`, `managedAreaIds`,
+    `hasRoleIn` né `roles()`. La scansione legge i token;
+  - un altro test prova che la scansione trova ogni forma (verde anche
+    prima).
+- **In `AccessTest`** (2):
+  - `forActor()` restituisce l'`Access` della richiesta a chi chiede e
+    uno proprio a un altro;
+  - `hasRoleIn()` per i cinque attori e le due edizioni.
+- **In `FornitureTest` e `TillTest`** (1 ciascuno): spostare una
+  fornitura o una cassa in un'area che non si gestisce, o a tutto
+  l'evento, dà 404 e non cambia niente; chi gestisce anche la
+  destinazione la sposta. Sono verdi anche prima: il controllo c'era, ma
+  nessun test lo provava (li hanno chiesti le mutazioni).
+- **In `CurrentEventResolutionTest`** (1): le edizioni a pari merito
+  restano nell'ordine di creazione anche dopo un aggiornamento della
+  prima. Senza la correzione il test è rosso su PostgreSQL; su SQLite è
+  verde in tutti e due i casi.
+
+*Test cambiati*
+- **`OrderPaymentTest`**: i due test che chiedevano a
+  `ChangeOrderPayment::allows()` ora chiedono al Gate, con le stesse
+  attese.
+- **`AccessTest::test_a_controller_gets_the_access_of_its_request`** ora
+  controlla anche la persona.
+  - Registrare la richiesta nel container le assegna l'utente della
+    guardia (`AuthServiceProvider`).
+  - Per questo il test del 9.1 confrontava due `Access` senza persona, e
+    passava lo stesso.
+  - Un helper ora le restituisce la persona giusta.
+
+Verificato.
+
+*Verifiche (in locale)*
+- **Mutazioni:** 63, su SQLite con la suite intera; 60 uccise al primo
+  giro:
+  - in `Access` (3): `forActor()` che restituisce sempre l'`Access` della
+    richiesta, o lo ricalcola sempre; `hasRoleIn()` su qualunque evento;
+  - nella base `Policy` (8): il controllo dell'associazione tolto, il
+    record senza area di chiunque, l'area solo dell'organizzatrice, 403 al
+    posto di 404 e viceversa, il record dell'organizzatrice di chiunque;
+  - nelle Policy dei moduli (24):
+    - ogni metodo aperto a tutti;
+    - 403 al posto di 404 nella creazione;
+    - la riga senza area permessa;
+    - la vendita a qualunque associazione, a qualunque ruolo o alla sola
+      organizzatrice;
+    - il pagamento con la regola della cassa ignorata, quella dell'evento
+      ristretta o allargata, 404 al posto di 403;
+  - nelle registrazioni (7): ogni `Gate::policy` tolto;
+  - nelle chiamate (21): ogni `Gate::authorize` tolto, i permessi delle
+    righe della Cassa sempre veri, le Action senza controllo d'ingresso.
+- **Le tre sopravvissute** erano tutte buchi nei test:
+  - **il controllo dell'associazione tolto da `areaRecord()`.**
+    L'organizzatore di un'altra associazione passava sui record senza
+    area, proprio quelli che il §8 chiede di coprire. Nessun test lo
+    chiedeva: le matrici provano casse e forniture di un'area. Le righe
+    aggiunte a `ModulePoliciesTest` (la cassa senza area, l'ordine senza
+    cassa, la creazione) la uccidono;
+  - **lo spostamento di una fornitura e di una cassa senza il controllo
+    sulla nuova area.** Nessun test spostava un record in un'area altrui,
+    né prima né dopo il 9.2. Le uccidono
+    `test_a_manager_moves_a_supply_only_to_an_area_they_run` e
+    `test_a_responsabile_moves_their_till_only_to_an_area_they_run`.
+- **`CurrentEvent::editions()` senza `orderBy('id')`:** su SQLite non si
+  vede; su PostgreSQL il test nuovo è rosso.
+- **Sul codice di prima** (ripristinato solo `app/`):
+  - 48 dei 65 test nuovi falliscono;
+  - `ModuleAccessMatrixTest`, `AccessMatrixTest` e i test di tenancy
+    passano senza modifiche;
+  - `OrderPaymentTest` fallisce solo nel test che ora chiede al Gate.
+- **Nel browser** (Chromium a 390 px, su un database di prova PostgreSQL):
+  - per il responsabile della Cucina, la Cassa offre la gestione solo
+    della sua cassa e il cambio di pagamento solo sui suoi ordini;
+  - dall'interfaccia ha segnato non pagato un ordine della Cucina, con la
+    traccia, e ha portato a «Pronto» la sua riga in Comande;
+  - con la sessione del browser, 17 scritture del responsabile e 5
+    dell'organizzatrice: modifica e spostamento di forniture e casse,
+    fornitore, prodotto, riga di un'altra area, pagamento alla cassa del
+    Bar, fornitura di un'edizione passata;
+  - lo stesso giro sul codice di prima, sullo stesso database, dà gli
+    stessi 38 risultati: permessi in pagina, esiti e stato finale dei
+    record. Nessun errore nella pagina, nessuno scorrimento orizzontale.
+- **Le suite:** SQLite e PostgreSQL 1695 test, concorrenza 13, frontend
+  199. Pint pulito; il frontend non cambia.
+
+*Completato quando*
+- **Le matrici dei moduli e cross-tenant dello 0.2 restano invariate.**
+  `ModuleAccessMatrixTest` e `CrossTenantMatrixTest` passano senza
+  modifiche alle celle, prima e dopo il cambio. Lo stesso vale per
+  `AccessMatrixTest`, `ModuleRoutesTest` e `ListingIsolationTest`.
+- **Ogni Policy verifica il `tenant_id` e risponde 404**, anche per i
+  record senza area. Lo fa `Policy::ofAnotherAssociation()`. Lo provano
+  le righe `stranger` di `ModulePoliciesTest`, compresi la cassa senza
+  area e l'ordine senza cassa.
+- **Gli helper `authorize*` copiati sono tolti.** Lo controlla
+  `ModulesAskTheirPoliciesTest`.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):** niente di particolare. Non ci sono migrazioni
+  e il comportamento non cambia, quindi può andare in produzione da solo
+  (§8). Unica differenza: l'ordine delle edizioni a pari merito ora è
+  stabile.
+
+*Deviazioni dal piano*
+1. **Niente `Gate::before` per l'organizzatrice.** ADR-005 lo propone per
+   l'organizzatore dell'associazione giusta, ma la risposta per lei c'è
+   già: viene da `Access` (`runsArea()`). Un `Gate::before` cambierebbe
+   due risposte:
+   - salterebbe il controllo dell'associazione nelle azioni senza record,
+     cioè vendere e creare;
+   - le farebbe avanzare le righe senza area, che oggi danno 404.
+
+   Le Policy decidono anche per lei.
+2. **«L'evento e l'area del record» è l'area del record.** Un'area sta in
+   un solo evento, quindi l'evento viene con lei:
+   - i record senza area sono dell'organizzatrice;
+   - gli ordini senza cassa sono dell'evento dell'ordine (vale un ruolo in
+     quell'evento).
+
+   Le Policy non restringono all'evento corrente: sarebbe un cambio di
+   comportamento, che spetta al 9.4 (D27).
+3. **Le Policy si registrano nel service provider del modulo** (ADR-006),
+   non con la scoperta automatica di Laravel. Così è il modulo a dire cosa
+   porta, e `ModulesAskTheirPoliciesTest` controlla che ogni Policy sia del
+   modulo del suo record.
+4. **`OrderPolicy::create` riceve l'evento.** Quando si vende non c'è
+   ancora un record: l'evento è il contesto. Il rifiuto resta 403.
+5. **Le Action chiedono al Gate per l'attore.** `RegisterOrder` e
+   `ChangeOrderPayment` verificano l'ingresso (D23) con
+   `Gate::forUser($actor)`, così la regola sta nella Policy anche quando
+   l'Action non parte da una richiesta. ADR-002 vuole l'autorizzazione nel
+   controller, D23 nell'Action: la Policy tiene la regola e l'Action la
+   chiede.
+6. **Cambia anche `CurrentEvent::editions()`**, fuori dal piano. La suite
+   su PostgreSQL ha trovato un ordine non garantito tra edizioni a pari
+   merito. La correzione è un `orderBy('id')`, con un test che riproduce
+   il caso. Il difetto c'era già prima del 9.1.
+7. **I permessi di pagina restano su `Access`.** `canManageSuppliers`
+   (Forniture) e `canManageListino` (Cassa) non riguardano un record,
+   quindi restano `isOrganizer()`. I permessi delle righe chiedono alla
+   Policy.
+8. **`authorizeTenant` resta nei controller del core**, perché le loro
+   Policy sono del 9.3.
+
+**Il piano originale**
+
 - *Cosa:*
   - Policy per Order, OrderItem, Till, Product, Supply, Supplier e
     SupplyAttachment. Controllano l'evento e l'area **del record**;

@@ -23,10 +23,12 @@ use Illuminate\Support\Collection;
  * organizer, the areas of their roles for a responsabile, in every edition
  * until step 9.4 makes the role last for its edition (D27).
  *
- * Controllers take it as a parameter; middleware calls Access::of(). Out of
- * a request (an Action, a job), Access::forPerson() computes it afresh.
+ * Controllers take it as a parameter; middleware calls Access::of();
+ * Policies and Actions ask Access::forActor(), which is the request's when
+ * the actor is the one asking. Out of a request (a job, a test),
+ * Access::forPerson() computes it afresh.
  *
- * @see docs/review/03-roadmap.md step 9.1
+ * @see docs/review/03-roadmap.md steps 9.1 and 9.2
  */
 final class Access
 {
@@ -77,6 +79,18 @@ final class Access
         return new self($person, $selectedEventId);
     }
 
+    /**
+     * The access of $person as an actor (a Policy, an Action): the
+     * request's when they're the one asking, so nothing is read again;
+     * computed for them otherwise (a job, Gate::forUser()).
+     */
+    public static function forActor(Person $person): self
+    {
+        $access = app(self::class);
+
+        return $access->person() === $person ? $access : self::forPerson($person);
+    }
+
     public function person(): ?Person
     {
         return $this->person;
@@ -94,6 +108,14 @@ final class Access
     public function isStaff(): bool
     {
         return $this->isOrganizer() || $this->roles()->isNotEmpty();
+    }
+
+    /**
+     * Has a role in $eventId: they sell at its tills (step 1.1).
+     */
+    public function hasRoleIn(int $eventId): bool
+    {
+        return $this->roles()->contains('event_id', $eventId);
     }
 
     /**

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Supplier;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * Suppliers address book (Forniture module). Tenant-level, shared across
@@ -24,18 +25,16 @@ class SupplierController extends Controller
 
     public function update(Request $request, Supplier $supplier): RedirectResponse
     {
-        $this->authorizeTenant($request, $supplier);
-        abort_unless($request->user()->isOrganizer(), 403);
+        Gate::authorize('update', $supplier);
 
         $supplier->update($this->validated($request));
 
         return back();
     }
 
-    public function destroy(Request $request, Supplier $supplier): RedirectResponse
+    public function destroy(Supplier $supplier): RedirectResponse
     {
-        $this->authorizeTenant($request, $supplier);
-        abort_unless($request->user()->isOrganizer(), 403);
+        Gate::authorize('delete', $supplier);
 
         // Supplies keep their history; the link goes null by the FK.
         $supplier->delete();
