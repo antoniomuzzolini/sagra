@@ -26,6 +26,11 @@ class KitchenController extends Controller
         $current = $access->currentEvent();
         $areaIds = $access->currentAreaIds();
 
+        // A kitchen that closed has nothing to prepare (D27).
+        if ($current !== null) {
+            Gate::authorize('viewAny', [OrderItem::class, $current]);
+        }
+
         $areas = Area::query()->whereIn('id', $areaIds)->with('subAreas')->orderBy('name')->get();
 
         // Which screen: an area (default: the first) and optionally a sub-area.

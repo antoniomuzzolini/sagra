@@ -35,9 +35,12 @@ interface AreaOption {
 
 const props = defineProps<{
     areas: AreaOption[];
-    people: { id: number; name: string }[];
-    inviteUrl: string;
+    // Absent in an edition only to read (D27): no one to assign or invite.
+    people?: { id: number; name: string }[];
+    inviteUrl?: string;
     shifts: ManagerShift[];
+    /** An edition only to read (D27): the shifts and who signed up, no action. */
+    readOnly?: boolean;
 }>();
 
 function subAreasOf(areaId: number): { id: number; name: string }[] {
@@ -235,12 +238,14 @@ const inviteDialogOpen = ref(false);
 const inviteCopied = ref(false);
 
 async function copyInvite() {
-    await navigator.clipboard.writeText(props.inviteUrl);
+    await navigator.clipboard.writeText(props.inviteUrl ?? '');
     inviteCopied.value = true;
     setTimeout(() => (inviteCopied.value = false), 2000);
 }
 
-const inviteWhatsappUrl = computed(() => 'https://wa.me/?text=' + encodeURIComponent(`Dai una mano anche tu! Registrati qui: ${props.inviteUrl}`));
+const inviteWhatsappUrl = computed(
+    () => 'https://wa.me/?text=' + encodeURIComponent(`Dai una mano anche tu! Registrati qui: ${props.inviteUrl ?? ''}`),
+);
 </script>
 
 <template>
@@ -284,14 +289,16 @@ const inviteWhatsappUrl = computed(() => 'https://wa.me/?text=' + encodeURICompo
                     </div>
                 </div>
 
-                <div class="flex flex-wrap gap-2">
+                <div v-if="!readOnly" class="flex flex-wrap gap-2">
                     <Button variant="outline" size="sm" @click="toggleShiftForm"><Plus class="h-4 w-4" /> Turno</Button>
                     <Button variant="outline" size="sm" @click="toggleVolunteerForm"><UserPlus class="h-4 w-4" /> Volontario</Button>
                     <span class="flex-1"></span>
-                    <Button variant="outline" size="sm" @click="inviteDialogOpen = true"><Share2 class="h-4 w-4" /> Invita volontari</Button>
+                    <Button v-if="inviteUrl" variant="outline" size="sm" @click="inviteDialogOpen = true">
+                        <Share2 class="h-4 w-4" /> Invita volontari
+                    </Button>
                 </div>
 
-                <form v-if="shiftFormOpen" class="grid gap-3 rounded-xl border border-dashed p-3" @submit.prevent="submitShift(area.id)">
+                <form v-if="shiftFormOpen && !readOnly" class="grid gap-3 rounded-xl border border-dashed p-3" @submit.prevent="submitShift(area.id)">
                     <p class="text-sm font-medium">Nuovo turno in {{ area.name }}</p>
                     <div v-if="subAreasOf(area.id).length" class="grid gap-1">
                         <label class="text-sm font-medium">Sotto-reparto</label>
@@ -304,7 +311,7 @@ const inviteWhatsappUrl = computed(() => 'https://wa.me/?text=' + encodeURICompo
                     <Button type="submit" size="sm" :disabled="shiftForm.processing">Crea turno</Button>
                 </form>
 
-                <form v-if="volunteerFormOpen" class="grid gap-2 rounded-xl border border-dashed p-3" @submit.prevent="submitVolunteer">
+                <form v-if="volunteerFormOpen && !readOnly" class="grid gap-2 rounded-xl border border-dashed p-3" @submit.prevent="submitVolunteer">
                     <p class="text-sm font-medium">Nuovo volontario</p>
                     <Input v-model="volunteerForm.name" required placeholder="Nome e cognome" aria-label="Nome" />
                     <p v-if="volunteerForm.errors.name" class="text-sm text-red-600">{{ volunteerForm.errors.name }}</p>
@@ -313,13 +320,15 @@ const inviteWhatsappUrl = computed(() => 'https://wa.me/?text=' + encodeURICompo
                     <Button type="submit" size="sm" :disabled="volunteerForm.processing">Aggiungi e crea il link</Button>
                 </form>
 
-                <p v-if="areaShifts(area.id).length === 0" class="text-sm text-muted-foreground">Nessun turno in programma. Creane uno!</p>
+                <p v-if="areaShifts(area.id).length === 0" class="text-sm text-muted-foreground">
+                    {{ readOnly ? 'Nessun turno in questa edizione.' : 'Nessun turno in programma. Creane uno!' }}
+                </p>
 
                 <!-- One section per day, with whole-day actions -->
                 <section v-for="[day, dayShifts] in areaDays(area.id)" :key="day" class="grid gap-2">
                     <div class="flex items-center justify-between gap-2 border-b pb-1">
                         <h3 class="text-sm font-semibold text-foreground first-letter:uppercase">{{ formatDayLong(day) }}</h3>
-                        <div class="flex gap-1">
+                        <div v-if="!readOnly" class="flex gap-1">
                             <Button variant="ghost" size="sm" @click="openReplicateDay(area.id, day)"> <CopyPlus class="h-4 w-4" /> Replica </Button>
                             <Button variant="ghost" size="icon" aria-label="Elimina giornata" @click="destroyDay(area.id, day)">
                                 <Trash2 class="h-4 w-4" />
@@ -345,17 +354,19 @@ const inviteWhatsappUrl = computed(() => 'https://wa.me/?text=' + encodeURICompo
                                 </div>
                                 <p v-if="shift.notes" class="text-sm text-muted-foreground">{{ shift.notes }}</p>
                             </div>
-                            <Button variant="ghost" size="icon" aria-label="Clona turno" @click="cloneShift(shift)">
-                                <Copy class="h-4 w-4" />
-                            </Button>
-                            <Button variant="ghost" size="icon" aria-label="Modifica turno" @click="openEditShift(shift)">
-                                <Pencil class="h-4 w-4" />
-                            </Button>
-                            <Button variant="ghost" size="icon" aria-label="Elimina turno" @click="destroyShift(shift)">
-                                <Trash2 class="h-4 w-4" />
-                            </Button>
+                            <template v-if="!readOnly">
+                                <Button variant="ghost" size="icon" aria-label="Clona turno" @click="cloneShift(shift)">
+                                    <Copy class="h-4 w-4" />
+                                </Button>
+                                <Button variant="ghost" size="icon" aria-label="Modifica turno" @click="openEditShift(shift)">
+                                    <Pencil class="h-4 w-4" />
+                                </Button>
+                                <Button variant="ghost" size="icon" aria-label="Elimina turno" @click="destroyShift(shift)">
+                                    <Trash2 class="h-4 w-4" />
+                                </Button>
+                            </template>
                         </div>
-                        <ModeratedSignupList :signups="shift.signups" :shift-id="shift.id" :people="people" />
+                        <ModeratedSignupList :signups="shift.signups" :shift-id="shift.id" :people="people" :read-only="readOnly" />
                     </div>
                 </section>
             </div>

@@ -41,21 +41,22 @@ class ModuleAccessMatrixTest extends TestCase
         // A record of the association, not of an area or an edition.
         $organizerOnly = ['organizer' => 302, 'cucina' => 403, 'bar' => 403, 'ex' => 403, 'volunteer' => 403, 'stranger' => 404];
         $page = fn (int|array $ex) => ['organizer' => 200, 'cucina' => 200, 'bar' => 200, 'ex' => $ex, 'volunteer' => 403, 'stranger' => 200];
-        // A write on a record of the area: its manager and the organizer.
-        $areaWrite = fn (array $ex = [404, null]) => [
+        // A write on a record of the area: its manager and the organizer. A
+        // role of an edition that closed reads its records (D27).
+        $areaWrite = fn () => [
             'organizer' => [302, 302],
             'cucina' => [302, 404],
             'bar' => [404, 404],
-            'ex' => [$ex[0], $ex[1] ?? self::bug(302, 403, '9.4')],
+            'ex' => [404, 403],
             'volunteer' => [403, 403],
             'stranger' => [404, 404],
         ];
         // A new record of the current event, tied to the area by the body.
-        $areaCreate = fn (string $field, int|string $other = 404) => [
+        $areaCreate = fn (string $field, int|string $other = 404, ?int $exCurrent = null) => [
             'organizer' => [302, "invalid:{$field}"],
             'cucina' => [302, "invalid:{$field}"],
             'bar' => [$other, "invalid:{$field}"],
-            'ex' => ["invalid:{$field}", self::bug(302, 403, '9.4')],
+            'ex' => [$exCurrent ?? "invalid:{$field}", 403],
             'volunteer' => [403, 403],
             'stranger' => [404, 404],
         ];
@@ -79,15 +80,16 @@ class ModuleAccessMatrixTest extends TestCase
             ]],
             'DELETE supply-attachments/{attachment}' => ['delete', 'supply-attachments/{attachment}', $none, $areaWrite()],
             'POST suppliers' => ['post', 'suppliers', fn (array $r) => ['name' => 'Fornitore nuovo'], [
-                'organizer' => 302, 'cucina' => 302, 'bar' => 302, 'ex' => self::bug(302, 403, '9.4'), 'volunteer' => 403, 'stranger' => 302,
+                'organizer' => 302, 'cucina' => 302, 'bar' => 302, 'ex' => 403, 'volunteer' => 403, 'stranger' => 302,
             ]],
             // Any staff adds a supplier; editing and removing are the
             // organizer's (step 1.1).
             'PUT suppliers/{supplier}' => ['put', 'suppliers/{supplier}', $supplier, $organizerOnly],
             'DELETE suppliers/{supplier}' => ['delete', 'suppliers/{supplier}', $none, $organizerOnly],
 
-            // Cassa: selling is open to any staff of the current event.
-            'GET cassa' => ['get', 'cassa', $none, $page(self::bug(200, 403, '9.4'))],
+            // Cassa: selling is open to any staff of the current event, while
+            // their edition is open (D27).
+            'GET cassa' => ['get', 'cassa', $none, $page(403)],
             // What the till took (step 4.4): the organizer's.
             'GET cassa/riepilogo' => ['get', 'cassa/riepilogo', $none,
                 ['organizer' => 200, 'cucina' => 403, 'bar' => 403, 'ex' => 403, 'volunteer' => 403, 'stranger' => 200]],
@@ -102,8 +104,10 @@ class ModuleAccessMatrixTest extends TestCase
                 'requests' => 1, 'network_errors' => 0, 'slow_requests' => 0, 'expired_sessions' => 0, 'server_errors' => 0,
                 'first_seconds_ago' => 60, 'last_seconds_ago' => 60,
             ], ['organizer' => 204, 'cucina' => 204, 'bar' => 204, 'ex' => 204, 'volunteer' => 403, 'stranger' => 'invalid:event_id']],
+            // RegisterOrder asks the Policy first (D23): who no longer sells
+            // is refused before the items are read.
             'POST orders' => ['post', 'orders', fn (array $r) => ['items' => [['product_id' => $r['product']->id, 'quantity' => 1]], 'paid' => true],
-                $areaCreate('items.0.product_id', 302)],
+                $areaCreate('items.0.product_id', 302, 403)],
             // The payment of an order (step 1.1): at a till of an area, its
             // manager; at a till with no area, the organizer only; with no
             // till, anyone with a role in the order's event.
@@ -111,7 +115,7 @@ class ModuleAccessMatrixTest extends TestCase
                 'organizer' => [302, 302],
                 'cucina' => [302, 403],
                 'bar' => [403, 403],
-                'ex' => [403, self::bug(302, 403, '9.4')],
+                'ex' => [403, 403],
                 'volunteer' => [403, 403],
                 'stranger' => [404, 404],
             ]],
@@ -127,7 +131,7 @@ class ModuleAccessMatrixTest extends TestCase
                 'organizer' => [302, 302],
                 'cucina' => [302, 403],
                 'bar' => [302, 403],
-                'ex' => [403, self::bug(302, 403, '9.4')],
+                'ex' => [403, 403],
                 'volunteer' => [403, 403],
                 'stranger' => [404, 404],
             ]],
@@ -135,7 +139,7 @@ class ModuleAccessMatrixTest extends TestCase
                 'organizer' => [302, 'invalid:till_id'],
                 'cucina' => [302, 'invalid:till_id'],
                 'bar' => [302, 'invalid:till_id'],
-                'ex' => ['invalid:till_id', self::bug(302, 403, '9.4')],
+                'ex' => ['invalid:till_id', 403],
                 'volunteer' => [403, 403],
                 'stranger' => ['invalid:till_id', 'invalid:till_id'],
             ]],
@@ -148,14 +152,14 @@ class ModuleAccessMatrixTest extends TestCase
                 'organizer' => ['invalid:till', 'invalid:till'],
                 'cucina' => ['invalid:till', 404],
                 'bar' => [404, 404],
-                'ex' => [404, self::bug('invalid:till', 403, '9.4')],
+                'ex' => [404, 403],
                 'volunteer' => [403, 403],
                 'stranger' => [404, 404],
             ]],
             'PUT tills/{till}/menu' => ['put', 'tills/{till}/menu', fn (array $r) => ['products' => [$r['product']->id]], $areaWrite()],
 
             // Comande.
-            'GET comande' => ['get', 'comande', $none, $page(self::bug(200, 403, '9.4'))],
+            'GET comande' => ['get', 'comande', $none, $page(403)],
             'PUT order-items/{item}' => ['put', 'order-items/{item}', fn (array $r) => ['status' => 'ready'], $areaWrite()],
         ];
     }
@@ -211,32 +215,35 @@ class ModuleAccessMatrixTest extends TestCase
                 ->where('items', fn ($items) => collect($items)->pluck('id')->all() === [$this->sets['bar']['item']->id]));
     }
 
-    // Frozen bugs: one test per row of the table of step 9.4 (past role).
-    // Each asserts the effect, not only the status. Step 1.1 inverted the
-    // rows it fixes and its own two.
+    // The rows of the table of step 9.4 (past role), one test each, on the
+    // effect: step 1.1 inverted two of them, step 9.4 the others.
 
     /**
+     * Was test_bug_adr005_past_role_opens_cassa.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_opens_cassa()
+    public function test_a_past_role_does_not_open_cassa()
     {
-        $this->actingAs($this->actors['ex'])->get('/cassa')->assertOk();
+        $this->actingAs($this->actors['ex'])->get('/cassa')->assertForbidden();
     }
 
     /**
+     * Was test_bug_adr005_past_role_opens_comande.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_opens_comande()
+    public function test_a_past_role_does_not_open_comande()
     {
-        $this->actingAs($this->actors['ex'])->get('/comande')
-            ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page->where('items.0.id', $this->sets['past']['item']->id));
+        $this->actingAs($this->actors['ex'])->get('/comande')->assertForbidden();
     }
 
     /**
+     * Was test_bug_adr005_past_role_creates_orders.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_creates_orders()
+    public function test_a_past_role_creates_no_orders()
     {
         $orders = Order::where('event_id', $this->sets['past']['event']->id);
         $before = $orders->count();
@@ -244,19 +251,23 @@ class ModuleAccessMatrixTest extends TestCase
         $this->withSession(['current_till_id' => $this->sets['past']['till']->id]);
         $this->send($this->actors['ex'], 'post', 'orders', [], [
             'items' => [['product_id' => $this->sets['past']['product']->id, 'quantity' => 1]],
-        ])->assertRedirect();
+        ])->assertForbidden();
 
-        $this->assertSame($before + 1, $orders->count());
+        $this->assertSame($before, $orders->count());
     }
 
     /**
+     * Was test_bug_adr005_past_role_toggles_paid_on_its_past_orders.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_toggles_paid_on_its_past_orders()
+    public function test_a_past_role_cannot_toggle_paid_on_its_past_orders()
     {
-        $this->send($this->actors['ex'], 'put', 'orders/{order}', $this->sets['past'], ['paid' => false])->assertRedirect();
+        foreach (['order', 'looseOrder'] as $order) {
+            $this->send($this->actors['ex'], 'put', "orders/{{$order}}", $this->sets['past'], ['paid' => false])->assertForbidden();
 
-        $this->assertFalse($this->sets['past']['order']->fresh()->paid);
+            $this->assertTrue($this->sets['past'][$order]->fresh()->paid, $order);
+        }
     }
 
     /**
@@ -273,57 +284,86 @@ class ModuleAccessMatrixTest extends TestCase
     }
 
     /**
+     * Was test_bug_adr005_past_role_creates_tills.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_creates_tills()
+    public function test_a_past_role_creates_no_tills()
     {
         $this->send($this->actors['ex'], 'post', 'tills', [], ['name' => 'Cassa nuova', 'area_id' => $this->sets['past']['area']->id])
-            ->assertSessionHasNoErrors();
+            ->assertForbidden();
 
-        $this->assertTrue(Till::where('name', 'Cassa nuova')->where('event_id', $this->sets['past']['event']->id)->exists());
+        $this->assertFalse(Till::where('name', 'Cassa nuova')->exists());
     }
 
     /**
+     * Was test_bug_adr005_past_role_edits_its_past_tills.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_edits_its_past_tills()
+    public function test_a_past_role_edits_none_of_its_past_tills()
     {
+        $name = $this->sets['past']['till']->name;
         $this->send($this->actors['ex'], 'put', 'tills/{till}', $this->sets['past'], ['name' => 'Cassa rinominata', 'area_id' => $this->sets['past']['area']->id])
-            ->assertSessionHasNoErrors();
+            ->assertForbidden();
 
-        $this->assertSame('Cassa rinominata', $this->sets['past']['till']->fresh()->name);
+        $this->assertSame($name, $this->sets['past']['till']->fresh()->name);
     }
 
     /**
+     * Was test_bug_adr005_past_role_creates_supplies.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_creates_supplies()
+    public function test_a_past_role_creates_no_supplies()
     {
         $this->send($this->actors['ex'], 'post', 'supplies', [], ['type' => 'purchase', 'description' => 'Gas nuovo', 'area_id' => $this->sets['past']['area']->id])
-            ->assertSessionHasNoErrors();
+            ->assertForbidden();
 
-        $this->assertTrue(Supply::where('description', 'Gas nuovo')->where('event_id', $this->sets['past']['event']->id)->exists());
+        $this->assertFalse(Supply::where('description', 'Gas nuovo')->exists());
     }
 
     /**
+     * Was test_bug_adr005_past_role_edits_its_past_supplies.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_edits_its_past_supplies()
+    public function test_a_past_role_edits_none_of_its_past_supplies()
     {
+        $description = $this->sets['past']['supply']->description;
         $this->send($this->actors['ex'], 'put', 'supplies/{supply}', $this->sets['past'], ['type' => 'purchase', 'description' => 'Gas corretto', 'area_id' => $this->sets['past']['area']->id])
-            ->assertSessionHasNoErrors();
+            ->assertForbidden();
 
-        $this->assertSame('Gas corretto', $this->sets['past']['supply']->fresh()->description);
+        $this->assertSame($description, $this->sets['past']['supply']->fresh()->description);
     }
 
     /**
+     * Forniture of an edition that closed, in read only (D27): its
+     * supplies and the suppliers, and the attachments to download.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_creates_suppliers()
+    public function test_a_past_role_reads_forniture_of_its_past_edition()
     {
-        $this->send($this->actors['ex'], 'post', 'suppliers', [], ['name' => 'Fornitore nuovo'])->assertSessionHasNoErrors();
+        $this->actingAs($this->actors['ex'])->get('/forniture')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('eventContext.current.readOnly', true)
+                ->where('supplies', fn ($supplies) => collect($supplies)->pluck('id')->all() === [$this->sets['past']['supply']->id])
+                ->where('suppliers.0.name', 'Fornitore'));
+        $this->actingAs($this->actors['ex'])->get(route('supply-attachments.download', $this->sets['past']['attachment']))->assertOk();
+    }
 
-        $this->assertTrue(Supplier::where('name', 'Fornitore nuovo')->exists());
+    /**
+     * Was test_bug_adr005_past_role_creates_suppliers.
+     *
+     * @see docs/review/03-roadmap.md step 9.4
+     */
+    public function test_a_past_role_creates_no_suppliers()
+    {
+        $this->send($this->actors['ex'], 'post', 'suppliers', [], ['name' => 'Fornitore nuovo'])->assertForbidden();
+
+        $this->assertFalse(Supplier::where('name', 'Fornitore nuovo')->exists());
     }
 
     /**

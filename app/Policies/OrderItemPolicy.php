@@ -2,6 +2,7 @@
 
 namespace App\Policies;
 
+use App\Models\Event;
 use App\Models\OrderItem;
 use App\Models\Person;
 use Illuminate\Auth\Access\Response;
@@ -15,6 +16,14 @@ use Illuminate\Auth\Access\Response;
  */
 final class OrderItemPolicy extends Policy
 {
+    /**
+     * The kitchen screen of $event: who works in it (D27), like its tills.
+     */
+    public function viewAny(Person $person, Event $event): bool
+    {
+        return $this->worksIn($person, $event);
+    }
+
     public function update(Person $person, OrderItem $item): Response
     {
         return $item->area_id === null

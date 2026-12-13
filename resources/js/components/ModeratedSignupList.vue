@@ -20,6 +20,8 @@ const props = defineProps<{
     signups: ModeratedSignup[];
     shiftId: number;
     people?: { id: number; name: string }[];
+    /** An edition only to read (D27): who signed up, and no action. */
+    readOnly?: boolean;
 }>();
 
 function moderate(signup: ModeratedSignup, status: ModeratedSignup['status']) {
@@ -50,14 +52,17 @@ function assignNew(payload: { name: string; phone: string | null }) {
                 <PersonContact :name="signup.personName" :phone="signup.personPhone" :email="signup.personEmail" />
             </span>
             <template v-if="signup.status === 'available'">
-                <Button size="sm" @click="moderate(signup, 'assigned')">Conferma</Button>
-                <Button size="sm" variant="ghost" @click="moderate(signup, 'declined')">Rifiuta</Button>
+                <span v-if="readOnly" class="text-xs text-muted-foreground">disponibile</span>
+                <template v-else>
+                    <Button size="sm" @click="moderate(signup, 'assigned')">Conferma</Button>
+                    <Button size="sm" variant="ghost" @click="moderate(signup, 'declined')">Rifiuta</Button>
+                </template>
             </template>
             <template v-else-if="signup.status === 'assigned'">
                 <span class="text-xs font-medium text-green-700 dark:text-green-400">confermato</span>
                 <!-- A renouncer frees the seat (the shift goes uncovered or the
                      waiting list steps in); otherwise it's a plain removal. -->
-                <Button size="sm" variant="ghost" @click="remove(signup)">
+                <Button v-if="!readOnly" size="sm" variant="ghost" @click="remove(signup)">
                     {{ signup.substitutionRequested ? 'Libera il posto' : 'Rimuovi' }}
                 </Button>
             </template>
@@ -82,7 +87,7 @@ function assignNew(payload: { name: string; phone: string | null }) {
             </div>
         </div>
         <PersonPicker
-            v-if="people"
+            v-if="people && !readOnly"
             :people="people"
             :exclude="signups.map((s) => s.personId)"
             label="Metti una persona"

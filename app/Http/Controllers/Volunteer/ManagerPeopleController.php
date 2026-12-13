@@ -11,7 +11,8 @@ use Illuminate\Validation\Rule;
 
 /**
  * Area managers add the volunteers they recruit in person (D18),
- * getting the magic link right away to forward on WhatsApp.
+ * getting the magic link right away to forward on WhatsApp. A role whose
+ * edition closed recruits no one (D27).
  */
 class ManagerPeopleController extends Controller
 {
@@ -20,6 +21,7 @@ class ManagerPeopleController extends Controller
         $manager = $request->user();
 
         abort_unless($access->managesAnyArea(), 404);
+        abort_unless($access->runsAnyArea(), 403);
 
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],

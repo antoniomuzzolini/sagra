@@ -20,7 +20,7 @@ final class TillPolicy extends Policy
      */
     public function create(Person $person, ?int $areaId): Response
     {
-        return $this->runsArea($person, $areaId) ? Response::allow() : Response::denyAsNotFound();
+        return $this->changeInArea($person, $areaId);
     }
 
     /**

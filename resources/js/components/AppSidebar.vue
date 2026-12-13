@@ -46,6 +46,9 @@ const isManager = computed(() => page.props.auth.role === 'manager');
 const modules = computed<string[]>(() => page.props.modules ?? []);
 const has = (module: string) => modules.value.includes(module);
 
+// An edition that closed is only to read (D27): no till, no kitchen screen.
+const readOnly = computed(() => page.props.eventContext?.current?.readOnly ?? false);
+
 const eventNav = computed<NavItem[]>(() => [
     { title: 'Panoramica', href: isManager.value ? '/manage/overview' : '/dashboard', icon: LayoutGrid },
     { title: 'Calendario', href: isManager.value ? '/manage/calendar' : '/calendar', icon: CalendarDays },
@@ -59,7 +62,7 @@ const eventNav = computed<NavItem[]>(() => [
         : []),
     ...(has('supplies') ? [{ title: 'Forniture', href: '/forniture', icon: Package }] : []),
     // Cassa and comande are two faces of the same module (D21).
-    ...(has('orders')
+    ...(has('orders') && !readOnly.value
         ? [
               { title: 'Cassa', href: '/cassa', icon: Receipt },
               { title: 'Comande', href: '/comande', icon: ChefHat },

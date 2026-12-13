@@ -88,7 +88,11 @@ class HandleInertiaRequests extends Middleware
     }
 
     /**
-     * @return array{current: array{id: int, name: string}|null, options: array<int, array{id: int, name: string}>}|null
+     * The selected edition and the others. `readOnly`: the person only reads
+     * the selected one, as a role of an edition that closed (D27); the menu
+     * and the pages leave out what they may not do.
+     *
+     * @return array{current: array{id: int, name: string, readOnly: bool}|null, options: array<int, array{id: int, name: string}>}|null
      */
     private function eventContext(Request $request): ?array
     {
@@ -111,7 +115,7 @@ class HandleInertiaRequests extends Middleware
         $current = $access->currentEvent();
 
         return [
-            'current' => $current ? ['id' => $current->id, 'name' => $current->name] : null,
+            'current' => $current ? ['id' => $current->id, 'name' => $current->name, 'readOnly' => ! $access->worksIn($current->id)] : null,
             'options' => $options->map(fn ($event) => ['id' => $event->id, 'name' => $event->name])->values()->all(),
         ];
     }

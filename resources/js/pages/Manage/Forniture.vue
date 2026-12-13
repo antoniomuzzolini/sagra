@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import InputError from '@/components/InputError.vue';
+import ReadOnlyEditionNotice from '@/components/ReadOnlyEditionNotice.vue';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AppLayout from '@/layouts/AppLayout.vue';
-import { type BreadcrumbItem } from '@/types';
-import { Head, router, useForm } from '@inertiajs/vue3';
+import { type BreadcrumbItem, type SharedData } from '@/types';
+import { Head, router, useForm, usePage } from '@inertiajs/vue3';
 import { Paperclip, Pencil, Plus, Trash2 } from 'lucide-vue-next';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 
 interface SubAreaOpt {
     id: number;
@@ -51,6 +52,11 @@ const props = defineProps<{
 }>();
 
 const breadcrumbs: BreadcrumbItem[] = [{ title: 'Forniture', href: '/forniture' }];
+
+const page = usePage<SharedData>();
+// A role of an edition that closed reads its supplies, and the invoices
+// attached, without changing them (D27).
+const readOnly = computed(() => page.props.eventContext?.current?.readOnly ?? false);
 
 const typeLabels: Record<string, string> = { purchase: 'Acquisto', rental: 'Noleggio', loan: 'Prestito' };
 
@@ -188,12 +194,13 @@ function deleteSupplier(supplier: SupplierRow) {
             </p>
 
             <template v-else>
-                <div>
+                <ReadOnlyEditionNotice v-if="readOnly" />
+                <div v-else>
                     <Button v-if="!addOpen" variant="outline" size="sm" @click="addOpen = true"><Plus class="h-4 w-4" /> Aggiungi fornitura</Button>
                 </div>
 
                 <!-- Add form -->
-                <form v-if="addOpen" class="grid gap-3 rounded-xl border border-dashed p-3" @submit.prevent="submitSupply">
+                <form v-if="addOpen && !readOnly" class="grid gap-3 rounded-xl border border-dashed p-3" @submit.prevent="submitSupply">
                     <div class="grid gap-2 sm:grid-cols-2">
                         <div class="grid gap-1">
                             <Label>Tipo</Label>
@@ -282,6 +289,7 @@ function deleteSupplier(supplier: SupplierRow) {
                                         ><Paperclip class="h-3 w-3" /> {{ att.name }}</a
                                     >
                                     <button
+                                        v-if="!readOnly"
                                         type="button"
                                         class="text-muted-foreground hover:text-foreground"
                                         aria-label="Rimuovi allegato"
@@ -290,14 +298,19 @@ function deleteSupplier(supplier: SupplierRow) {
                                         ×
                                     </button>
                                 </span>
-                                <label class="flex cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+                                <label
+                                    v-if="!readOnly"
+                                    class="flex cursor-pointer items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+                                >
                                     <Paperclip class="h-3 w-3" /> Allega
                                     <input type="file" class="hidden" @change="uploadAttachment(supply, $event)" />
                                 </label>
                             </div>
                         </div>
-                        <Button variant="ghost" size="icon" aria-label="Modifica" @click="openEdit(supply)"><Pencil class="h-4 w-4" /></Button>
-                        <Button variant="ghost" size="icon" aria-label="Elimina" @click="deleteSupply(supply)"><Trash2 class="h-4 w-4" /></Button>
+                        <template v-if="!readOnly">
+                            <Button variant="ghost" size="icon" aria-label="Modifica" @click="openEdit(supply)"><Pencil class="h-4 w-4" /></Button>
+                            <Button variant="ghost" size="icon" aria-label="Elimina" @click="deleteSupply(supply)"><Trash2 class="h-4 w-4" /></Button>
+                        </template>
                     </li>
                 </ul>
 
@@ -312,7 +325,7 @@ function deleteSupplier(supplier: SupplierRow) {
                                     {{ [s.phone, s.email].filter(Boolean).join(' · ') }}
                                 </p>
                             </div>
-                            <template v-if="canManageSuppliers">
+                            <template v-if="canManageSuppliers && !readOnly">
                                 <Button variant="ghost" size="icon" aria-label="Modifica fornitore" @click="openEditSupplier(s)"
                                     ><Pencil class="h-4 w-4"
                                 /></Button>
@@ -322,7 +335,7 @@ function deleteSupplier(supplier: SupplierRow) {
                             </template>
                         </li>
                     </ul>
-                    <form class="flex flex-wrap items-end gap-2" @submit.prevent="submitSupplier">
+                    <form v-if="!readOnly" class="flex flex-wrap items-end gap-2" @submit.prevent="submitSupplier">
                         <div class="grid gap-1">
                             <Label class="text-xs">Nuovo fornitore</Label>
                             <Input v-model="supplierForm.name" required placeholder="Nome" class="h-9" />

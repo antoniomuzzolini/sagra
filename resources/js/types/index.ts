@@ -12,8 +12,13 @@ export interface EventOption {
     name: string;
 }
 
+export interface CurrentEvent extends EventOption {
+    /** The person only reads it: a role of an edition that closed (D27). */
+    readOnly: boolean;
+}
+
 export interface EventContext {
-    current: EventOption | null;
+    current: CurrentEvent | null;
     options: EventOption[];
 }
 

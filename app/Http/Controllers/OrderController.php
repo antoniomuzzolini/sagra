@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Gate;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -30,6 +31,12 @@ class OrderController extends Controller
     {
         $person = $request->user();
         $current = $access->currentEvent();
+
+        // The till is for who sells: a role of an edition that closed reads
+        // it no more (D27).
+        if ($current !== null) {
+            Gate::authorize('create', [Order::class, $current]);
+        }
 
         // With no tills configured the page sells the whole listino, as before.
         // Up front, because the orders need the current till. Every prop is a

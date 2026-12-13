@@ -38,15 +38,16 @@ use Tests\TestCase;
  *
  * The scan reads PHP tokens, so comments and strings don't count.
  *
- * @see docs/review/03-roadmap.md steps 9.2 and 9.3
+ * @see docs/review/03-roadmap.md steps 9.2, 9.3 and 9.4
  */
 class AccessIsDecidedByPoliciesTest extends TestCase
 {
     /**
      * The checks a Policy makes: the association (Controller), the area
-     * and the roles (Access, Person).
+     * and the roles (Access, Person), also while the role's edition is
+     * open (step 9.4).
      */
-    private const OWN_CHECKS = ['authorizeTenant', 'managesArea', 'managedAreaIds', 'hasRoleIn', 'roles'];
+    private const OWN_CHECKS = ['authorizeTenant', 'managesArea', 'managedAreaIds', 'managesAnyArea', 'runsArea', 'runsAnyArea', 'worksIn', 'roles'];
 
     /**
      * The checks still made outside a Policy: how many of each, by file.
@@ -56,12 +57,17 @@ class AccessIsDecidedByPoliciesTest extends TestCase
         // The organizer's pages of an edition and of the people: their
         // Policies are not in steps 9.2–9.3.
         'app/Http/Controllers/AreaController.php' => ['->authorizeTenant()' => 1],
+        // Where to land after the login: no one is let in or kept out by it.
+        'app/Http/Controllers/Auth/AuthenticatedSessionController.php' => ['->managesAnyArea()' => 1],
         'app/Http/Controllers/Controller.php' => ['function authorizeTenant()' => 1],
         'app/Http/Controllers/EventController.php' => ['->authorizeTenant()' => 5],
         'app/Http/Controllers/PersonController.php' => ['->authorizeTenant()' => 4],
         // "Your areas" on /me lists the areas you run: no one is let in or
         // kept out by it.
         'app/Http/Controllers/Volunteer/HomeController.php' => ['->managedAreaIds()' => 1],
+        // A manager adds a person to the association: the people's Policies
+        // are not in steps 9.2–9.4.
+        'app/Http/Controllers/Volunteer/ManagerPeopleController.php' => ['->managesAnyArea()' => 1, '->runsAnyArea()' => 1],
     ];
 
     public function test_each_record_has_its_policy()
@@ -128,8 +134,11 @@ class AccessIsDecidedByPoliciesTest extends TestCase
             $this->authorizeTenant($till);
             abort_unless($access->managesArea($areaId), 404);
             $ids = $person->managedAreaIds();
-            $sells = Access::forActor($person)->hasRoleIn($eventId);
+            $changes = $access->runsArea($areaId);
+            $sells = Access::forActor($person)->worksIn($eventId);
             $roles = $person->roles()->get();
+            $manages = $access->managesAnyArea();
+            $runs = $access->runsAnyArea();
             Gate::authorize('update', $till);
             $label = 'managesArea';
             function authorizeArea(?int $areaId): void {}
@@ -140,9 +149,12 @@ class AccessIsDecidedByPoliciesTest extends TestCase
                 '3 ->authorizeTenant()',
                 '4 ->managesArea()',
                 '5 ->managedAreaIds()',
-                '6 ->hasRoleIn()',
-                '7 ->roles()',
-                '10 function authorizeArea()',
+                '6 ->runsArea()',
+                '7 ->worksIn()',
+                '8 ->roles()',
+                '9 ->managesAnyArea()',
+                '10 ->runsAnyArea()',
+                '13 function authorizeArea()',
             ], array_map(fn (string $v) => substr($v, strlen($file) + 1), $this->violations($file)));
         } finally {
             unlink($file);

@@ -16,6 +16,12 @@ class Event extends Model
     /** @use HasFactory<EventFactory> */
     use HasFactory;
 
+    /**
+     * How long a role still works in its edition after the last day: the
+     * invoices come after the sagra (D27).
+     */
+    public const ROLE_DAYS_AFTER_END = 30;
+
     protected $fillable = [
         'tenant_id',
         'name',
@@ -71,6 +77,17 @@ class Event extends Model
     public function endsOn(): ?Carbon
     {
         return $this->phases->max('ends_on');
+    }
+
+    /**
+     * Its roles only read it (D27): from the 31st day after its last day,
+     * at midnight. An edition with no dates hasn't ended.
+     */
+    public function isClosedToRoles(): bool
+    {
+        $endsOn = $this->endsOn();
+
+        return $endsOn !== null && today()->gt($endsOn->copy()->addDays(self::ROLE_DAYS_AFTER_END));
     }
 
     /**

@@ -49,7 +49,8 @@ class SharedPropsTest extends TestCase
         $this->people = [
             'volunteer' => Person::factory()->create(['tenant_id' => $this->tenant->id]),
             'manager' => $this->managerOf($area),
-            // Ran an area last year only: still "manager" (D27, step 9.4).
+            // Ran an area last year only: still "manager", reading last
+            // year's edition (D27, step 9.4).
             'ex manager' => $this->managerOf($oldArea),
             'organizer' => Person::factory()->organizer()->create(['tenant_id' => $this->tenant->id]),
             'organizer and manager' => $this->managerOf($area, Person::factory()->organizer()->create(['tenant_id' => $this->tenant->id])),
@@ -76,6 +77,34 @@ class SharedPropsTest extends TestCase
         $this->actingAs($this->people[$who]->fresh())->get('/settings/profile')->assertInertia(
             fn (Assert $page) => $page->where('auth.role', $role)->where('auth.user.id', $this->people[$who]->id)
         );
+    }
+
+    /**
+     * @return array<string, array{string, bool|null}>
+     */
+    public static function readOnly(): array
+    {
+        return [
+            'volunteer' => ['volunteer', null],
+            'manager' => ['manager', false],
+            'ex manager' => ['ex manager', true],
+            'organizer' => ['organizer', false],
+        ];
+    }
+
+    /**
+     * `eventContext.current.readOnly`: the selected edition is only to read
+     * (D27), so the menu leaves out Cassa and Comande and the pages their
+     * actions. A volunteer has no context.
+     *
+     * @see docs/review/03-roadmap.md step 9.4
+     */
+    #[DataProvider('readOnly')]
+    public function test_the_context_says_whether_the_selected_edition_is_only_to_read(string $who, ?bool $readOnly)
+    {
+        $this->actingAs($this->people[$who]->fresh())->get('/me')->assertInertia(fn (Assert $page) => $readOnly === null
+            ? $page->where('eventContext', null)
+            : $page->where('eventContext.current.readOnly', $readOnly));
     }
 
     public function test_a_guest_has_no_user_and_no_role()
@@ -121,6 +150,8 @@ class SharedPropsTest extends TestCase
             // The invite panel of Gestione turni shares the join link (D16):
             // the token is there once, in `inviteUrl`.
             'manager, /manage/shifts' => ['manager', '/manage/shifts', 1],
+            // Who only reads an edition that closed invites no one (D27).
+            'ex manager, /manage/shifts' => ['ex manager', '/manage/shifts', 0],
         ];
     }
 

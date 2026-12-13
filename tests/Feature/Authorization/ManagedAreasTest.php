@@ -6,6 +6,7 @@ use App\Models\Area;
 use App\Models\Event;
 use App\Models\Person;
 use App\Models\PersonRole;
+use App\Models\Phase;
 use App\Models\Tenant;
 use App\Support\Access;
 use Closure;
@@ -14,13 +15,17 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * Which areas a person runs (ADR-005, D19): the rule every management
- * check reads. The organizer runs every area of the association, a
- * responsabile the areas of their roles, in every edition, until step 9.4
- * makes the role last for its edition (D27). Each case runs on the person
- * and on the request's Access, which must give the same answer.
+ * Which areas are a person's (ADR-005, D19): the rule every management
+ * check reads. The organizer's are every area of the association, a
+ * responsabile's the areas of their roles, in every edition. Each case runs
+ * on the person and on the request's Access, which must give the same
+ * answer.
  *
- * @see docs/review/03-roadmap.md steps 9 (prima del cambio) and 9.1
+ * They read them all; they change them while the role's edition is open,
+ * until 30 days after its last day (D27): Access::runsArea(), here and in
+ * AccessTest.
+ *
+ * @see docs/review/03-roadmap.md steps 9 (prima del cambio), 9.1 and 9.4
  */
 class ManagedAreasTest extends TestCase
 {
@@ -41,6 +46,9 @@ class ManagedAreasTest extends TestCase
         $this->tenant = Tenant::factory()->create();
         $past = Event::factory()->for($this->tenant)->create(['name' => 'Sagra passata']);
         $current = Event::factory()->for($this->tenant)->create(['name' => 'Sagra corrente']);
+        // The past edition ended 60 days ago, the current one is next week.
+        Phase::factory()->create(['event_id' => $past->id, 'starts_on' => today()->subDays(62), 'ends_on' => today()->subDays(60)]);
+        Phase::factory()->create(['event_id' => $current->id, 'starts_on' => today()->addWeek(), 'ends_on' => today()->addWeek()->addDays(2)]);
         $other = Area::factory()->create(['name' => 'Area di un\'altra associazione']);
 
         $this->areas = [
@@ -97,7 +105,7 @@ class ManagedAreasTest extends TestCase
     /**
      * @param  list<string>  $expected  area keys
      */
-    private function assertRuns(Closure $ask, string $person, array $expected): void
+    private function assertManages(Closure $ask, string $person, array $expected): void
     {
         $answer = $ask($this->people[$person]->fresh());
 
@@ -111,34 +119,55 @@ class ManagedAreasTest extends TestCase
         }
     }
 
+    /**
+     * @param  list<string>  $expected  area keys
+     */
+    private function assertRuns(string $person, array $expected): void
+    {
+        $access = Access::forPerson($this->people[$person]->fresh());
+
+        foreach ($this->areas as $key => $area) {
+            $this->assertSame(in_array($key, $expected, true), $access->runsArea($area->id), "{$person} runs {$key}");
+        }
+    }
+
     #[DataProvider('askers')]
     public function test_the_organizer_runs_every_area_of_the_association_in_every_edition(Closure $ask)
     {
-        $this->assertRuns($ask, 'organizer', ['past', 'cucina', 'bar']);
+        $this->assertManages($ask, 'organizer', ['past', 'cucina', 'bar']);
+        $this->assertRuns('organizer', ['past', 'cucina', 'bar']);
     }
 
     #[DataProvider('askers')]
     public function test_an_area_manager_runs_the_areas_of_their_roles(Closure $ask)
     {
-        $this->assertRuns($ask, 'cucina', ['cucina']);
+        $this->assertManages($ask, 'cucina', ['cucina']);
+        $this->assertRuns('cucina', ['cucina']);
     }
 
+    /**
+     * Both are theirs to read; the one of the edition that closed, not to
+     * change (D27).
+     */
     #[DataProvider('askers')]
     public function test_roles_in_two_editions_add_up(Closure $ask)
     {
-        $this->assertRuns($ask, 'both', ['bar', 'past']);
+        $this->assertManages($ask, 'both', ['bar', 'past']);
+        $this->assertRuns('both', ['bar']);
     }
 
     #[DataProvider('askers')]
     public function test_a_volunteer_runs_nothing(Closure $ask)
     {
-        $this->assertRuns($ask, 'volunteer', []);
+        $this->assertManages($ask, 'volunteer', []);
+        $this->assertRuns('volunteer', []);
     }
 
     #[DataProvider('askers')]
     public function test_the_organizer_of_another_association_runs_only_its_own_areas(Closure $ask)
     {
-        $this->assertRuns($ask, 'stranger', ['other']);
+        $this->assertManages($ask, 'stranger', ['other']);
+        $this->assertRuns('stranger', ['other']);
     }
 
     #[DataProvider('askers')]
@@ -146,16 +175,21 @@ class ManagedAreasTest extends TestCase
     {
         foreach (array_keys($this->people) as $person) {
             $this->assertFalse($ask($this->people[$person]->fresh())['manages'](999_999), $person);
+            $this->assertFalse(Access::forPerson($this->people[$person]->fresh())->runsArea(999_999), $person);
         }
     }
 
     /**
-     * D27: the role gives access while its edition runs, plus 30 days.
-     * Step 9.4 decides what a past role still reads.
+     * D27: the role gives access while its edition runs, plus 30 days;
+     * then the area stays theirs to read, and they run none. Was
+     * test_bug_adr005_past_role_still_runs_its_past_area.
+     *
+     * @see docs/review/03-roadmap.md step 9.4
      */
     #[DataProvider('askers')]
-    public function test_bug_adr005_past_role_still_runs_its_past_area(Closure $ask)
+    public function test_a_past_role_reads_its_past_area_and_runs_none(Closure $ask)
     {
-        $this->assertRuns($ask, 'ex', ['past']);
+        $this->assertManages($ask, 'ex', ['past']);
+        $this->assertRuns('ex', []);
     }
 }

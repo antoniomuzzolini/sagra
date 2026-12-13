@@ -7,6 +7,7 @@ use App\Models\Area;
 use App\Models\Event;
 use App\Models\Person;
 use App\Models\PersonRole;
+use App\Models\Phase;
 use App\Models\Shift;
 use App\Models\ShiftSignup;
 use App\Models\SubArea;
@@ -23,7 +24,7 @@ use Tests\TestCase;
  * organizer and the area's responsabile. Step 9.3 moves them to the
  * controller that stays, with the same URLs.
  *
- * @see docs/review/03-roadmap.md step 9 (prima del cambio)
+ * @see docs/review/03-roadmap.md steps 9 (prima del cambio) and 9.4
  */
 class DayOperationsTest extends TestCase
 {
@@ -53,6 +54,9 @@ class DayOperationsTest extends TestCase
         $tenant = Tenant::factory()->create();
         $event = Event::factory()->for($tenant)->create();
         $pastEvent = Event::factory()->for($tenant)->create(['name' => 'Sagra passata']);
+        // It ended in May, more than 30 days ago (D27). Its shift keeps the
+        // day of the others, so the day operations ask for the same day.
+        Phase::factory()->create(['event_id' => $pastEvent->id, 'starts_on' => '2026-04-30', 'ends_on' => '2026-05-02']);
         $this->cucina = Area::factory()->for($event)->create(['tenant_id' => $tenant->id, 'name' => 'Cucina']);
         $this->bar = Area::factory()->for($event)->create(['tenant_id' => $tenant->id, 'name' => 'Bar']);
         $this->past = Area::factory()->for($pastEvent)->create(['tenant_id' => $tenant->id, 'name' => 'Cucina passata']);
@@ -213,22 +217,31 @@ class DayOperationsTest extends TestCase
     }
 
     /**
-     * D27: the role of a past edition gives no more operations (step 9.4).
+     * D27: the role of a past edition gives no more operations. Was
+     * test_bug_adr005_past_role_copies_a_day_of_its_past_edition.
+     *
+     * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_copies_a_day_of_its_past_edition()
+    public function test_a_past_role_copies_no_day_of_its_past_edition()
     {
-        $this->replicate('ex', $this->past)->assertRedirect()->assertSessionHasNoErrors();
+        $this->replicate('ex', $this->past)->assertForbidden();
 
-        $this->assertSame(1, $this->past->shifts()->whereDate('starts_at', self::NEXT_WEEK)->count());
+        $this->assertSame(0, $this->past->shifts()->whereDate('starts_at', self::NEXT_WEEK)->count());
     }
 
     /**
-     * D27: the role of a past edition gives no more operations (step 9.4).
+     * D27: the role of a past edition gives no more operations. Was
+     * test_bug_adr005_past_role_deletes_a_day_of_its_past_edition.
+     *
+     * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_deletes_a_day_of_its_past_edition()
+    public function test_a_past_role_deletes_no_day_of_its_past_edition()
     {
-        $this->deleteDay('ex', $this->past)->assertRedirect()->assertSessionHasNoErrors();
+        $before = $this->past->shifts()->count();
 
-        $this->assertSame(0, $this->past->shifts()->count());
+        $this->deleteDay('ex', $this->past)->assertForbidden();
+
+        $this->assertGreaterThan(0, $before);
+        $this->assertSame($before, $this->past->shifts()->count());
     }
 }

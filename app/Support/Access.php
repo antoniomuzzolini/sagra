@@ -20,8 +20,12 @@ use Illuminate\Support\Collection;
  * will be another actor of this class. The rules stay where they were:
  * CurrentEvent picks the edition (D15, D20), and the areas follow
  * Person::managedAreaIds(): every area of the association for the
- * organizer, the areas of their roles for a responsabile, in every edition
- * until step 9.4 makes the role last for its edition (D27).
+ * organizer, the areas of their roles for a responsabile, in every edition.
+ *
+ * A role works in its edition until 30 days after its last day (D27,
+ * step 9.4); then it only reads it. What one reads, the "manages" methods
+ * say; what one changes, runsArea() and worksIn(). The organizer has no
+ * role to end: they work in every edition of the association.
  *
  * Controllers take it as a parameter; middleware calls Access::of();
  * Policies and Actions ask Access::forActor(), which is the request's when
@@ -34,6 +38,9 @@ final class Access
 {
     /** @var Collection<int, PersonRole>|null the person's area manager roles */
     private ?Collection $roles = null;
+
+    /** @var Collection<int, PersonRole>|null those of an edition still open (D27) */
+    private ?Collection $openRoles = null;
 
     /** @var Collection<int, Event>|null */
     private ?Collection $eventOptions = null;
@@ -102,8 +109,9 @@ final class Access
     }
 
     /**
-     * Gestione turni (D20): the organizer, or anyone with an area manager
-     * role.
+     * Gestione turni and the modules' pages (D20): the organizer, or anyone
+     * with an area manager role. A role of an edition that closed still
+     * reads them (D27); what it may change, the Policies decide.
      */
     public function isStaff(): bool
     {
@@ -111,19 +119,32 @@ final class Access
     }
 
     /**
-     * Has a role in $eventId: they sell at its tills (step 1.1).
+     * Works in edition $eventId, not only reads it (D27): the organizer in
+     * every edition of the association, anyone else with a role in it until
+     * 30 days after its last day. They sell at its tills (step 1.1).
      */
-    public function hasRoleIn(int $eventId): bool
+    public function worksIn(int $eventId): bool
     {
-        return $this->roles()->contains('event_id', $eventId);
+        return $this->isOrganizer()
+            ? $this->eventOptions()->contains('id', $eventId)
+            : $this->openRoles()->contains('event_id', $eventId);
     }
 
     /**
-     * Runs at least one area: the manager's pages and role (D19).
+     * Has an area of their own, in any edition: the manager's pages and
+     * role (D19), also after the edition closed (D27).
      */
     public function managesAnyArea(): bool
     {
         return $this->managedAreaIds()->isNotEmpty();
+    }
+
+    /**
+     * Runs at least one area now (D27): they add volunteers and suppliers.
+     */
+    public function runsAnyArea(): bool
+    {
+        return $this->isOrganizer() ? $this->managesAnyArea() : $this->openRoles()->isNotEmpty();
     }
 
     /**
@@ -155,7 +176,8 @@ final class Access
     }
 
     /**
-     * The areas the actor runs, in every edition (Person::managedAreaIds()).
+     * The areas of the actor, in every edition (Person::managedAreaIds()):
+     * what they read. Those they change are runsArea()'s.
      *
      * @return Collection<int, int>
      */
@@ -174,8 +196,18 @@ final class Access
     }
 
     /**
-     * The areas the actor runs within the current event (organizer: all of
-     * them); none without an event.
+     * Changes the records of $areaId (D27): the organizer, any area of the
+     * association; anyone else, an area of their roles whose edition is
+     * still open. The edition is the area's, not the one selected.
+     */
+    public function runsArea(int $areaId): bool
+    {
+        return $this->isOrganizer() ? $this->managesArea($areaId) : $this->openRoles()->contains('area_id', $areaId);
+    }
+
+    /**
+     * The areas of the actor within the current event (organizer: all of
+     * them), also of an edition that closed (D27); none without an event.
      *
      * @return Collection<int, int>
      */
@@ -194,8 +226,8 @@ final class Access
 
     /**
      * A list of the current event's records as the actor sees it: all of
-     * them for the organizer, those of the areas they run in it for anyone
-     * else. The caller keeps the event's own filter.
+     * them for the organizer, those of their areas in it for anyone else.
+     * The caller keeps the event's own filter.
      *
      * @template TBuilder of Builder
      *
@@ -216,5 +248,21 @@ final class Access
             ->where('person_id', $this->person->id)
             ->where('role', Role::AreaManager)
             ->get(['event_id', 'area_id']);
+    }
+
+    /**
+     * The roles of an edition still open (D27). The editions are the
+     * options, already read with their dates: nothing more to read.
+     *
+     * @return Collection<int, PersonRole>
+     */
+    private function openRoles(): Collection
+    {
+        if ($this->openRoles === null) {
+            $open = $this->eventOptions()->reject(fn (Event $event) => $event->isClosedToRoles())->pluck('id');
+            $this->openRoles = $this->roles()->whereIn('event_id', $open)->values();
+        }
+
+        return $this->openRoles;
     }
 }

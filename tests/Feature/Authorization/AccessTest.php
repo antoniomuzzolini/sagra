@@ -22,9 +22,10 @@ use Tests\TestCase;
  * The request's Access (ADR-005, step 9.1): who is asking, the current
  * event and the areas they run, worked out once and read by everyone. It
  * changes no answer: the current event is CurrentEvent's, the areas are
- * Person::managedAreaIds() (see ManagedAreasTest for those).
+ * Person::managedAreaIds() (see ManagedAreasTest for those). Among them,
+ * those of an edition still open are the ones they change (D27, step 9.4).
  *
- * @see docs/review/03-roadmap.md steps 9.1 and 9.2
+ * @see docs/review/03-roadmap.md steps 9.1, 9.2 and 9.4
  */
 class AccessTest extends TestCase
 {
@@ -68,6 +69,10 @@ class AccessTest extends TestCase
             $access->managesAnyArea();
             $access->managesArea($this->sets['cucina']['area']->id);
             $access->managesArea($this->sets['bar']['area']->id);
+            $access->runsArea($this->sets['cucina']['area']->id);
+            $access->runsArea($this->sets['past']['area']->id);
+            $access->runsAnyArea();
+            $access->worksIn($this->sets['past']['event']->id);
             $access->eventOptions();
             $access->currentEvent();
             $access->currentAreaIds();
@@ -257,17 +262,96 @@ class AccessTest extends TestCase
         $this->assertTrue($cucina->managesArea($this->sets['cucina']['area']->id));
     }
 
-    public function test_a_role_in_an_event_is_a_role_in_one_of_its_areas()
+    /**
+     * Working in an edition (D27): the organizer in every one of the
+     * association, a role in one of its areas while it is open. The past
+     * edition ended 60 days ago. Was test_a_role_in_an_event_is_a_role_in_one_of_its_areas,
+     * where the ex still had a role in the past one.
+     *
+     * @see docs/review/03-roadmap.md step 9.4
+     */
+    public function test_one_works_in_an_edition_with_a_role_in_it_while_it_is_open()
     {
         $current = $this->sets['cucina']['event']->id;
         $past = $this->sets['past']['event']->id;
 
         $this->assertSame(
-            ['organizer' => [false, false], 'cucina' => [true, false], 'bar' => [true, false], 'ex' => [false, true], 'volunteer' => [false, false]],
-            collect($this->actors)->except('stranger')
-                ->map(fn (Person $person) => [Access::forPerson($person)->hasRoleIn($current), Access::forPerson($person)->hasRoleIn($past)])
+            ['organizer' => [true, true], 'cucina' => [true, false], 'bar' => [true, false], 'ex' => [false, false], 'volunteer' => [false, false], 'stranger' => [false, false]],
+            collect($this->actors)
+                ->map(fn (Person $person) => [Access::forPerson($person)->worksIn($current), Access::forPerson($person)->worksIn($past)])
                 ->all(),
         );
+    }
+
+    /**
+     * What each actor reads and what they change (D27): the areas of their
+     * roles, and among them those of an edition still open.
+     *
+     * @see docs/review/03-roadmap.md step 9.4
+     */
+    public function test_a_role_of_an_edition_that_closed_reads_its_area_and_runs_none()
+    {
+        $areas = ['cucina' => $this->sets['cucina']['area']->id, 'bar' => $this->sets['bar']['area']->id, 'past' => $this->sets['past']['area']->id];
+        $runs = fn (Person $person) => collect($areas)->filter(fn (int $id) => Access::forPerson($person)->runsArea($id))->keys()->all();
+        $reads = fn (Person $person) => collect($areas)->filter(fn (int $id) => Access::forPerson($person)->managesArea($id))->keys()->all();
+
+        $this->assertSame(['cucina', 'bar', 'past'], $runs($this->actors['organizer']));
+        $this->assertSame(['cucina'], $runs($this->actors['cucina']));
+        $this->assertSame(['past'], $reads($this->actors['ex']));
+        $this->assertSame([], $runs($this->actors['ex']));
+        $this->assertSame([], $runs($this->actors['stranger']));
+
+        $this->assertSame(
+            ['organizer' => true, 'cucina' => true, 'bar' => true, 'ex' => false, 'volunteer' => false, 'stranger' => false],
+            collect($this->actors)->map(fn (Person $person) => Access::forPerson($person)->runsAnyArea())->all(),
+        );
+        $this->assertTrue(Access::forPerson($this->actors['ex'])->isStaff());
+        $this->assertTrue(Access::forPerson($this->actors['ex'])->managesAnyArea());
+    }
+
+    /**
+     * The 30 days after the last day end at midnight: on the 30th the role
+     * still works, from the 31st it reads.
+     *
+     * @return array<string, array{int, string, bool}>
+     */
+    public static function window(): array
+    {
+        return [
+            'the last day' => [0, '12:00:00', true],
+            'day 30, 23:59:59' => [30, '23:59:59', true],
+            'day 31, 00:00' => [31, '00:00:00', false],
+        ];
+    }
+
+    #[DataProvider('window')]
+    public function test_a_role_works_until_30_days_after_the_last_day(int $days, string $time, bool $works)
+    {
+        $past = $this->sets['past'];
+        $this->travelTo(Carbon::parse($past['event']->phases()->max('ends_on'))->addDays($days)->setTimeFromTimeString($time));
+
+        $access = Access::forPerson($this->actors['ex']->fresh());
+
+        $this->assertSame($works, $access->worksIn($past['event']->id));
+        $this->assertSame($works, $access->runsArea($past['area']->id));
+        $this->assertTrue($access->managesArea($past['area']->id));
+    }
+
+    /**
+     * An edition with no dates hasn't started, so it hasn't closed: the
+     * draft of the next one is run as soon as it has its roles.
+     */
+    public function test_an_edition_with_no_dates_is_open()
+    {
+        $draft = Event::factory()->create(['tenant_id' => $this->actors['organizer']->tenant_id, 'name' => 'Bozza']);
+        $area = Area::factory()->for($draft)->create(['tenant_id' => $draft->tenant_id]);
+        PersonRole::factory()->create(['person_id' => $this->actors['ex']->id, 'area_id' => $area->id]);
+
+        $this->assertFalse($draft->isClosedToRoles());
+        $access = Access::forPerson($this->actors['ex']->fresh());
+        $this->assertTrue($access->worksIn($draft->id));
+        $this->assertTrue($access->runsArea($area->id));
+        $this->assertFalse($access->runsArea($this->sets['past']['area']->id));
     }
 
     private function request(Person $person, mixed $selected = null): Request

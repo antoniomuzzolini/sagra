@@ -9,10 +9,17 @@ import NavMain from './NavMain.vue';
  * same entries in the same order, scoped by role; a switched-off module has
  * no entry.
  *
- * @see docs/review/03-roadmap.md steps 0.12 and 4.6
+ * @see docs/review/03-roadmap.md steps 0.12, 4.6 and 9.4
  */
 
-const page = reactive({ url: '/dashboard', props: { auth: { role: 'organizer' as string | null }, modules: undefined as string[] | undefined } });
+const page = reactive({
+    url: '/dashboard',
+    props: {
+        auth: { role: 'organizer' as string | null },
+        modules: undefined as string[] | undefined,
+        eventContext: null as { current: { id: number; name: string; readOnly: boolean } | null } | null,
+    },
+});
 
 vi.mock('@inertiajs/vue3', () => ({
     usePage: () => page,
@@ -57,6 +64,7 @@ describe('AppSidebar', () => {
     beforeEach(() => {
         page.props.auth.role = 'organizer';
         page.props.modules = undefined;
+        page.props.eventContext = null;
     });
 
     it.each([
@@ -86,6 +94,20 @@ describe('AppSidebar', () => {
             ...orders,
             ...statement,
         ]);
+    });
+
+    // A role of an edition that closed reads it (D27): Cassa and Comande
+    // answer 403, so they have no entry; the pages to read stay.
+    it('leaves out Cassa and Comande in an edition only to read', () => {
+        page.props.eventContext = { current: { id: 1, name: 'Sagra 2026', readOnly: true } };
+
+        expect(menus('manager', ALL).event).toEqual([...manager.head, ...shifts, ...supplies]);
+    });
+
+    it('keeps Cassa and Comande in an edition one works in', () => {
+        page.props.eventContext = { current: { id: 2, name: 'Sagra 2027', readOnly: false } };
+
+        expect(menus('manager', ALL).event).toEqual([...manager.head, ...shifts, ...supplies, ...orders]);
     });
 
     it('shows no module entry when the server sends no modules', () => {

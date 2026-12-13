@@ -19,10 +19,11 @@ use Tests\TestCase;
  *
  * The HTTP outcomes are AccessMatrixTest's and CrossTenantMatrixTest's,
  * which the Policies leave as they were. An outcome is `allow`, 403
- * (forbidden) or 404 (not found: another association's record, or a
- * record of an area the actor doesn't run).
+ * (forbidden: also a record of the actor's edition that closed, D27) or
+ * 404 (not found: another association's record, or a record of an area
+ * the actor doesn't run).
  *
- * @see docs/review/03-roadmap.md step 9.3
+ * @see docs/review/03-roadmap.md steps 9.3 and 9.4
  */
 class ShiftPoliciesTest extends TestCase
 {
@@ -50,8 +51,10 @@ class ShiftPoliciesTest extends TestCase
             ['volunteer', 'manageShifts', 'cucina.area', 404],
             ['organizer', 'manageShifts', 'bar.area', 'allow'],
             ['stranger', 'manageShifts', 'cucina.area', 404],
-            // The role still lasts past its edition: step 9.4 ends it.
-            ['ex', 'manageShifts', 'past.area', 'allow'],
+            // A role of an edition that closed reads it, and changes nothing
+            // (D27, step 9.4).
+            ['ex', 'manageShifts', 'past.area', 403],
+            ['organizer', 'manageShifts', 'past.area', 'allow'],
             ['ex', 'manageShifts', 'cucina.area', 404],
             // The area itself (name, sub-areas, managers): the organizer's.
             ['organizer', 'update', 'cucina.area', 'allow'],
@@ -71,7 +74,9 @@ class ShiftPoliciesTest extends TestCase
             ['volunteer', 'assign', 'cucina.shift', 404],
             ['organizer', 'delete', 'bar.shift', 'allow'],
             ['organizer', 'assign', 'bar.shift', 'allow'],
-            ['ex', 'update', 'past.shift', 'allow'],
+            ['ex', 'update', 'past.shift', 403],
+            ['ex', 'assign', 'past.shift', 403],
+            ['organizer', 'update', 'past.shift', 'allow'],
             ['ex', 'update', 'cucina.shift', 404],
             ['stranger', 'update', 'cucina.shift', 404],
             ['stranger', 'assign', 'cucina.shift', 404],
@@ -89,7 +94,9 @@ class ShiftPoliciesTest extends TestCase
             ['volunteer', 'update', 'cucina.pending', 404],
             ['volunteer', 'delete', 'cucina.signup', 404],
             ['organizer', 'update', 'bar.pending', 'allow'],
-            ['ex', 'delete', 'past.signup', 'allow'],
+            ['ex', 'delete', 'past.signup', 403],
+            ['ex', 'update', 'past.pending', 403],
+            ['cucina', 'update', 'past.pending', 404],
             ['stranger', 'update', 'cucina.pending', 404],
             ['stranger', 'delete', 'cucina.signup', 404],
         ];
@@ -122,10 +129,12 @@ class ShiftPoliciesTest extends TestCase
      */
     public function test_in_a_request_the_policies_read_nothing_more()
     {
-        foreach (['cucina', 'organizer', 'volunteer'] as $actor) {
+        // The past role on its edition: whether it is open is read with the
+        // editions, once (D27).
+        foreach (['cucina' => 'cucina', 'organizer' => 'cucina', 'volunteer' => 'cucina', 'ex' => 'past'] as $actor => $edition) {
             $person = $this->actors[$actor];
             $this->inRequestOf($person);
-            $set = $this->sets['cucina'];
+            $set = $this->sets[$edition];
             $set['pending']->load('shift');
             $set['signup']->load('shift');
 

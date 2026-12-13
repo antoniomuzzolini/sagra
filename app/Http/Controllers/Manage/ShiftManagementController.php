@@ -18,6 +18,10 @@ use Inertia\Response;
  * shifts, see who's available and assign/moderate — scoped to the current
  * event and the areas the person runs (organizer: all). The demand side
  * ("ci sono", recap, substitutions) lives on the universal /me page.
+ *
+ * A role of an edition that closed reads its shifts (D27): without the
+ * people of the association, the invite link and the contacts of who
+ * signed up, as there is no one to assign or call.
  */
 class ShiftManagementController extends Controller
 {
@@ -27,6 +31,9 @@ class ShiftManagementController extends Controller
         $current = $access->currentEvent();
 
         $areaIds = $access->currentAreaIds();
+        $areas = Area::query()->whereIn('id', $areaIds)->with('subAreas')->orderBy('name')->get();
+        $managed = $areas->filter(fn (Area $area) => $person->can('manageShifts', $area))->pluck('id');
+        $contacts = fn (Shift $shift) => $managed->contains($shift->area_id);
 
         $shifts = Shift::query()
             ->whereIn('area_id', $areaIds)
@@ -66,15 +73,16 @@ class ShiftManagementController extends Controller
         };
 
         return Inertia::render('Manage/Shifts', [
-            'areas' => Area::query()->whereIn('id', $areaIds)->with('subAreas')->orderBy('name')->get()
-                ->map(fn (Area $area) => [
-                    'id' => $area->id,
-                    'name' => $area->name,
-                    'subAreas' => $area->subAreas->map(fn ($sa) => ['id' => $sa->id, 'name' => $sa->name])->values(),
-                ]),
-            'people' => Person::query()->where('tenant_id', $person->tenant_id)->orderBy('name')->get(['id', 'name'])
-                ->map(fn (Person $p) => ['id' => $p->id, 'name' => $p->name]),
-            'inviteUrl' => route('join.show', $person->tenant->inviteToken()),
+            'areas' => $areas->map(fn (Area $area) => [
+                'id' => $area->id,
+                'name' => $area->name,
+                'subAreas' => $area->subAreas->map(fn ($sa) => ['id' => $sa->id, 'name' => $sa->name])->values(),
+            ]),
+            ...($managed->isEmpty() ? [] : [
+                'people' => Person::query()->where('tenant_id', $person->tenant_id)->orderBy('name')->get(['id', 'name'])
+                    ->map(fn (Person $p) => ['id' => $p->id, 'name' => $p->name]),
+                'inviteUrl' => route('join.show', $person->tenant->inviteToken()),
+            ]),
             'shifts' => $shifts->map(fn (Shift $shift) => [
                 'id' => $shift->id,
                 'areaId' => $shift->area_id,
@@ -90,8 +98,8 @@ class ShiftManagementController extends Controller
                     'id' => $signup->id,
                     'personId' => $signup->person_id,
                     'personName' => $signup->person->name,
-                    'personPhone' => $signup->person->phone,
-                    'personEmail' => $signup->person->email,
+                    'personPhone' => $contacts($shift) ? $signup->person->phone : null,
+                    'personEmail' => $contacts($shift) ? $signup->person->email : null,
                     'status' => $signup->status->value,
                     'substitutionRequested' => $signup->substitution_requested_at !== null,
                     'overlapsWith' => $overlapFor($signup->person_id, $shift),

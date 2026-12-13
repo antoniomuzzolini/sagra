@@ -2,6 +2,7 @@
 
 namespace App\Policies;
 
+use App\Models\Event;
 use App\Models\Person;
 use App\Support\Access;
 use Illuminate\Auth\Access\Response;
@@ -12,7 +13,11 @@ use Illuminate\Database\Eloquent\Model;
  * association, and the rule of the area. The answers come from the actor's
  * Access, so a Policy reads nothing the request hasn't read already.
  *
- * @see docs/review/03-roadmap.md step 9.2
+ * A role works in its edition until 30 days after its last day, then only
+ * reads it (D27): its records stay in sight, and changing them is
+ * forbidden (403), not "not found".
+ *
+ * @see docs/review/03-roadmap.md steps 9.2 and 9.4
  */
 abstract class Policy
 {
@@ -29,24 +34,64 @@ abstract class Policy
     /**
      * The rule of the area: a record of an area is its responsabile's and
      * the organizer's; a record of no area, of the whole event, is the
-     * organizer's.
+     * organizer's. The responsabile's while their edition is open (D27).
      */
     protected function runsArea(Person $person, ?int $areaId): bool
     {
         $access = Access::forActor($person);
 
-        return $areaId === null ? $access->isOrganizer() : $access->managesArea($areaId);
+        return $areaId === null ? $access->isOrganizer() : $access->runsArea($areaId);
     }
 
     /**
-     * A record of the association that belongs to an area: whoever doesn't
-     * run it doesn't find it, as before the Policies (404).
+     * Changing a record of $areaId, or adding one: who runs the area may;
+     * who had a role on it, in an edition now closed, reads it and may not
+     * (403, D27); for anyone else it isn't there (404).
+     */
+    protected function changeInArea(Person $person, ?int $areaId): Response
+    {
+        if ($this->runsArea($person, $areaId)) {
+            return Response::allow();
+        }
+
+        return $areaId !== null && Access::forActor($person)->managesArea($areaId)
+            ? Response::deny()
+            : Response::denyAsNotFound();
+    }
+
+    /**
+     * Changing a record of the association that belongs to an area: whoever
+     * doesn't see it doesn't find it, as before the Policies (404).
      */
     protected function areaRecord(Person $person, Model $record, ?int $areaId): Response
     {
-        return ! $this->ofAnotherAssociation($person, $record) && $this->runsArea($person, $areaId)
+        return $this->ofAnotherAssociation($person, $record)
+            ? Response::denyAsNotFound()
+            : $this->changeInArea($person, $areaId);
+    }
+
+    /**
+     * Reading a record of an area: who changes it, and who had a role on it
+     * in an edition that closed (D27). The others don't find it (404).
+     */
+    protected function readAreaRecord(Person $person, Model $record, ?int $areaId): Response
+    {
+        $access = Access::forActor($person);
+        $reads = $areaId === null ? $access->isOrganizer() : $access->managesArea($areaId);
+
+        return ! $this->ofAnotherAssociation($person, $record) && $reads
             ? Response::allow()
             : Response::denyAsNotFound();
+    }
+
+    /**
+     * Working in $event, not only reading it (D27): its association's
+     * organizer, or a role in it while the edition is open. Selling at its
+     * tills and its kitchen screen are theirs.
+     */
+    protected function worksIn(Person $person, Event $event): bool
+    {
+        return $event->tenant_id === $person->tenant_id && Access::forActor($person)->worksIn($event->id);
     }
 
     /**

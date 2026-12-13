@@ -146,8 +146,8 @@ class CurrentEventResolutionTest extends TestCase
     }
 
     /**
-     * Today a role never expires: last year's manager still lands on last
-     * year's edition, with full powers. D27 bounds it (step 9.4).
+     * Last year's manager still lands on last year's edition: they read it,
+     * and change nothing in it (D27, step 9.4; AccessMatrixTest).
      */
     public function test_an_ex_manager_still_resolves_to_their_past_edition()
     {

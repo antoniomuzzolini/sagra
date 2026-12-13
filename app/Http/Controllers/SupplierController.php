@@ -18,6 +18,8 @@ class SupplierController extends Controller
 {
     public function store(Request $request): RedirectResponse
     {
+        Gate::authorize('create', Supplier::class);
+
         $request->user()->tenant->suppliers()->create($this->validated($request));
 
         return back();

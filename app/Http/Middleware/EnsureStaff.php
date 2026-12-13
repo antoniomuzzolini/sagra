@@ -8,9 +8,10 @@ use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Guards Gestione turni (D20): the organizer (who runs everything) or anyone
- * holding an area-manager role. Plain volunteers get the participative page
- * instead.
+ * Guards Gestione turni (D20) and the modules' pages: the organizer (who
+ * runs everything) or anyone holding an area-manager role. Plain volunteers
+ * get the participative page instead. A role of an edition that closed
+ * still gets in, to read (D27): what it may change, the Policies decide.
  */
 class EnsureStaff
 {

@@ -21,7 +21,7 @@ final class SupplyPolicy extends Policy
      */
     public function create(Person $person, ?int $areaId): Response
     {
-        return $this->runsArea($person, $areaId) ? Response::allow() : Response::denyAsNotFound();
+        return $this->changeInArea($person, $areaId);
     }
 
     public function update(Person $person, Supply $supply): Response

@@ -5,6 +5,7 @@ namespace Tests\Feature\Authorization;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Person;
+use App\Models\Supplier;
 use App\Models\Supply;
 use App\Models\SupplyAttachment;
 use App\Models\Till;
@@ -24,10 +25,11 @@ use Tests\TestCase;
  * the answers a route can't show (a product, behind `organizer`) and how
  * the Policies read who is asking.
  *
- * An outcome is `allow`, 403 (forbidden) or 404 (not found: another
- * association's record, or a record of an area the actor doesn't run).
+ * An outcome is `allow`, 403 (forbidden: also a record of the actor's
+ * edition that closed, D27) or 404 (not found: another association's
+ * record, or a record of an area the actor doesn't run).
  *
- * @see docs/review/03-roadmap.md step 9.2
+ * @see docs/review/03-roadmap.md steps 9.2 and 9.4
  */
 class ModulePoliciesTest extends TestCase
 {
@@ -58,8 +60,15 @@ class ModulePoliciesTest extends TestCase
             ['cucina', 'update', ['cucina.supply'], 'allow'],
             ['bar', 'update', ['cucina.supply'], 404],
             ['volunteer', 'delete', ['cucina.supply'], 404],
-            // The role still lasts past its edition: step 9.4 ends it.
-            ['ex', 'delete', ['past.supply'], 'allow'],
+            // A role of an edition that closed reads it, and changes nothing
+            // (D27, step 9.4): what it doesn't see stays not found.
+            ['ex', 'delete', ['past.supply'], 403],
+            ['ex', 'create', [Supply::class, 'past.area.id'], 403],
+            ['ex', 'create', [Supply::class, 'cucina.area.id'], 404],
+            ['ex', 'create', [Supply::class, null], 404],
+            ['ex', 'create', [SupplyAttachment::class, 'past.supply'], 403],
+            ['ex', 'view', ['past.attachment'], 'allow'],
+            ['ex', 'delete', ['past.attachment'], 403],
             ['organizer', 'delete', ['past.supply'], 'allow'],
             ['stranger', 'update', ['cucina.supply'], 404],
             ['stranger', 'create', [Supply::class, 'cucina.area.id'], 404],
@@ -73,6 +82,12 @@ class ModulePoliciesTest extends TestCase
             ['cucina', 'update', ['supplier'], 403],
             ['cucina', 'delete', ['supplier'], 403],
             ['stranger', 'delete', ['supplier'], 404],
+            // Adding one: the organizer, or who runs an area now (D27).
+            ['organizer', 'create', [Supplier::class], 'allow'],
+            ['bar', 'create', [Supplier::class], 'allow'],
+            ['stranger', 'create', [Supplier::class], 'allow'],
+            ['ex', 'create', [Supplier::class], 403],
+            ['volunteer', 'create', [Supplier::class], 403],
             // Casse: the area's, a till of no area the organizer's.
             ['cucina', 'create', [Till::class, 'cucina.area.id'], 'allow'],
             ['cucina', 'create', [Till::class, null], 404],
@@ -82,6 +97,10 @@ class ModulePoliciesTest extends TestCase
             ['organizer', 'update', ['cucina.eventTill'], 'allow'],
             ['bar', 'delete', ['cucina.spareTill'], 404],
             ['stranger', 'delete', ['cucina.spareTill'], 404],
+            ['ex', 'create', [Till::class, 'past.area.id'], 403],
+            ['ex', 'update', ['past.till'], 403],
+            ['ex', 'update', ['past.eventTill'], 404],
+            ['organizer', 'update', ['past.till'], 'allow'],
             // Another association's record of no area: not found either (§8).
             ['stranger', 'update', ['cucina.eventTill'], 404],
             // A new record goes in the actor's own current event: theirs.
@@ -96,11 +115,20 @@ class ModulePoliciesTest extends TestCase
             ['bar', 'update', ['cucina.item'], 404],
             ['organizer', 'update', ['bar.item'], 'allow'],
             ['stranger', 'update', ['cucina.item'], 404],
-            // Selling: the organizer and anyone with a role in the event.
+            ['ex', 'update', ['past.item'], 403],
+            // The kitchen screen of an edition: who works in it (D27).
+            ['cucina', 'viewAny', [OrderItem::class, 'cucina.event'], 'allow'],
+            ['organizer', 'viewAny', [OrderItem::class, 'past.event'], 'allow'],
+            ['ex', 'viewAny', [OrderItem::class, 'past.event'], 403],
+            ['bar', 'viewAny', [OrderItem::class, 'past.event'], 403],
+            ['stranger', 'viewAny', [OrderItem::class, 'cucina.event'], 403],
+            // Selling: the organizer and anyone with a role in the event,
+            // while it is open (D27).
             ['organizer', 'create', [Order::class, 'cucina.event'], 'allow'],
+            ['organizer', 'create', [Order::class, 'past.event'], 'allow'],
             ['bar', 'create', [Order::class, 'cucina.event'], 'allow'],
             ['ex', 'create', [Order::class, 'cucina.event'], 403],
-            ['ex', 'create', [Order::class, 'past.event'], 'allow'],
+            ['ex', 'create', [Order::class, 'past.event'], 403],
             ['volunteer', 'create', [Order::class, 'cucina.event'], 403],
             ['stranger', 'create', [Order::class, 'cucina.event'], 403],
             // The payment: the till's rule; with no till, the event's.
@@ -110,6 +138,9 @@ class ModulePoliciesTest extends TestCase
             ['organizer', 'changePayment', ['cucina.eventOrder'], 'allow'],
             ['bar', 'changePayment', ['cucina.looseOrder'], 'allow'],
             ['ex', 'changePayment', ['cucina.looseOrder'], 403],
+            ['ex', 'changePayment', ['past.order'], 403],
+            ['ex', 'changePayment', ['past.looseOrder'], 403],
+            ['organizer', 'changePayment', ['past.looseOrder'], 'allow'],
             ['volunteer', 'changePayment', ['cucina.looseOrder'], 403],
             ['stranger', 'changePayment', ['cucina.order'], 404],
             ['stranger', 'changePayment', ['cucina.looseOrder'], 404],
@@ -156,10 +187,12 @@ class ModulePoliciesTest extends TestCase
      */
     public function test_in_a_request_the_policies_read_nothing_more()
     {
-        foreach (['cucina', 'organizer'] as $actor) {
+        // The past role on its edition: whether it is open is read with the
+        // editions, once (D27).
+        foreach (['cucina' => 'cucina', 'organizer' => 'cucina', 'ex' => 'past'] as $actor => $edition) {
             $person = $this->actors[$actor];
             $this->inRequestOf($person);
-            $set = $this->sets['cucina'];
+            $set = $this->sets[$edition];
             $set['attachment']->load('supply');
             $set['order']->load('till');
             $set['looseOrder']->load('till');
@@ -169,9 +202,11 @@ class ModulePoliciesTest extends TestCase
                 $person->can('update', $set['supply']),
                 $person->can('view', $set['attachment']),
                 $person->can('update', $this->supplier),
+                $person->can('create', Supplier::class),
                 $person->can('update', $set['till']),
                 $person->can('update', $set['product']),
                 $person->can('update', $set['item']),
+                $person->can('viewAny', [OrderItem::class, $set['event']]),
                 $person->can('create', [Order::class, $set['event']]),
                 $person->can('changePayment', $set['order']),
                 $person->can('changePayment', $set['looseOrder']),

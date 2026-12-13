@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Order;
 use App\Models\Till;
 use App\Support\Access;
 use Illuminate\Http\RedirectResponse;
@@ -94,6 +95,10 @@ class TillController extends Controller
         $data = $request->validate([
             'till_id' => ['nullable', Rule::exists('tills', 'id')->where('event_id', $current?->id)],
         ]);
+        // Who no longer sells at the edition doesn't work at its tills (D27).
+        if ($current !== null) {
+            Gate::authorize('create', [Order::class, $current]);
+        }
 
         $request->session()->put('current_till_id', $data['till_id'] ?? null);
 

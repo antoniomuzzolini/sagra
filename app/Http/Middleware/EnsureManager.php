@@ -8,8 +8,9 @@ use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Guards the area-manager sidebar pages (D19): only someone who runs at
- * least one area may open them. Organizers use their own tenant-wide pages.
+ * Guards the area-manager sidebar pages (D19): only someone with at least
+ * one area of their own may open them, also of an edition that closed, to
+ * read it (D27). Organizers use their own tenant-wide pages.
  */
 class EnsureManager
 {

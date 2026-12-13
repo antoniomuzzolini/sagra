@@ -8126,6 +8126,9 @@ Dipende da: 9.1, 0.5, 0.2, 1.2, 1.7 · Stima: 1,5 giorni
     Nessun errore nella pagina, nessuno scorrimento orizzontale.
 - **Le suite:** SQLite e PostgreSQL 1698 test, concorrenza 13, frontend
   199. Pint, ESLint e Prettier puliti; il frontend non cambia.
+- **In CI**, sul commit `22e5014` (annotato dal 9.4, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1698 test e i 13 di
+  concorrenza; `:22e5014…` è su GHCR.
 
 *Completato quando*
 - **Nessun riferimento alle rotte tolte resta** in `app/`, `resources/js/`
@@ -8148,7 +8151,7 @@ Dipende da: 9.1, 0.5, 0.2, 1.2, 1.7 · Stima: 1,5 giorni
   giro nel browser, con tutti e due.
 - **La matrice cross-tenant resta invariata**, tranne le 6 righe delle
   rotte tolte. `AccessMatrixTest` non cambia.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):**
   - **Il 9.3 va in produzione solo insieme al 9.4** (§8, «tutto o
     niente»): entro il 15 aprile, oppure da ottobre 2027. Non ci sono
@@ -8228,8 +8231,282 @@ Dipende da: 9.1, 0.5, 0.2, 1.2, 1.7 · Stima: 1,5 giorni
   - replica e cancellazione del giorno funzionano per organizzatore e
     responsabile.
 
-**9.4 — Ruolo per edizione** · Dipende da: 9.2, 9.3, 5.5 · Decisione: D26,
-D27 · Stima: 1 giorno
+**9.4 — Ruolo per edizione ✔ fatto (13/12/2026)** · Dipende da: 9.2, 9.3,
+5.5 · Decisione: D26, D27 · Stima: 1 giorno
+
+**Esito.**
+- **Un ruolo lavora nella sua edizione fino a 30 giorni dopo l'ultimo
+  giorno**, cioè fino alle 23:59:59 del trentesimo giorno (ora di Roma).
+  Dopo, chi vi ha avuto un ruolo la consulta soltanto.
+  - Un'edizione senza date non è conclusa.
+  - Per l'organizzatrice non cambia niente.
+- **Leggere e lavorare sono due domande diverse ad `Access`.**
+  - `managesArea`, `managedAreaIds`, `managesAnyArea` e `isStaff`
+    restano la lettura e contano tutti i ruoli.
+  - `runsArea`, `runsAnyArea` e `worksIn` contano solo i ruoli delle
+    edizioni aperte. `worksIn` prende il posto di `hasRoleIn`.
+  - La regola dei 30 giorni sta in un punto solo,
+    `Event::isClosedToRoles()`.
+- **Decide l'edizione del record, non quella scelta** (D27). Con il 2026
+  selezionato, il responsabile crea un turno nella sua Cucina 2027.
+- **Le risposte a chi consulta soltanto:**
+  - scrivere su un record della propria edizione conclusa dà 403;
+  - i record che non ha mai visto restano 404;
+  - Cassa, Comande e la scelta della cassa danno 403 nell'edizione
+    conclusa;
+  - `POST /me/people` e la creazione di un fornitore danno 403 a chi non
+    lavora più in nessuna edizione. Sono record dell'associazione, non di
+    un'edizione: chi è responsabile anche nel 2027 li crea ancora.
+- **L'interfaccia lo dice.** Il contesto condiviso ha
+  `eventContext.current.readOnly`:
+  - il menu toglie Cassa e Comande;
+  - Gestione turni e Forniture tolgono le azioni e mostrano un avviso. Gli
+    allegati si scaricano ancora;
+  - Gestione turni non riceve `people` e `inviteUrl` se nessuna area
+    mostrata si gestisce. I contatti arrivano solo per le aree che si
+    gestiscono.
+- **La tabella del piano è rispettata riga per riga** (vedi *Completato
+  quando*).
+- **Test:**
+  - 43 casi nuovi nel backend e 6 nel frontend;
+  - i 20 test `test_bug_adr005_past_role_…` sono invertiti, come le celle
+    della matrice congelate in attesa del 9.4;
+  - le suite: SQLite e PostgreSQL 1741, concorrenza 13, frontend 205.
+
+*Codice*
+- **`Event::isClosedToRoles()`**, con la costante
+  `ROLE_DAYS_AFTER_END = 30`.
+- **`Access`:**
+  - `worksIn(evento)`, `runsArea(area)` e `runsAnyArea()` guardano i
+    ruoli delle edizioni aperte;
+  - come gli altri, li legge una volta per richiesta;
+  - `hasRoleIn` è tolto.
+- **La base `Policy`:**
+  - `runsArea` chiede `Access::runsArea`;
+  - `changeInArea` lascia agire chi lavora nell'area. Chi la gestisce solo
+    in lettura riceve 403, gli altri 404. `areaRecord` la usa dopo il
+    controllo dell'associazione;
+  - `readAreaRecord` lascia leggere un record dell'area, come l'allegato,
+    anche a edizione conclusa;
+  - `worksIn(persona, evento)`.
+- **Le Policy dei moduli:**
+  - `SupplyPolicy::create` e `TillPolicy::create` usano `changeInArea`;
+  - `SupplyAttachmentPolicy::view` usa `readAreaRecord`;
+  - `SupplierPolicy::create` è nuova: organizzatrice, o chi lavora in
+    un'area;
+  - `OrderPolicy::create` e il pagamento di un ordine senza cassa chiedono
+    `worksIn`;
+  - `OrderItemPolicy::viewAny` è nuova: le Comande dell'edizione.
+- **Controller:**
+  - `OrderController::index` (Cassa), `KitchenController::index`
+    (Comande) e `TillController::select` chiedono al Gate per l'edizione
+    scelta;
+  - `SupplierController::store` chiede `create` su `Supplier`;
+  - `ManagerPeopleController::store` risponde 403 a chi non lavora in
+    nessuna area;
+  - `ShiftManagementController` manda `people`, `inviteUrl` e i contatti
+    solo per le aree in cui si lavora.
+- **`HandleInertiaRequests`** aggiunge `eventContext.current.readOnly`.
+- **Frontend:**
+  - `ReadOnlyEditionNotice.vue` è nuovo;
+  - `AppSidebar.vue` toglie Cassa e Comande;
+  - `Manage/Shifts.vue`, `AreaShiftBoard.vue` e `ModeratedSignupList.vue`
+    nascondono le azioni: Turno, Volontario, Invita, Replica, Elimina
+    giornata, Clona, Modifica, Elimina, Conferma e Rifiuta, Rimuovi,
+    Metti una persona;
+  - `Forniture.vue` nasconde l'aggiunta, la modifica e la cancellazione
+    delle forniture, «Allega» e la rimozione degli allegati, e il modulo
+    dei fornitori.
+
+*Test nuovi* (rossi sul codice di prima, salvo dove detto)
+- **`AccessTest`** (5):
+  - chi ha un ruolo in un'edizione conclusa legge la sua area e non ne
+    gestisce nessuna;
+  - la finestra dei 30 giorni: l'ultimo giorno, il trentesimo alle
+    23:59:59, il trentunesimo a mezzanotte;
+  - un'edizione senza date è aperta.
+- **`ModulePoliciesTest`** (25) e **`ShiftPoliciesTest`** (5): le
+  decisioni sul ruolo passato e sull'organizzatrice nell'edizione
+  conclusa.
+- **`AccessMatrixTest`** (2):
+  - il responsabile di un'edizione aperta riceve persone, link d'invito e
+    contatti. Prima era rosso solo per `readOnly`, che non c'era;
+  - decide l'edizione del record, non quella scelta.
+- **`ModuleAccessMatrixTest`** (1): il ruolo passato legge Forniture della
+  sua edizione, allegato compreso.
+- **`SharedPropsTest`** (5):
+  - `readOnly` per volontaria (nessun contesto), responsabile, ex
+    responsabile e organizzatrice;
+  - nessun token d'invito per l'ex in Gestione turni.
+- **Frontend** (6): `AppSidebar` (2), `Forniture` (2) e `Manage/Shifts`
+  (2, file nuovo). Tre provano la sola lettura. Gli altri tre provano che
+  in un'edizione aperta le azioni restano, e sono verdi anche prima.
+
+*Test cambiati*
+- **I 20 test `test_bug_adr005_past_role_…` sono invertiti** e hanno
+  cambiato nome:
+  - 8 in `AccessMatrixTest`, per esempio
+    `test_a_past_role_creates_no_shifts_in_its_past_edition`;
+  - 9 in `ModuleAccessMatrixTest`, per esempio
+    `test_a_past_role_does_not_open_cassa`;
+  - 1 in `ManagedAreasTest`;
+  - 2 in `DayOperationsTest`.
+- **Le matrici:**
+  - le celle `ex` passano a 403 sui record dell'edizione conclusa;
+  - le celle della finestra dei 30 giorni sono ora l'esito voluto;
+  - `ChecksAccess` non ha più step in attesa: il `bug()` resta per chi
+    congelerà un esito.
+- **`ManagedAreasTest`:**
+  - le edizioni hanno le date;
+  - ogni test prova anche `runsArea`;
+  - il vecchio `assertRuns` si chiama `assertManages`.
+- **`DayOperationsTest`:** l'edizione passata ha una fase a maggio 2026.
+  Senza date restava aperta.
+- **`EventsReadOncePerRequestTest`:**
+  - Cassa e Comande leggono il contesto una volta prima del 403;
+  - l'ex apre 7 pagine invece di 9.
+- **`AccessIsDecidedByPoliciesTest`:**
+  - cerca anche `runsArea`, `worksIn`, `runsAnyArea` e `managesAnyArea`;
+  - i due controlli di `POST /me/people` e la destinazione dopo il login
+    entrano nella lista `KNOWN`.
+
+*Verifiche (in locale)*
+- **Mutazioni:** 46, su SQLite con la suite intera e su Vitest; 45
+  uccise.
+  - La regola (4): i ruoli non chiudono mai, chiudono un giorno prima o un
+    giorno dopo, un'edizione senza date è chiusa.
+  - `Access` (7): i ruoli chiusi contati come aperti, l'organizzatrice
+    fuori o ovunque.
+  - Le Policy (10 su 11): 404 al posto di 403 e il contrario, la lettura
+    che chiede di lavorare, ogni nuova regola aperta a tutti.
+  - I controller (9): Cassa, Comande, scelta della cassa e fornitori
+    senza controllo, `POST /me/people` a ogni ruolo, `people` e contatti
+    sempre o mai.
+  - Il contesto (2): `readOnly` mai o rovesciato.
+  - Il frontend (13): ogni azione sempre visibile, l'avviso assente, Cassa
+    e Comande nel menu.
+- **La sopravvissuta è equivalente:** `Policy::worksIn` senza il
+  controllo dell'associazione.
+  - `Access::worksIn` guarda solo le edizioni e i ruoli dell'associazione
+    di chi agisce, quindi l'evento di un'altra associazione non passa
+    comunque.
+  - Il controllo resta come difesa in profondità, come in `areaRecord`.
+- **Sul codice di prima** (ripristinati `app/` e il frontend del 9.3),
+  nei file di test cambiati, 99 test su 656 sono rossi:
+  - 77 falliscono;
+  - 22 vanno in errore, perché chiamano i metodi nuovi di `Access`.
+
+  Il test architetturale, cambiato dopo quel giro, sul codice di prima
+  fallisce anche lui. Nel frontend sono rossi i 3 test della sola lettura e verdi i 3 di
+  controllo.
+- **Nel browser** (Chromium, sul database di prova PostgreSQL del 9.2,
+  con la Sagra 2026 conclusa da 48 giorni). Le persone sono tre: il
+  responsabile della Cucina 2026 e della Cucina 2027, un ex con un ruolo
+  solo nel 2026, l'organizzatrice. Per ciascuno: il menu, il contesto,
+  Gestione turni, Forniture, le pagine, 24 scritture del responsabile e 7
+  dell'ex.
+  - Con il 2027 il responsabile vede e fa tutto come prima.
+  - Con il 2026:
+    - il responsabile e l'ex non hanno Cassa e Comande nel menu, e le
+      pagine rispondono 403;
+    - Gestione turni e Forniture mostrano l'avviso e nessuna azione;
+    - l'allegato si scarica;
+    - Panoramica, Calendario, Volontari e `/me` rispondono 200;
+    - le 21 scritture del responsabile sui record del 2026 e le 7 dell'ex
+      danno 403 e non cambiano niente;
+    - la persona e il fornitore del responsabile vengono creati (302),
+      perché lavora ancora nel 2027 (deviazione 6);
+    - il turno nella Cucina 2027 viene creato (302).
+  - L'organizzatrice nel 2026 vede tutto e può tutto, come prima.
+  - Login: si arriva su `/manage/overview` con `auth.role` `manager`, per
+    il responsabile e per l'ex.
+  - A 390 px l'avviso sta nella pagina, senza scorrimento orizzontale.
+    Nessun errore nella pagina.
+  - Lo stesso giro sul codice di prima dà 39 risultati identici su 84:
+    tutti quelli dell'organizzatrice e del 2027. I 45 diversi sono quelli
+    del 2026 elencati sopra. Prima le 21 scritture passavano.
+- **Le suite:** SQLite e PostgreSQL 1741 test, concorrenza 13, frontend
+  205. Pint, ESLint e Prettier puliti.
+
+*Completato quando*
+- **La tabella del piano**, riga per riga, con l'ex responsabile sulla sua
+  edizione passata:
+  - `GET /manage/overview`, `/manage/calendar`, `/manage/people`: 200, con
+    i contatti mascherati come prima;
+  - `GET /manage/shifts`: 200, senza `people`, `inviteUrl` e azioni;
+  - `GET /forniture`: 200, in sola lettura;
+  - `GET /cassa`, `/comande`: 403;
+  - `POST`/`PUT` su ordini, casse, forniture e fornitori: 403;
+  - `POST /me/people`, `PUT`/`DELETE /me/signups` e le rotte di gestione
+    di `/me/shifts`: 403;
+  - `PUT /orders/{id}` dell'edizione corrente: 403, come dall'1.1;
+  - `auth.role`: `manager`;
+  - dopo il login: `/manage/overview`.
+
+  Lo provano `AccessMatrixTest`, `ModuleAccessMatrixTest`,
+  `SharedPropsTest` e il giro nel browser.
+- **I test `test_bug_adr005_past_role_…` sono invertiti** riga per riga,
+  come le righe della matrice.
+- **Mezzanotte più 30 giorni:** `AccessTest` e
+  `AccessMatrixTest::test_the_past_role_at_the_end_of_its_30_days`.
+- **Due edizioni aperte:**
+  `AccessMatrixTest::test_with_two_editions_open_roles_in_both_run_both`,
+  che c'era dal 9.1: con l'una o l'altra selezionata, il responsabile crea
+  turni in tutte e due.
+- **Un'edizione aperta e una conclusa:**
+  - `ManagedAreasTest::test_roles_in_two_editions_add_up`;
+  - `AccessMatrixTest::test_the_edition_of_the_record_decides_not_the_selected_one`;
+  - il giro nel browser.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):**
+  - **Il 9.3 e il 9.4 vanno in produzione insieme** (§8, «tutto o
+    niente»): entro il 15 aprile, oppure da ottobre 2027. Non ci sono
+    migrazioni.
+  - Dopo il deploy, chi era responsabile di un'edizione finita da più di
+    30 giorni la consulta soltanto. Se un responsabile deve ancora
+    caricare una fattura, la carica l'organizzatrice.
+  - Facoltativo, alla prossima versione dell'accordo sul trattamento:
+    aggiungere all'allegato A che dopo 30 giorni dalla fine dell'edizione
+    i responsabili la consultano soltanto. Il testo di oggi resta vero,
+    perché i responsabili vedono comunque solo le proprie aree. Cambiarlo
+    ora richiederebbe una nuova accettazione (`TERMS_VERSION`).
+
+*Deviazioni dal piano*
+1. **I middleware `staff` e `manager` restano come sono.** Lasciano
+   entrare chi ha avuto un ruolo, perché le letture servono. Decidono le
+   Policy e i controller.
+   - Il piano diceva che «staff» significa ruolo in un'edizione aperta.
+     Qui vale per lavorare, non per entrare.
+   - La telemetria della cassa resta 204 anche per l'ex, come la matrice
+     la congela: senza Cassa non ha niente da mandare.
+2. **403 e non 404 sui record della propria edizione conclusa.** Chi li
+   vede nella pagina riceve un rifiuto, non un «non esiste». I record mai
+   visti restano 404.
+3. **I contatti in Gestione turni.** La tabella non li nomina: arrivano
+   solo per le aree in cui si lavora, coerente con i «contatti
+   mascherati» di D27.
+4. **Il «mostra» dei contatti in Volontari resta**, registrato nel log
+   come per l'edizione in corso. La tabella chiede i contatti mascherati,
+   e lo sono.
+5. **`POST /orders` dell'ex sull'edizione corrente dà 403**, non più
+   l'errore sul prodotto. `RegisterOrder` chiede prima alla Policy (D23):
+   chi non vende più è rifiutato prima di leggere le righe.
+6. **Persone e fornitori seguono l'associazione, non l'edizione.** Chi
+   lavora in un'area di qualunque edizione aperta li crea ancora, anche
+   con un'edizione conclusa selezionata.
+7. **I due controlli di `POST /me/people` restano nel controller**, e il
+   test architetturale ora li cerca e li elenca:
+   - `managesAnyArea`, che c'era già;
+   - `runsAnyArea`, nuovo.
+
+   Le persone non hanno una Policy in nessuno step. Per lo stesso motivo
+   la lista comprende la destinazione dopo il login, che non lascia
+   fuori nessuno.
+8. **`EventsReadOncePerRequestTest` cambia**: Cassa e Comande ora
+   rispondono 403 all'ex dopo aver letto il contesto, una volta.
+
+**Il piano originale**
+
 - *Cosa:* "staff" significa "ruolo in un'edizione non conclusa da più di 30
   giorni". Dopo, sola lettura secondo questa tabella.
 

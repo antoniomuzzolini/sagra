@@ -53,7 +53,8 @@ class AccessMatrixTest extends TestCase
             'organizer' => [302, 302],
             'cucina' => [302, 404],
             'bar' => [404, 404],
-            'ex' => [404, self::bug(302, 403, '9.4')],
+            // A role of an edition that closed reads its records (D27).
+            'ex' => [404, 403],
             'volunteer' => [404, 404],
             'stranger' => [404, 404],
         ];
@@ -66,7 +67,7 @@ class AccessMatrixTest extends TestCase
             'GET manage/calendar' => ['get', 'manage/calendar', $none, $managerPage],
             'GET manage/people' => ['get', 'manage/people', $none, $managerPage],
             'POST me/people' => ['post', 'me/people', fn (array $r) => ['name' => 'Volontario nuovo'], [
-                'organizer' => 302, 'cucina' => 302, 'bar' => 302, 'ex' => self::bug(302, 403, '9.4'), 'volunteer' => 404, 'stranger' => 404,
+                'organizer' => 302, 'cucina' => 302, 'bar' => 302, 'ex' => 403, 'volunteer' => 404, 'stranger' => 404,
             ]],
             'POST me/areas/{area}/shifts' => ['post', 'me/areas/{area}/shifts', $shift, $areaAction],
             'PUT me/shifts/{shift}' => ['put', 'me/shifts/{shift}', $shift, $areaAction],
@@ -132,7 +133,7 @@ class AccessMatrixTest extends TestCase
         }
     }
 
-    // The past role, unchanged by step 9.4.
+    // The past role, unchanged by step 9.4: it reads its edition.
 
     public function test_a_past_role_still_reads_as_manager()
     {
@@ -177,12 +178,13 @@ class AccessMatrixTest extends TestCase
         }
     }
 
-    // D27 at its edges (block 9, prima del cambio): the 30 days after the
-    // last day end at midnight, and two editions open at once.
+    // D27 at its edges (block 9, prima del cambio; step 9.4): the 30 days
+    // after the last day end at midnight, and two editions open at once.
 
     /**
      * The past role at the end of its 30 days: days after the last day,
-     * time, method, uri, record set, outcome now, target, step.
+     * time, method, uri, record set, outcome now, target, step (step 9.4
+     * reached every target).
      *
      * @return array<string, array{int, string, string, string, ?string, int, int, ?string}>
      */
@@ -190,10 +192,10 @@ class AccessMatrixTest extends TestCase
     {
         $cells = [];
         foreach (['day 30, 23:59:59' => [30, '23:59:59', false], 'day 31, 00:00' => [31, '00:00:00', true]] as $moment => [$days, $time, $over]) {
-            $cells["GET cassa · {$moment}"] = [$days, $time, 'get', 'cassa', null, 200, $over ? 403 : 200, $over ? '9.4' : null];
+            $cells["GET cassa · {$moment}"] = [$days, $time, 'get', 'cassa', null, $over ? 403 : 200, $over ? 403 : 200, null];
             // Reading stays (9.4): the manager pages of the past edition.
             $cells["GET manage/overview · {$moment}"] = [$days, $time, 'get', 'manage/overview', null, 200, 200, null];
-            $cells["POST me/areas/{area}/shifts · {$moment}"] = [$days, $time, 'post', 'me/areas/{area}/shifts', 'past', 302, $over ? 403 : 302, $over ? '9.4' : null];
+            $cells["POST me/areas/{area}/shifts · {$moment}"] = [$days, $time, 'post', 'me/areas/{area}/shifts', 'past', $over ? 403 : 302, $over ? 403 : 302, null];
         }
 
         return $cells;
@@ -314,95 +316,154 @@ class AccessMatrixTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page->where('people.0', fn ($row) => $row['name'] === 'Candidato Cucina' && collect($row['areas'])->isEmpty()));
     }
 
-    // Frozen bugs: one test per route of the table of step 9.4 (past role).
+    // The table of step 9.4 (past role): one test per route, on the effect.
 
     /**
-     * Gestione turni of a past role still lists every person of the
-     * association and the invite link.
+     * Gestione turni of an edition that closed: its shifts and who signed
+     * up, without the people of the association, the invite link and the
+     * contacts. Was test_bug_adr005_past_role_gets_people_and_invite_link_in_manage_shifts.
      *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_gets_people_and_invite_link_in_manage_shifts()
+    public function test_a_past_role_reads_manage_shifts_without_people_invite_link_and_contacts()
     {
+        $this->sets['past']['volunteer']->update(['phone' => '+39 333 000 0000']);
+
         $this->actingAs($this->actors['ex'])->get('/manage/shifts')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
-                ->where('people', fn ($people) => count($people) === Person::where('tenant_id', $this->actors['ex']->tenant_id)->count())
-                ->whereType('inviteUrl', 'string'));
+                ->missing('people')
+                ->missing('inviteUrl')
+                ->where('eventContext.current.readOnly', true)
+                ->where('areas', fn ($areas) => collect($areas)->pluck('name')->all() === ['Cucina passata'])
+                ->where('shifts.0.id', $this->sets['past']['shift']->id)
+                ->where('shifts.0.signups', fn ($signups) => collect($signups)->pluck('personId')->contains($this->sets['past']['volunteer']->id)
+                    && collect($signups)->every(fn ($signup) => $signup['personPhone'] === null && $signup['personEmail'] === null)));
     }
 
     /**
-     * @see docs/review/03-roadmap.md step 9.4
+     * Who runs the area still gets all three, with the contacts.
      */
-    public function test_bug_adr005_past_role_adds_people()
+    public function test_the_manager_of_an_open_edition_gets_people_invite_link_and_contacts()
     {
-        $this->send($this->actors['ex'], 'post', 'me/people', [], ['name' => 'Volontario nuovo'])->assertSessionHasNoErrors();
+        $this->sets['cucina']['volunteer']->update(['phone' => '+39 333 000 0000']);
 
-        $this->assertTrue(Person::where('name', 'Volontario nuovo')->exists());
+        $this->actingAs($this->actors['cucina'])->get('/manage/shifts')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('people', fn ($people) => count($people) === Person::where('tenant_id', $this->actors['cucina']->tenant_id)->count())
+                ->whereType('inviteUrl', 'string')
+                ->where('eventContext.current.readOnly', false)
+                ->where('shifts.0.signups', fn ($signups) => collect($signups)->contains('personPhone', '+39 333 000 0000')));
     }
 
     /**
+     * Was test_bug_adr005_past_role_adds_people.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_confirms_signups_of_its_past_edition()
+    public function test_a_past_role_adds_no_people()
     {
-        $this->send($this->actors['ex'], 'put', 'me/signups/{pending}', $this->sets['past'], ['status' => 'assigned'])->assertSessionHasNoErrors();
+        $this->send($this->actors['ex'], 'post', 'me/people', [], ['name' => 'Volontario nuovo'])->assertForbidden();
 
-        $this->assertSame(SignupStatus::Assigned, $this->sets['past']['pending']->fresh()->status);
+        $this->assertFalse(Person::where('name', 'Volontario nuovo')->exists());
     }
 
     /**
+     * Was test_bug_adr005_past_role_confirms_signups_of_its_past_edition.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_removes_signups_of_its_past_edition()
+    public function test_a_past_role_confirms_no_signups_of_its_past_edition()
     {
-        $this->send($this->actors['ex'], 'delete', 'me/signups/{pending}', $this->sets['past'])->assertRedirect();
+        $this->send($this->actors['ex'], 'put', 'me/signups/{pending}', $this->sets['past'], ['status' => 'assigned'])->assertForbidden();
 
-        $this->assertNull(ShiftSignup::find($this->sets['past']['pending']->id));
+        $this->assertSame(SignupStatus::Available, $this->sets['past']['pending']->fresh()->status);
     }
 
     /**
+     * Was test_bug_adr005_past_role_removes_signups_of_its_past_edition.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_creates_shifts_in_its_past_edition()
+    public function test_a_past_role_removes_no_signups_of_its_past_edition()
+    {
+        $this->send($this->actors['ex'], 'delete', 'me/signups/{pending}', $this->sets['past'])->assertForbidden();
+
+        $this->assertNotNull(ShiftSignup::find($this->sets['past']['pending']->id));
+    }
+
+    /**
+     * Was test_bug_adr005_past_role_creates_shifts_in_its_past_edition.
+     *
+     * @see docs/review/03-roadmap.md step 9.4
+     */
+    public function test_a_past_role_creates_no_shifts_in_its_past_edition()
     {
         $area = $this->sets['past']['area'];
         $this->send($this->actors['ex'], 'post', 'me/areas/{area}/shifts', $this->sets['past'], [
             'date' => $this->sets['past']['day'], 'start_time' => '10:00', 'end_time' => '12:00', 'needed_people' => 2,
-        ])->assertSessionHasNoErrors();
+        ])->assertForbidden();
 
-        $this->assertSame(2, Shift::where('area_id', $area->id)->count());
+        $this->assertSame(1, Shift::where('area_id', $area->id)->count());
     }
 
     /**
+     * Was test_bug_adr005_past_role_edits_shifts_of_its_past_edition.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_edits_shifts_of_its_past_edition()
+    public function test_a_past_role_edits_no_shifts_of_its_past_edition()
     {
         $this->send($this->actors['ex'], 'put', 'me/shifts/{shift}', $this->sets['past'], [
             'date' => $this->sets['past']['day'], 'start_time' => '10:00', 'end_time' => '12:00', 'needed_people' => 7,
-        ])->assertSessionHasNoErrors();
+        ])->assertForbidden();
 
-        $this->assertSame(7, $this->sets['past']['shift']->fresh()->needed_people);
+        $this->assertSame(4, $this->sets['past']['shift']->fresh()->needed_people);
     }
 
     /**
+     * Was test_bug_adr005_past_role_deletes_shifts_of_its_past_edition.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_deletes_shifts_of_its_past_edition()
+    public function test_a_past_role_deletes_no_shifts_of_its_past_edition()
     {
-        $this->send($this->actors['ex'], 'delete', 'me/shifts/{shift}', $this->sets['past'])->assertRedirect();
+        $this->send($this->actors['ex'], 'delete', 'me/shifts/{shift}', $this->sets['past'])->assertForbidden();
 
-        $this->assertNull(Shift::find($this->sets['past']['shift']->id));
+        $this->assertNotNull(Shift::find($this->sets['past']['shift']->id));
     }
 
     /**
+     * Was test_bug_adr005_past_role_assigns_people_in_its_past_edition.
+     *
      * @see docs/review/03-roadmap.md step 9.4
      */
-    public function test_bug_adr005_past_role_assigns_people_in_its_past_edition()
+    public function test_a_past_role_assigns_no_one_in_its_past_edition()
     {
-        $this->send($this->actors['ex'], 'post', 'me/shifts/{shift}/assign', $this->sets['past'], ['name' => 'Volontario al volo'])->assertSessionHasNoErrors();
+        $this->send($this->actors['ex'], 'post', 'me/shifts/{shift}/assign', $this->sets['past'], ['name' => 'Volontario al volo'])->assertForbidden();
 
-        $this->assertTrue($this->sets['past']['shift']->signups()->whereHas('person', fn ($q) => $q->where('name', 'Volontario al volo'))->exists());
+        $this->assertFalse(Person::where('name', 'Volontario al volo')->exists());
+    }
+
+    /**
+     * The Policies look at the record's edition, not the selected one
+     * (D27): roles in the current edition and in the closed one, either
+     * selected, run the first and only read the second.
+     *
+     * @see docs/review/03-roadmap.md step 9.4
+     */
+    public function test_the_edition_of_the_record_decides_not_the_selected_one()
+    {
+        $manager = $this->actors['cucina'];
+        PersonRole::factory()->create(['person_id' => $manager->id, 'area_id' => $this->sets['past']['area']->id]);
+
+        foreach ([$this->sets['past']['event'], $this->sets['cucina']['event']] as $selected) {
+            $this->actingAs($manager)->post('/current-event', ['event_id' => $selected->id])->assertRedirect();
+
+            $this->assertSame(302, $this->addShift($manager, $this->sets['cucina']), "Cucina, with {$selected->name} selected");
+            $this->assertSame(403, $this->addShift($manager, $this->sets['past']), "Cucina passata, with {$selected->name} selected");
+            $this->actingAs($manager)->get('/manage/shifts')
+                ->assertInertia(fn (Assert $page) => $page->where('eventContext.current.readOnly', $selected->is($this->sets['past']['event'])));
+        }
     }
 }
