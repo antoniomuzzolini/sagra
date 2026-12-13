@@ -7880,6 +7880,9 @@ Verificato.
     record. Nessun errore nella pagina, nessuno scorrimento orizzontale.
 - **Le suite:** SQLite e PostgreSQL 1695 test, concorrenza 13, frontend
   199. Pint pulito; il frontend non cambia.
+- **In CI**, sul commit `144f0ff` (annotato dal 9.3, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1695 test e i 13 di
+  concorrenza; `:144f0ff…` è su GHCR.
 
 *Completato quando*
 - **Le matrici dei moduli e cross-tenant dello 0.2 restano invariate.**
@@ -7892,7 +7895,7 @@ Verificato.
   area e l'ordine senza cassa.
 - **Gli helper `authorize*` copiati sono tolti.** Lo controlla
   `ModulesAskTheirPoliciesTest`.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):** niente di particolare. Non ci sono migrazioni
   e il comportamento non cambia, quindi può andare in produzione da solo
   (§8). Unica differenza: l'ordine delle edizioni a pari merito ora è
@@ -7951,8 +7954,257 @@ Verificato.
 - *Test:* la matrice dei moduli e la matrice cross-tenant di 0.2 restano
   invariate.
 
-**9.3 — Policy del core e fine del doppio percorso** · Dipende da: 9.1, 0.5,
-0.2, 1.2, 1.7 · Stima: 1,5 giorni
+**9.3 — Policy del core e fine del doppio percorso ✔ fatto (13/12/2026)** ·
+Dipende da: 9.1, 0.5, 0.2, 1.2, 1.7 · Stima: 1,5 giorni
+
+**Esito.**
+- **Chi può agire su aree, turni e iscrizioni lo decide la loro Policy.**
+  Le Policy del core sono tre: `AreaPolicy`, `ShiftPolicy` e
+  `ShiftSignupPolicy`, registrate in `AppServiceProvider`. Chiedono al Gate:
+  - Gestione turni;
+  - le iscrizioni su `/me`;
+  - l'impostazione delle aree (nome, sotto-reparti, responsabili);
+  - `CancelShifts`.
+
+  Gli helper `authorizeAreaManager` e `authorizeManager` e i controlli in
+  riga sono tolti.
+- **Un solo percorso.** Un commit di pura sottrazione toglie le rotte
+  organizzatore `shifts.store`, `shifts.update`, `shifts.destroy`,
+  `signups.update` e `signups.destroy`, con `ShiftController` e il
+  `SignupController` dell'organizzatrice.
+  - Organizzatrice e responsabili usano Gestione turni su `/me`. Era già
+    l'unica strada dell'interfaccia.
+  - La replica e la cancellazione della giornata passano a
+    `ManagerShiftController`, con gli stessi URL e nomi.
+- **Le risposte non cambiano, salvo le rotte tolte.**
+  - `AccessMatrixTest` passa senza modifiche.
+  - `CrossTenantMatrixTest` perde solo le 6 righe delle rotte tolte; il
+    conteggio delle rotte passa da 49 a 44.
+  - Nel browser, sullo stesso database, 34 risultati su 44 sono identici
+    al codice di prima. I 10 diversi sono le 8 scritture sulle rotte tolte
+    e i due riepiloghi dei record che ne derivano.
+- **Il test architetturale vale per tutto il codice.**
+  `AccessIsDecidedByPoliciesTest`, che prende il posto di
+  `ModulesAskTheirPoliciesTest`, legge ogni controller e Action. I
+  controlli rimasti fuori da una Policy sono elencati per file, e la lista
+  può solo accorciarsi:
+  - `authorizeTenant` nei controller di eventi e persone e in
+    `AreaController::store`;
+  - `managedAreaIds()` nella pagina `/me`, che elenca le aree senza
+    decidere niente.
+- **Test.** 47 nuovi: 43 delle Policy e 4 chiesti dalle mutazioni. Il
+  test architetturale è riscritto (4 test). 44 sono tolti con le rotte,
+  ciascuno con un gemello `/me` verde: gli originali della checklist dello
+  0.5, un test di `ShiftDeletionTest` e le righe della matrice. Le suite:
+  SQLite e PostgreSQL 1698, concorrenza 13, frontend 199.
+
+*Codice*
+- **Le Policy del core** (`app/Policies`) usano la base `Policy` del 9.2:
+  - `AreaPolicy::manageShifts`: creare turni, replicare e cancellare una
+    giornata spetta a chi gestisce l'area (404 agli altri);
+  - `AreaPolicy::update` e `delete`: nome, famiglia, sotto-reparti e
+    responsabili sono dell'organizzatrice. Gli altri della stessa
+    associazione ricevono 403, quelli di un'altra 404;
+  - `ShiftPolicy::update`, `delete` e `assign`: spettano a chi gestisce
+    l'area del turno;
+  - `ShiftPolicy::signUp`: offrirsi, ritirarsi, chiedere e annullare una
+    sostituzione è di chiunque dell'associazione (D18);
+  - `ShiftSignupPolicy::update` e `delete`: moderare e togliere
+    un'iscrizione spetta a chi gestisce l'area del turno.
+- **Controller e Action:**
+  - `ManagerShiftController` e il `SignupController` dei volontari usano
+    `Gate::authorize()`. `ManagerShiftController` crea, modifica e
+    cancella i turni, e ora replica e cancella anche la giornata;
+  - l'auto-conferma di chi si offre su un turno della propria area chiede
+    `can('assign', $turno)`, la stessa regola del «ti metto io»;
+  - `AreaController` (modifica e cancellazione), `SubAreaController` e
+    `AreaManagerController` chiedono `update` o `delete` sull'area. Il
+    sotto-reparto e il ruolo seguono la loro area;
+  - `CancelShifts` verifica l'ingresso (D23) con
+    `Gate::forUser($attore)`. Ora il rifiuto è 404, come nella Policy.
+    Prima era un 403, che però nessuna rotta raggiungeva.
+- **Tolti:** `ShiftController`, `App\Http\Controllers\SignupController` e
+  le cinque rotte in `routes/manage.php`.
+
+*Test nuovi* (rossi sul codice di prima, salvo dove detto)
+- **`tests/Feature/Authorization/ShiftPoliciesTest.php`** (43):
+  - 42 decisioni attore × azione × record, chieste al Gate dentro la
+    richiesta dell'organizzatrice. Coprono gestione dei turni,
+    impostazione dell'area, turno, iscrizione e moderazione.
+    - Ci sono anche il ruolo passato, che vale ancora fino al 9.4, e
+      l'organizzatore di un'altra associazione (404).
+    - 3 decisioni sono verdi anche prima: un Gate senza Policy risponde
+      403, e in quei casi l'attesa è 403;
+  - dentro la richiesta, chiedere di nuovo alle Policy non legge il
+    database. È verde anche prima, perché senza Policy il Gate non legge
+    niente.
+- **I test chiesti dalle mutazioni** sono verdi anche prima: il controllo
+  c'era, ma nessun test lo provava.
+  - `DayOperationsTest::test_an_empty_day_of_an_area_you_dont_run_is_not_found_either`
+    (3 casi): una giornata senza turni di un'area che non si gestisce dà
+    404 e non una redirect. `CancelShifts` controlla ogni turno, e una
+    giornata vuota non ne ha.
+  - `ManageAreaManagersTest::test_an_area_of_another_tenant_takes_no_manager`:
+    un organizzatore non può nominare una sua persona responsabile di
+    un'area di un'altra associazione. La matrice manda la persona
+    dell'altra associazione, che non si trova comunque.
+
+*Test cambiati*
+- **`tests/Feature/Architecture/AccessIsDecidedByPoliciesTest.php`** (4)
+  prende il posto di `ModulesAskTheirPoliciesTest` del 9.2:
+  - ogni record ha la sua Policy: le 7 dei moduli e le 3 del core;
+  - ogni Policy sta nel modulo del suo record, o con lui nel core, ed è
+    registrata. Sul codice di prima è verde: lì il core non ha Policy;
+  - tutti i controller e le Action lasciano i controlli alle Policy, non
+    più solo quelli dei moduli. Le eccezioni sono nella lista `KNOWN`;
+  - la scansione trova ogni forma di controllo (verde anche prima).
+
+*Test tolti con le rotte* (44)
+- **Gli originali della checklist dello 0.5**, ciascuno con il suo gemello
+  `/me` verde:
+  - tolti interi: `ManageSignupsTest` (5), `OrganizationSettingsTest` (2),
+    `SubAreaTest` (2) e `ManageEventsTest` (2);
+  - `ManageEventsTest::test_an_organizer_can_add_areas_and_shifts` e
+    `test_cross_tenant_event_access_is_a_404` perdono solo la parte dei
+    turni. Il primo ora si chiama `test_an_organizer_can_add_areas`;
+  - in `NewShiftsNotificationTest` va la riga `organizer route` del
+    provider (8 casi).
+- **`ShiftDeletionTest::test_the_organizers_route_tells_who_was_assigned_too`.**
+  Il suo gemello è `test_deleting_a_shift_tells_who_was_assigned`.
+- **Le 6 righe di `CrossTenantMatrixTest` sulle rotte tolte:** 24 casi.
+  Ogni riga della matrice vale 4 test, ogni riga dei riferimenti nel corpo
+  2. Il conteggio delle rotte passa da 49 a 44.
+- Nei gemelli `/me`, il `@see` all'originale tolto diventa «Formerly
+  also …».
+
+*Verifiche (in locale)*
+- **Mutazioni:** 39, su SQLite con la suite intera; 36 uccise al primo
+  giro:
+  - nelle Policy (13): ogni metodo aperto a tutti, la gestione dei turni
+    solo all'organizzatrice, l'area ai responsabili, l'iscrizione aperta a
+    ogni associazione o ai soli responsabili, 403 al posto di 404;
+  - nelle registrazioni (3): ogni `Gate::policy` tolto;
+  - nelle chiamate (23): ogni `Gate::authorize` tolto, l'auto-conferma
+    sempre o mai, `CancelShifts` senza controllo d'ingresso, la data della
+    giornata non controllata.
+- **Le tre sopravvissute:**
+  - **`destroyDay` e `AreaManagerController::store` senza controllo:**
+    erano buchi nei test. Li chiudono i due test chiesti dalle mutazioni,
+    e al secondo giro le due mutazioni sono uccise;
+  - **`ManagerShiftController::destroy` senza controllo:** è una mutazione
+    equivalente. `destroy` non fa niente prima di `CancelShifts`, che
+    chiede la stessa Policy con lo stesso 404. Il controllo resta nel
+    controller (ADR-002) e l'Action lo ripete (D23).
+- **Sul codice di prima** (ripristinati `app/` e `routes/` del 9.2):
+  - falliscono 41 dei 47 test di `ShiftPoliciesTest` e del test
+    architetturale; i 4 chiesti dalle mutazioni passano, perché il
+    controllo c'era;
+  - `AccessMatrixTest`, `DayOperationsTest` e `ShiftDeletionTest` passano
+    senza modifiche, prima e dopo lo spostamento. Lo stesso vale per i
+    test della replica sull'ora legale (`DomainErrorsTest`).
+- **Nel browser** (Chromium a 390 px, sul database di prova PostgreSQL del
+  9.2):
+  - il responsabile della Cucina vede solo la sua area. Dall'interfaccia
+    crea un turno, lo modifica, replica la giornata, cancella la copia e
+    poi il turno;
+  - l'organizzatrice fa lo stesso sul Bar. Poi conferma la disponibilità
+    del responsabile e toglie una volontaria;
+  - con la sessione del browser, 16 scritture del responsabile e 8
+    dell'organizzatrice:
+    - l'iscrizione, confermata subito nella propria area e in attesa in
+      un'altra;
+    - la sostituzione e il «ti metto io»;
+    - turni e iscrizioni di un'area altrui (404);
+    - le rotte tolte;
+  - lo stesso giro sul codice di prima dà 34 risultati identici su 44. I
+    10 diversi:
+    - le 8 scritture sulle rotte tolte. Prima davano 403 al responsabile,
+      che non è organizzatore, e 302 all'organizzatrice; ora danno 404;
+    - i due riepiloghi dei record: prima quelle scritture creavano,
+      modificavano e cancellavano turni e iscrizioni del Bar.
+
+    Nessun errore nella pagina, nessuno scorrimento orizzontale.
+- **Le suite:** SQLite e PostgreSQL 1698 test, concorrenza 13, frontend
+  199. Pint, ESLint e Prettier puliti; il frontend non cambia.
+
+*Completato quando*
+- **Nessun riferimento alle rotte tolte resta** in `app/`, `resources/js/`
+  e `tests/`:
+  - né i nomi (`shifts.store`, `shifts.update`, `shifts.destroy`,
+    `signups.update`, `signups.destroy`);
+  - né gli URL (`/shifts/{…}`, `/signups/{…}`, `areas/{…}/shifts` senza
+    `/me`).
+
+  `route:list` non le mostra più. Il frontend usava già solo le rotte
+  `/me` e quelle della giornata.
+- **Ogni metodo tolto ha un gemello verde nella checklist dello 0.5:**
+  - i 20 originali, di cui due tolti solo in parte e sette che erano casi
+    del provider;
+  - il test di `ShiftDeletionTest`;
+  - le 6 righe della matrice, che hanno la riga `/me` nella stessa
+    matrice.
+- **Replica e cancellazione della giornata funzionano per organizzatrice
+  e responsabile.** Lo provano `DayOperationsTest`, con i due attori, e il
+  giro nel browser, con tutti e due.
+- **La matrice cross-tenant resta invariata**, tranne le 6 righe delle
+  rotte tolte. `AccessMatrixTest` non cambia.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):**
+  - **Il 9.3 va in produzione solo insieme al 9.4** (§8, «tutto o
+    niente»): entro il 15 aprile, oppure da ottobre 2027. Non ci sono
+    migrazioni.
+  - Chi avesse un segnalibro o uno script sulle vecchie rotte
+    organizzatore (`/shifts/{id}`, `/signups/{id}`,
+    `POST /areas/{id}/shifts`) ora riceve 404. L'interfaccia non le
+    usava.
+
+*Deviazioni dal piano*
+1. **Quattro commit:**
+   - le Policy e lo spostamento;
+   - la pura sottrazione;
+   - i due test chiesti dalle mutazioni;
+   - la roadmap.
+2. **Le Policy del core si registrano in `AppServiceProvider`.** Quelle dei
+   moduli stanno nel provider di ciascun modulo (9.2); il core non ha un
+   provider proprio.
+3. **`AreaPolicy` copre anche l'impostazione dell'area** (nome,
+   sotto-reparti, responsabili), oltre a Gestione turni (`manageShifts`).
+   - Il piano nominava Area, Shift e ShiftSignup senza dire le azioni.
+     Nei controller dell'area c'era `authorizeTenant`, che è un controllo
+     da Policy.
+   - Sotto-reparto e ruolo seguono la loro area e non hanno Policy
+     proprie.
+   - `AreaController::store` riceve l'evento, la cui Policy non è nel
+     piano: lì `authorizeTenant` resta.
+4. **`ShiftPolicy::signUp` copre i passi del volontario** (offrirsi,
+   ritirarsi, sostituzione). Il piano non lo nominava, ma il controllo
+   dell'associazione c'era già, scritto a mano in quattro metodi.
+5. **L'auto-conferma chiede `assign`.** Chi può mettere una persona sul
+   turno conferma subito anche sé stesso. È la stessa regola, ora in un
+   punto solo.
+6. **`CancelShifts` chiede al Gate** (`Gate::forUser`), come le Action del
+   9.2. Il suo rifiuto diventa 404, come nelle Policy. Prima era 403, ma
+   ogni rotta controllava prima di chiamarla.
+7. **Le rotte della giornata si spostano in `routes/volunteer.php`** con le
+   altre di Gestione turni, con gli URL e i nomi di prima
+   (`shifts.replicate-day`, `shifts.destroy-day`). Il gruppo è `auth`,
+   come prima.
+8. **Il test architetturale si allarga a tutto il codice** e cambia nome.
+   I controlli rimasti sono elencati per file:
+   - `authorizeTenant` per eventi e persone, le cui Policy non sono in
+     nessuno step;
+   - `managedAreaIds()` nella pagina `/me`.
+
+   Le Action `ErasePerson`, `ReplicateEdition` e `InviteToAccount`
+   controllano l'associazione in riga (`isOrganizer()` e `tenant_id`).
+   Sono fuori dal perimetro del 9.3, e la scansione non le cerca.
+9. **I nomi restano.** La revisione (§5.1) segnala anche che azioni di
+   gestione vivono nel namespace `Volunteer\` e sotto `/me`. Rinominare
+   non era nel piano: Gestione turni resta su
+   `Volunteer\ManagerShiftController`.
+
+**Il piano originale**
+
 - *Cosa:*
   - Policy per Area, Shift e ShiftSignup, con lo stesso controllo del tenant
     di 9.2 finché non arriva lo step 10;
