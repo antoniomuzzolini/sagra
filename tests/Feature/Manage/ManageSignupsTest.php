@@ -18,8 +18,6 @@ class ManageSignupsTest extends TestCase
     use RefreshDatabase;
     use RunsTheArea;
 
-    private Person $user;
-
     private ShiftSignup $signup;
 
     protected function setUp(): void
@@ -27,7 +25,6 @@ class ManageSignupsTest extends TestCase
         parent::setUp();
 
         $tenant = Tenant::factory()->create();
-        $this->user = Person::factory()->organizer()->for($tenant)->create();
         $event = Event::factory()->create(['tenant_id' => $tenant->id]);
         $area = Area::factory()->for($event)->create(['tenant_id' => $tenant->id]);
         $shift = Shift::factory()->for($area)->create(['tenant_id' => $tenant->id]);
@@ -35,20 +32,9 @@ class ManageSignupsTest extends TestCase
         $this->signup = ShiftSignup::factory()->for($shift)->for($person)->create();
     }
 
-    public function test_an_organizer_can_confirm_an_availability()
-    {
-        $this->actingAs($this->user)
-            ->put("/signups/{$this->signup->id}", ['status' => 'assigned'])
-            ->assertRedirect();
-
-        $this->signup->refresh();
-        $this->assertSame(SignupStatus::Assigned, $this->signup->status);
-        $this->assertNotNull($this->signup->assigned_at);
-        $this->assertSame($this->user->id, $this->signup->assigned_by);
-    }
-
     /**
-     * @see ManageSignupsTest::test_an_organizer_can_confirm_an_availability
+     * Formerly also test_an_organizer_can_confirm_an_availability,
+     * on the organizer's route that step 9.3 removed.
      */
     #[DataProvider('runners')]
     public function test_whoever_runs_the_area_can_confirm_an_availability_on_me(string $who)
@@ -65,15 +51,9 @@ class ManageSignupsTest extends TestCase
         $this->assertSame($runner->id, $this->signup->assigned_by);
     }
 
-    public function test_an_organizer_can_decline_an_availability()
-    {
-        $this->actingAs($this->user)->put("/signups/{$this->signup->id}", ['status' => 'declined']);
-
-        $this->assertSame(SignupStatus::Declined, $this->signup->fresh()->status);
-    }
-
     /**
-     * @see ManageSignupsTest::test_an_organizer_can_decline_an_availability
+     * Formerly also test_an_organizer_can_decline_an_availability,
+     * on the organizer's route that step 9.3 removed.
      */
     #[DataProvider('runners')]
     public function test_whoever_runs_the_area_can_decline_an_availability_on_me(string $who)
@@ -84,26 +64,9 @@ class ManageSignupsTest extends TestCase
         $this->assertSame(SignupStatus::Declined, $this->signup->fresh()->status);
     }
 
-    public function test_unassigning_clears_the_assignment_metadata()
-    {
-        $this->signup->update([
-            'status' => SignupStatus::Assigned,
-            'assigned_at' => now(),
-            'assigned_by' => $this->user->id,
-            'substitution_requested_at' => now(),
-        ]);
-
-        $this->actingAs($this->user)->put("/signups/{$this->signup->id}", ['status' => 'available']);
-
-        $this->signup->refresh();
-        $this->assertSame(SignupStatus::Available, $this->signup->status);
-        $this->assertNull($this->signup->assigned_at);
-        $this->assertNull($this->signup->assigned_by);
-        $this->assertNull($this->signup->substitution_requested_at);
-    }
-
     /**
-     * @see ManageSignupsTest::test_unassigning_clears_the_assignment_metadata
+     * Formerly also test_unassigning_clears_the_assignment_metadata,
+     * on the organizer's route that step 9.3 removed.
      */
     #[DataProvider('runners')]
     public function test_unassigning_on_me_clears_the_assignment_metadata(string $who)
@@ -125,15 +88,9 @@ class ManageSignupsTest extends TestCase
         $this->assertNull($this->signup->substitution_requested_at);
     }
 
-    public function test_an_organizer_can_remove_a_signup()
-    {
-        $this->actingAs($this->user)->delete("/signups/{$this->signup->id}");
-
-        $this->assertDatabaseMissing('shift_signups', ['id' => $this->signup->id]);
-    }
-
     /**
-     * @see ManageSignupsTest::test_an_organizer_can_remove_a_signup
+     * Formerly also test_an_organizer_can_remove_a_signup,
+     * on the organizer's route that step 9.3 removed.
      */
     #[DataProvider('runners')]
     public function test_whoever_runs_the_area_can_remove_a_signup_on_me(string $who)
@@ -144,18 +101,9 @@ class ManageSignupsTest extends TestCase
         $this->assertDatabaseMissing('shift_signups', ['id' => $this->signup->id]);
     }
 
-    public function test_cross_tenant_signups_are_invisible()
-    {
-        $foreign = Person::factory()->organizer()->for(Tenant::factory())->create();
-
-        $this->actingAs($foreign)
-            ->put("/signups/{$this->signup->id}", ['status' => 'assigned'])
-            ->assertNotFound();
-        $this->actingAs($foreign)->delete("/signups/{$this->signup->id}")->assertNotFound();
-    }
-
     /**
-     * @see ManageSignupsTest::test_cross_tenant_signups_are_invisible
+     * Formerly also test_cross_tenant_signups_are_invisible,
+     * on the organizer's route that step 9.3 removed.
      */
     #[DataProvider('runners')]
     public function test_cross_tenant_signups_are_invisible_on_me(string $who)

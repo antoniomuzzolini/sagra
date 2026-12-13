@@ -11,10 +11,10 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 /**
- * The one way to delete shifts (ADR-002, D23): a single shift from Gestione
- * turni or the organizer's route, or a whole day of an area. Whoever was
- * assigned to a future shift is told; a past shift is history and goes
- * quietly. The signups go with the shift (cascade).
+ * The one way to delete shifts (ADR-002, D23): a single shift or a whole
+ * day of an area, from Gestione turni. Whoever was assigned to a future
+ * shift is told; a past shift is history and goes quietly. The signups go
+ * with the shift (cascade).
  */
 final class CancelShifts
 {

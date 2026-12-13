@@ -195,7 +195,7 @@ class ManageEventsTest extends TestCase
         $this->actingAs($user)->get("/events/{$event->id}")->assertOk();
     }
 
-    public function test_an_organizer_can_add_areas_and_shifts()
+    public function test_an_organizer_can_add_areas()
     {
         $user = $this->organizer();
         $event = Event::factory()->create(['tenant_id' => $user->tenant_id]);
@@ -206,22 +206,15 @@ class ManageEventsTest extends TestCase
 
         $area = $event->areas()->first();
         $this->assertSame('Bar', $area->name);
-
-        $this->actingAs($user)->post("/areas/{$area->id}/shifts", [
-            'date' => '2026-07-04',
-            'start_time' => '18:00',
-            'end_time' => '22:00',
-            'needed_people' => 4,
-        ])->assertSessionHasNoErrors();
-
-        $this->assertSame(1, $area->shifts()->count());
     }
 
     /**
      * The area itself stays the organizer's (POST events/{event}/areas):
-     * only the shift moves to /me.
+     * only the shift moved to /me. Formerly also the shift half of
+     * test_an_organizer_can_add_areas, on the organizer's route that step
+     * 9.3 removed.
      *
-     * @see ManageEventsTest::test_an_organizer_can_add_areas_and_shifts
+     * @see ManageEventsTest::test_an_organizer_can_add_areas
      */
     #[DataProvider('runners')]
     public function test_whoever_runs_the_area_can_add_shifts_on_me(string $who)
@@ -240,29 +233,9 @@ class ManageEventsTest extends TestCase
         $this->assertSame(1, $area->shifts()->count());
     }
 
-    public function test_an_organizer_can_update_a_shift()
-    {
-        $user = $this->organizer();
-        $event = Event::factory()->create(['tenant_id' => $user->tenant_id]);
-        $area = Area::factory()->for($event)->create(['tenant_id' => $user->tenant_id]);
-        $shift = Shift::factory()->for($area)->create(['tenant_id' => $user->tenant_id]);
-
-        $this->actingAs($user)->put("/shifts/{$shift->id}", [
-            'date' => '2026-07-05',
-            'start_time' => '19:00',
-            'end_time' => '23:00',
-            'needed_people' => 6,
-            'notes' => 'Portare i guanti',
-        ])->assertSessionHasNoErrors();
-
-        $shift->refresh();
-        $this->assertSame('2026-07-05 19:00', $shift->starts_at->format('Y-m-d H:i'));
-        $this->assertSame(6, $shift->needed_people);
-        $this->assertSame('Portare i guanti', $shift->notes);
-    }
-
     /**
-     * @see ManageEventsTest::test_an_organizer_can_update_a_shift
+     * Formerly also test_an_organizer_can_update_a_shift,
+     * on the organizer's route that step 9.3 removed.
      */
     #[DataProvider('runners')]
     public function test_whoever_runs_the_area_can_update_a_shift_on_me(string $who)
@@ -286,25 +259,9 @@ class ManageEventsTest extends TestCase
         $this->assertSame('Portare i guanti', $shift->notes);
     }
 
-    public function test_a_shift_past_midnight_rolls_to_the_next_day()
-    {
-        $user = $this->organizer();
-        $event = Event::factory()->create(['tenant_id' => $user->tenant_id]);
-        $area = Area::factory()->for($event)->create(['tenant_id' => $user->tenant_id]);
-
-        $this->actingAs($user)->post("/areas/{$area->id}/shifts", [
-            'date' => '2026-07-04',
-            'start_time' => '20:00',
-            'end_time' => '01:00',
-            'needed_people' => 2,
-        ])->assertSessionHasNoErrors();
-
-        $shift = $area->shifts()->first();
-        $this->assertSame('2026-07-05', $shift->ends_at->toDateString());
-    }
-
     /**
-     * @see ManageEventsTest::test_a_shift_past_midnight_rolls_to_the_next_day
+     * Formerly also test_a_shift_past_midnight_rolls_to_the_next_day,
+     * on the organizer's route that step 9.3 removed.
      */
     #[DataProvider('runners')]
     public function test_a_shift_created_on_me_past_midnight_rolls_to_the_next_day(string $who)
@@ -398,21 +355,17 @@ class ManageEventsTest extends TestCase
     public function test_cross_tenant_event_access_is_a_404()
     {
         $foreignEvent = Event::factory()->create();
-        $foreignArea = Area::factory()->create();
 
         $user = $this->organizer();
 
         $this->actingAs($user)->get("/events/{$foreignEvent->id}")->assertNotFound();
         $this->actingAs($user)->delete("/events/{$foreignEvent->id}")->assertNotFound();
-        $this->actingAs($user)
-            ->post("/areas/{$foreignArea->id}/shifts", [
-                'date' => '2026-07-04', 'start_time' => '18:00', 'end_time' => '22:00', 'needed_people' => 2,
-            ])
-            ->assertNotFound();
     }
 
     /**
-     * The event routes stay the organizer's: only the shift part moves to /me.
+     * The event routes stay the organizer's: only the shift part moved to
+     * /me. Formerly also the shift half of test_cross_tenant_event_access_is_a_404,
+     * on the organizer's route that step 9.3 removed.
      *
      * @see ManageEventsTest::test_cross_tenant_event_access_is_a_404
      */

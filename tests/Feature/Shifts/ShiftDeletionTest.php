@@ -108,20 +108,6 @@ class ShiftDeletionTest extends TestCase
     }
 
     /**
-     * The organizer's own route, while it exists.
-     */
-    public function test_the_organizers_route_tells_who_was_assigned_too()
-    {
-        $shift = $this->staffedShift(now()->addDays(3)->toDateString());
-        $expected = ShiftCancelled::of($shift);
-
-        $this->actingAs($this->runner('organizer', $this->area))->delete("/shifts/{$shift->id}")->assertRedirect();
-
-        $this->assertModelMissing($shift);
-        Notification::assertSentTo($this->assigned, ShiftCancelled::class, $this->sameNotice($expected));
-    }
-
-    /**
      * Only the assigned hear it: not who had only offered, not who deleted
      * a shift they were on themselves.
      */

@@ -62,7 +62,6 @@ class CrossTenantMatrixTest extends TestCase
             'PUT areas/{area}' => ['put', 'areas/{area}', fn (array $t) => ['name' => 'Cucina nuova', 'family' => 'food_service'], 'organizer'],
             'DELETE areas/{area}' => ['delete', 'areas/{area}', $none, 'organizer'],
             'POST areas/{area}/managers' => ['post', 'areas/{area}/managers', fn (array $t) => ['person_id' => $t['candidate']->id], 'organizer'],
-            'POST areas/{area}/shifts' => ['post', 'areas/{area}/shifts', $shift, 'organizer'],
             'DELETE areas/{area}/shifts/day/{day}' => ['delete', 'areas/{area}/shifts/day/{day}', $none, 'organizer'],
             'POST areas/{area}/shifts/replicate-day' => ['post', 'areas/{area}/shifts/replicate-day', fn (array $t) => [
                 'source_date' => $t['day'],
@@ -71,12 +70,6 @@ class CrossTenantMatrixTest extends TestCase
             'POST areas/{area}/sub-areas' => ['post', 'areas/{area}/sub-areas', fn (array $t) => ['name' => 'Friggitoria'], 'organizer'],
             'PUT sub-areas/{subArea}' => ['put', 'sub-areas/{subArea}', fn (array $t) => ['name' => 'Griglia e forno'], 'organizer'],
             'DELETE sub-areas/{subArea}' => ['delete', 'sub-areas/{subArea}', $none, 'organizer'],
-
-            // Shifts and signups, organizer side.
-            'PUT shifts/{shift}' => ['put', 'shifts/{shift}', $shift, 'organizer'],
-            'DELETE shifts/{shift}' => ['delete', 'shifts/{shift}', $none, 'organizer'],
-            'PUT signups/{pending}' => ['put', 'signups/{pending}', fn (array $t) => ['status' => 'assigned'], 'organizer'],
-            'DELETE signups/{signup}' => ['delete', 'signups/{signup}', $none, 'organizer'],
 
             // People and roles (organizer).
             'PUT people/{candidate}' => ['put', 'people/{candidate}', fn (array $t) => [
@@ -156,7 +149,7 @@ class CrossTenantMatrixTest extends TestCase
             $routes->map($normalize)->values()->all(),
             array_map($normalize, $covered),
         );
-        $this->assertCount(49, $covered);
+        $this->assertCount(44, $covered);
     }
 
     public function test_the_snapshot_holds_every_kind_of_record_and_sees_a_change()
@@ -234,8 +227,6 @@ class CrossTenantMatrixTest extends TestCase
         return [
             'POST areas/{area}/managers, person_id' => ['post', 'areas/{area}/managers', fn (array $own, array $other) => ['person_id' => $other['candidate']->id], 'organizer', 404],
             'POST me/shifts/{shift}/assign, person_id' => ['post', 'me/shifts/{shift}/assign', fn (array $own, array $other) => ['person_id' => $other['candidate']->id], 'manager', 404],
-            'POST areas/{area}/shifts, sub_area_id' => ['post', 'areas/{area}/shifts', $shift, 'organizer', 'sub_area_id'],
-            'PUT shifts/{shift}, sub_area_id' => ['put', 'shifts/{shift}', $shift, 'organizer', 'sub_area_id'],
             'POST me/areas/{area}/shifts, sub_area_id' => ['post', 'me/areas/{area}/shifts', $shift, 'manager', 'sub_area_id'],
             'PUT me/shifts/{shift}, sub_area_id' => ['put', 'me/shifts/{shift}', $shift, 'manager', 'sub_area_id'],
             'POST products, area_id' => ['post', 'products', fn (array $own, array $other) => ['name' => 'Birra', 'price' => 3, 'area_id' => $other['area']->id], 'organizer', 'area_id'],

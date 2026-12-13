@@ -59,10 +59,6 @@ class AccessIsDecidedByPoliciesTest extends TestCase
         'app/Http/Controllers/Controller.php' => ['function authorizeTenant()' => 1],
         'app/Http/Controllers/EventController.php' => ['->authorizeTenant()' => 5],
         'app/Http/Controllers/PersonController.php' => ['->authorizeTenant()' => 4],
-        // The organizer's second route to the shifts and signups: removed
-        // with the end of the double path (step 9.3, next commit).
-        'app/Http/Controllers/ShiftController.php' => ['->authorizeTenant()' => 3],
-        'app/Http/Controllers/SignupController.php' => ['->authorizeTenant()' => 2],
         // "Your areas" on /me lists the areas you run: no one is let in or
         // kept out by it.
         'app/Http/Controllers/Volunteer/HomeController.php' => ['->managedAreaIds()' => 1],

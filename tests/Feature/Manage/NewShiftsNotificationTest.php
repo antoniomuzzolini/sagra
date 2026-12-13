@@ -18,9 +18,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * Every test runs on the three ways to open a shift: the organizer route,
- * which step 9.3 removes (that row goes with it), and the /me route, as the
- * organizer and as the area manager (roadmap step 0.5).
+ * Every test runs on the /me route, as the organizer and as the area
+ * manager (roadmap step 0.5). The organizer's own route, a third row,
+ * went with step 9.3.
  */
 class NewShiftsNotificationTest extends TestCase
 {
@@ -65,7 +65,6 @@ class NewShiftsNotificationTest extends TestCase
     public static function entries(): array
     {
         return [
-            'organizer route' => ['organizer', 'areas/{area}/shifts'],
             '/me, organizer' => ['organizer', 'me/areas/{area}/shifts'],
             '/me, area manager' => ['manager', 'me/areas/{area}/shifts'],
         ];

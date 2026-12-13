@@ -4,8 +4,6 @@ use App\Http\Controllers\AreaController;
 use App\Http\Controllers\AreaManagerController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\PersonController;
-use App\Http\Controllers\ShiftController;
-use App\Http\Controllers\SignupController;
 use App\Http\Controllers\SubAreaController;
 use Illuminate\Support\Facades\Route;
 
@@ -31,13 +29,6 @@ Route::middleware(['auth', 'verified', 'organizer'])->group(function () {
     Route::post('areas/{area}/sub-areas', [SubAreaController::class, 'store'])->name('sub-areas.store');
     Route::put('sub-areas/{subArea}', [SubAreaController::class, 'update'])->name('sub-areas.update');
     Route::delete('sub-areas/{subArea}', [SubAreaController::class, 'destroy'])->name('sub-areas.destroy');
-
-    Route::post('areas/{area}/shifts', [ShiftController::class, 'store'])->name('shifts.store');
-    Route::put('shifts/{shift}', [ShiftController::class, 'update'])->name('shifts.update');
-    Route::delete('shifts/{shift}', [ShiftController::class, 'destroy'])->name('shifts.destroy');
-
-    Route::put('signups/{signup}', [SignupController::class, 'update'])->name('signups.update');
-    Route::delete('signups/{signup}', [SignupController::class, 'destroy'])->name('signups.destroy');
 
     Route::post('areas/{area}/managers', [AreaManagerController::class, 'store'])->name('areas.managers.store');
     Route::delete('person-roles/{personRole}', [AreaManagerController::class, 'destroy'])->name('person-roles.destroy');

@@ -99,19 +99,9 @@ class OrganizationSettingsTest extends TestCase
         return [$organizer, $shift, $areaVolunteer];
     }
 
-    public function test_freeing_a_seat_notifies_the_areas_volunteers()
-    {
-        Notification::fake();
-        [$organizer, $shift, $areaVolunteer] = $this->coveredShiftWithAreaVolunteer();
-        $signup = $shift->signups()->first();
-
-        $this->actingAs($organizer)->delete("/signups/{$signup->id}")->assertRedirect();
-
-        Notification::assertSentTo($areaVolunteer, SeatFreed::class);
-    }
-
     /**
-     * @see OrganizationSettingsTest::test_freeing_a_seat_notifies_the_areas_volunteers
+     * Formerly also test_freeing_a_seat_notifies_the_areas_volunteers,
+     * on the organizer's route that step 9.3 removed.
      */
     #[DataProvider('runners')]
     public function test_freeing_a_seat_on_me_notifies_the_areas_volunteers(string $who)
@@ -125,20 +115,9 @@ class OrganizationSettingsTest extends TestCase
         Notification::assertSentTo($areaVolunteer, SeatFreed::class);
     }
 
-    public function test_the_seat_freed_broadcast_can_be_turned_off()
-    {
-        Notification::fake();
-        [$organizer, $shift] = $this->coveredShiftWithAreaVolunteer();
-        $organizer->tenant->update(['settings' => ['notify_seat_freed' => false]]);
-        $signup = $shift->signups()->first();
-
-        $this->actingAs($organizer)->delete("/signups/{$signup->id}");
-
-        Notification::assertNothingSent();
-    }
-
     /**
-     * @see OrganizationSettingsTest::test_the_seat_freed_broadcast_can_be_turned_off
+     * Formerly also test_the_seat_freed_broadcast_can_be_turned_off,
+     * on the organizer's route that step 9.3 removed.
      */
     #[DataProvider('runners')]
     public function test_the_seat_freed_broadcast_can_be_turned_off_on_me(string $who)

@@ -9,8 +9,8 @@ use App\Models\PersonRole;
 /**
  * The two people who run an area on the /me routes (roadmap step 0.5): the
  * organizer of its association and an area manager of that area. The
- * duplicates of the tests on the organizer routes that step 9.3 removes run
- * once for each.
+ * tests that took over from those on the organizer's routes (removed in
+ * step 9.3) run once for each.
  */
 trait RunsTheArea
 {
