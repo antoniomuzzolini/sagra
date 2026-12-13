@@ -212,6 +212,24 @@ class ManageAreaManagersTest extends TestCase
         $this->assertSame(0, PersonRole::count());
     }
 
+    /**
+     * The area decides, not only the person: an organizer can't put one of
+     * their own people in charge of another association's area. Asked by
+     * the mutations of step 9.3: the cross-tenant matrix sends the other
+     * association's person, who isn't found anyway.
+     */
+    public function test_an_area_of_another_tenant_takes_no_manager()
+    {
+        $foreignUser = Person::factory()->organizer()->for(Tenant::factory())->create();
+        $theirPerson = Person::factory()->create(['tenant_id' => $foreignUser->tenant_id, 'email' => 'luigi@example.com']);
+
+        $this->actingAs($foreignUser)
+            ->post("/areas/{$this->area->id}/managers", ['person_id' => $theirPerson->id])
+            ->assertNotFound();
+
+        $this->assertSame(0, PersonRole::count());
+    }
+
     public function test_an_organizer_can_remove_an_area_manager()
     {
         $role = PersonRole::factory()->for($this->person)->create([

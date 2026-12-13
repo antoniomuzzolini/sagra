@@ -179,6 +179,22 @@ class DayOperationsTest extends TestCase
         $this->assertSame($before, $this->shifts());
     }
 
+    /**
+     * A day with no shifts is still the area's: whoever doesn't run it
+     * learns nothing, not even that the day is empty. Asked by the
+     * mutations of step 9.3: CancelShifts checks each shift, and an empty
+     * day has none.
+     */
+    #[DataProvider('outsiders')]
+    public function test_an_empty_day_of_an_area_you_dont_run_is_not_found_either(string $who)
+    {
+        $before = $this->shifts();
+
+        $this->deleteDay($who, $this->cucina, self::NEXT_WEEK)->assertNotFound();
+
+        $this->assertSame($before, $this->shifts());
+    }
+
     public function test_a_day_that_is_not_a_date_is_not_found()
     {
         $before = $this->shifts();
