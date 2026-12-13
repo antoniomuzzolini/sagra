@@ -42,11 +42,15 @@ Route::middleware('auth')->group(function () {
     Route::post('me/push-subscriptions', [PushSubscriptionController::class, 'store'])->name('volunteer.push.store');
     Route::delete('me/push-subscriptions', [PushSubscriptionController::class, 'destroy'])->name('volunteer.push.destroy');
 
-    // Area managers run their own area (D18); the controllers scope every
-    // action to the areas the person manages, so one guard is enough (D19).
+    // Whoever runs an area runs its shifts (D18, D20); the Policies check
+    // the area of each record, so one guard is enough (D19, step 9.3).
     Route::post('me/people', [ManagerPeopleController::class, 'store'])->name('volunteer.people.store');
     Route::post('me/areas/{area}/shifts', [ManagerShiftController::class, 'store'])->name('volunteer.shifts.store');
     Route::put('me/shifts/{shift}', [ManagerShiftController::class, 'update'])->name('volunteer.shifts.update');
     Route::delete('me/shifts/{shift}', [ManagerShiftController::class, 'destroy'])->name('volunteer.shifts.destroy');
     Route::post('me/shifts/{shift}/assign', [SignupController::class, 'assign'])->name('volunteer.signups.assign');
+    // Whole-day operations from Gestione turni: their URLs and names are
+    // older than the /me prefix, and stay (step 9.3).
+    Route::post('areas/{area}/shifts/replicate-day', [ManagerShiftController::class, 'replicateDay'])->name('shifts.replicate-day');
+    Route::delete('areas/{area}/shifts/day/{date}', [ManagerShiftController::class, 'destroyDay'])->name('shifts.destroy-day');
 });

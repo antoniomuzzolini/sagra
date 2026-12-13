@@ -6,9 +6,9 @@ use App\Enums\SignupStatus;
 use App\Models\Person;
 use App\Models\Shift;
 use App\Notifications\ShiftCancelled;
-use App\Support\Access;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * The one way to delete shifts (ADR-002, D23): a single shift from Gestione
@@ -21,19 +21,17 @@ final class CancelShifts
     /**
      * @param  iterable<Shift>  $shifts
      *
-     * @throws AuthorizationException when $actor doesn't run one of the areas
+     * @throws AuthorizationException when $actor doesn't run one of the areas (a 404)
      */
     public function __invoke(Person $actor, iterable $shifts): void
     {
-        // Entry check (D23): the actor runs the area of every shift.
-        // managesArea() keeps an organizer to their own association; the
-        // actor's areas are read once for the whole day.
-        $access = Access::forPerson($actor);
+        // Entry check (D23): the actor runs the area of every shift
+        // (ShiftPolicy). In a request the Policy asks the request's Access,
+        // so the actor's areas are read once for the whole day.
+        $gate = Gate::forUser($actor);
 
         foreach ($shifts as $shift) {
-            if (! $access->managesArea($shift->area_id)) {
-                throw new AuthorizationException;
-            }
+            $gate->authorize('delete', $shift);
         }
 
         $notices = DB::transaction(function () use ($actor, $shifts) {

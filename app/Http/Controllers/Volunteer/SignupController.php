@@ -10,10 +10,10 @@ use App\Models\ShiftSignup;
 use App\Notifications\AssignmentConfirmed;
 use App\Notifications\AvailabilityReceived;
 use App\Notifications\SubstitutionRequested;
-use App\Support\Access;
 use App\Support\SeatFreedNotifier;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Validation\Rule;
 
@@ -27,13 +27,12 @@ class SignupController extends Controller
      * their "ci sono" is confirmed on the spot — they're the one who would
      * confirm it anyway, so it needs no further moderation.
      */
-    public function store(Request $request, Shift $shift, Access $access): RedirectResponse
+    public function store(Request $request, Shift $shift): RedirectResponse
     {
+        Gate::authorize('signUp', $shift);
+
         $person = $request->user();
-
-        abort_unless($shift->tenant_id === $person->tenant_id, 404);
-
-        $confirmed = $access->managesArea($shift->area_id);
+        $confirmed = $person->can('assign', $shift);
         $status = $confirmed ? SignupStatus::Assigned : SignupStatus::Available;
 
         $signup = $person->signups()->firstOrCreate(
@@ -75,9 +74,9 @@ class SignupController extends Controller
      */
     public function destroy(Request $request, Shift $shift): RedirectResponse
     {
-        $person = $request->user();
+        Gate::authorize('signUp', $shift);
 
-        abort_unless($shift->tenant_id === $person->tenant_id, 404);
+        $person = $request->user();
 
         $person->signups()
             ->where('shift_id', $shift->id)
@@ -92,9 +91,9 @@ class SignupController extends Controller
      */
     public function requestSubstitution(Request $request, Shift $shift): RedirectResponse
     {
-        $person = $request->user();
+        Gate::authorize('signUp', $shift);
 
-        abort_unless($shift->tenant_id === $person->tenant_id, 404);
+        $person = $request->user();
 
         $updated = $person->signups()
             ->where('shift_id', $shift->id)
@@ -114,9 +113,9 @@ class SignupController extends Controller
 
     public function cancelSubstitution(Request $request, Shift $shift): RedirectResponse
     {
-        $person = $request->user();
+        Gate::authorize('signUp', $shift);
 
-        abort_unless($shift->tenant_id === $person->tenant_id, 404);
+        $person = $request->user();
 
         $person->signups()
             ->where('shift_id', $shift->id)
@@ -131,7 +130,9 @@ class SignupController extends Controller
      */
     public function moderate(Request $request, ShiftSignup $signup): RedirectResponse
     {
-        $person = $this->authorizeManager($request, $signup);
+        Gate::authorize('update', $signup);
+
+        $person = $request->user();
 
         $data = $request->validate([
             'status' => ['required', Rule::enum(SignupStatus::class)],
@@ -163,7 +164,9 @@ class SignupController extends Controller
 
     public function remove(Request $request, ShiftSignup $signup): RedirectResponse
     {
-        $person = $this->authorizeManager($request, $signup);
+        Gate::authorize('delete', $signup);
+
+        $person = $request->user();
 
         $freedSeat = $signup->status === SignupStatus::Assigned;
         $shift = $signup->shift;
@@ -181,15 +184,11 @@ class SignupController extends Controller
      * An area manager puts a person straight onto a shift of their
      * area ("ti metto io"): the everyday workflow at a sagra.
      */
-    public function assign(Request $request, Shift $shift, Access $access): RedirectResponse
+    public function assign(Request $request, Shift $shift): RedirectResponse
     {
-        $manager = $request->user();
+        Gate::authorize('assign', $shift);
 
-        abort_unless(
-            $shift->tenant_id === $manager->tenant_id
-                && $access->managesArea($shift->area_id),
-            404,
-        );
+        $manager = $request->user();
 
         $data = $request->validate([
             'person_id' => ['required_without:name', 'integer'],
@@ -228,18 +227,5 @@ class SignupController extends Controller
         }
 
         return back();
-    }
-
-    private function authorizeManager(Request $request, ShiftSignup $signup): Person
-    {
-        $person = $request->user();
-
-        abort_unless(
-            $signup->tenant_id === $person->tenant_id
-                && Access::of($request)->managesArea($signup->shift->area_id),
-            404,
-        );
-
-        return $person;
     }
 }

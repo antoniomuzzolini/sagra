@@ -42,10 +42,3 @@ Route::middleware(['auth', 'verified', 'organizer'])->group(function () {
     Route::post('areas/{area}/managers', [AreaManagerController::class, 'store'])->name('areas.managers.store');
     Route::delete('person-roles/{personRole}', [AreaManagerController::class, 'destroy'])->name('person-roles.destroy');
 });
-
-// Whole-day operations from Gestione turni (D20): open to whoever runs the
-// area — the controller authorizes per area (organizer runs them all).
-Route::middleware('auth')->group(function () {
-    Route::post('areas/{area}/shifts/replicate-day', [ShiftController::class, 'replicateDay'])->name('shifts.replicate-day');
-    Route::delete('areas/{area}/shifts/day/{date}', [ShiftController::class, 'destroyDay'])->name('shifts.destroy-day');
-});

@@ -2,36 +2,45 @@
 
 namespace Tests\Feature\Architecture;
 
+use App\Models\Area;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
+use App\Models\Shift;
+use App\Models\ShiftSignup;
 use App\Models\Supplier;
 use App\Models\Supply;
 use App\Models\SupplyAttachment;
 use App\Models\Till;
+use App\Policies\AreaPolicy;
 use App\Policies\OrderItemPolicy;
 use App\Policies\OrderPolicy;
 use App\Policies\ProductPolicy;
+use App\Policies\ShiftPolicy;
+use App\Policies\ShiftSignupPolicy;
 use App\Policies\SupplierPolicy;
 use App\Policies\SupplyAttachmentPolicy;
 use App\Policies\SupplyPolicy;
 use App\Policies\TillPolicy;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use PhpToken;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
 use ReflectionClass;
 use Tests\TestCase;
 
 /**
- * Who may act on a module's records is its Policies' (ADR-005, step 9.2):
- * each module registers them for its records, and its controllers and
- * Actions ask the Gate rather than check the association, the area or the
- * roles themselves.
+ * Who may act on a record is its Policy's (ADR-005): the core registers
+ * the Policies of its records (step 9.3), each module those of its own
+ * (step 9.2), and the controllers and Actions ask the Gate rather than
+ * check the association, the area or the roles themselves.
  *
  * The scan reads PHP tokens, so comments and strings don't count.
  *
- * @see docs/review/03-roadmap.md step 9.2
+ * @see docs/review/03-roadmap.md steps 9.2 and 9.3
  */
-class ModulesAskTheirPoliciesTest extends TestCase
+class AccessIsDecidedByPoliciesTest extends TestCase
 {
     /**
      * The checks a Policy makes: the association (Controller), the area
@@ -39,12 +48,35 @@ class ModulesAskTheirPoliciesTest extends TestCase
      */
     private const OWN_CHECKS = ['authorizeTenant', 'managesArea', 'managedAreaIds', 'hasRoleIn', 'roles'];
 
-    public function test_each_record_of_a_module_has_its_policy()
+    /**
+     * The checks still made outside a Policy: how many of each, by file.
+     * The list only shrinks: a Policy that takes one over removes it here.
+     */
+    private const KNOWN = [
+        // The organizer's pages of an edition and of the people: their
+        // Policies are not in steps 9.2–9.3.
+        'app/Http/Controllers/AreaController.php' => ['->authorizeTenant()' => 1],
+        'app/Http/Controllers/Controller.php' => ['function authorizeTenant()' => 1],
+        'app/Http/Controllers/EventController.php' => ['->authorizeTenant()' => 5],
+        'app/Http/Controllers/PersonController.php' => ['->authorizeTenant()' => 4],
+        // The organizer's second route to the shifts and signups: removed
+        // with the end of the double path (step 9.3, next commit).
+        'app/Http/Controllers/ShiftController.php' => ['->authorizeTenant()' => 3],
+        'app/Http/Controllers/SignupController.php' => ['->authorizeTenant()' => 2],
+        // "Your areas" on /me lists the areas you run: no one is let in or
+        // kept out by it.
+        'app/Http/Controllers/Volunteer/HomeController.php' => ['->managedAreaIds()' => 1],
+    ];
+
+    public function test_each_record_has_its_policy()
     {
         $this->assertSame([
+            Area::class => AreaPolicy::class,
             Order::class => OrderPolicy::class,
             OrderItem::class => OrderItemPolicy::class,
             Product::class => ProductPolicy::class,
+            Shift::class => ShiftPolicy::class,
+            ShiftSignup::class => ShiftSignupPolicy::class,
             Supplier::class => SupplierPolicy::class,
             Supply::class => SupplyPolicy::class,
             SupplyAttachment::class => SupplyAttachmentPolicy::class,
@@ -55,7 +87,7 @@ class ModulesAskTheirPoliciesTest extends TestCase
     public function test_a_policy_is_of_the_module_of_its_record_and_every_policy_is_registered()
     {
         foreach (Gate::policies() as $model => $policy) {
-            $this->assertNotNull($this->moduleOf($model), "{$model} is in no module.");
+            // null for both: a record of the core has its Policy in the core.
             $this->assertSame($this->moduleOf($model), $this->moduleOf($policy), "{$policy} is not in the module of {$model}.");
         }
 
@@ -67,15 +99,28 @@ class ModulesAskTheirPoliciesTest extends TestCase
         $this->assertSame($policies, collect(Gate::policies())->values()->sort()->values()->all());
     }
 
-    public function test_module_controllers_and_actions_leave_the_checks_to_the_policies()
+    public function test_controllers_and_actions_leave_the_checks_to_the_policies()
     {
-        $files = collect(Modules::VERTICAL)->flatten()
-            ->filter(fn (string $class) => str_starts_with($class, 'App\\Http\\Controllers\\') || str_starts_with($class, 'App\\Actions\\'))
-            ->map(fn (string $class) => (new ReflectionClass($class))->getFileName())
-            ->values();
+        $files = $this->controllersAndActions();
 
-        $this->assertGreaterThan(5, $files->count());
-        $this->assertSame([], $files->flatMap(fn (string $file) => $this->violations($file))->all());
+        $modules = collect(Modules::VERTICAL)->flatten()
+            ->filter(fn (string $class) => str_starts_with($class, 'App\\Http\\Controllers\\') || str_starts_with($class, 'App\\Actions\\'))
+            ->map(fn (string $class) => (new ReflectionClass($class))->getFileName());
+        $this->assertGreaterThan(5, $modules->count());
+        $this->assertSame([], $modules->diff($files)->values()->all(), 'The scan misses a module class.');
+
+        $found = $files
+            ->mapWithKeys(fn (string $file) => [
+                str_replace(base_path().'/', '', $file) => array_count_values(array_map(
+                    fn (string $violation) => explode(' ', $violation, 2)[1],
+                    $this->violations($file),
+                )),
+            ])
+            ->filter()
+            ->sortKeys()
+            ->all();
+
+        $this->assertSame(self::KNOWN, $found);
     }
 
     public function test_the_scan_finds_each_check_of_its_own()
@@ -106,6 +151,18 @@ class ModulesAskTheirPoliciesTest extends TestCase
         } finally {
             unlink($file);
         }
+    }
+
+    /**
+     * @return Collection<int, string> the files of every controller and Action
+     */
+    private function controllersAndActions(): Collection
+    {
+        return collect([app_path('Http/Controllers'), app_path('Actions')])
+            ->flatMap(fn (string $dir) => iterator_to_array(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir))))
+            ->map(fn ($file) => (string) $file)
+            ->filter(fn (string $file) => str_ends_with($file, '.php'))
+            ->sort()->values();
     }
 
     /**

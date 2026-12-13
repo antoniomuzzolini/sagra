@@ -9,6 +9,7 @@ use App\Models\Event;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 class AreaController extends Controller
@@ -36,16 +37,16 @@ class AreaController extends Controller
      */
     public function update(Request $request, Area $area): RedirectResponse
     {
-        $this->authorizeTenant($request, $area);
+        Gate::authorize('update', $area);
 
         $area->update($this->validateArea($request));
 
         return back();
     }
 
-    public function destroy(Request $request, Area $area): RedirectResponse
+    public function destroy(Area $area): RedirectResponse
     {
-        $this->authorizeTenant($request, $area);
+        Gate::authorize('delete', $area);
 
         $area->delete();
 

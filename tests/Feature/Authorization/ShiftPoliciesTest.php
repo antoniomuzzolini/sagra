@@ -1,0 +1,169 @@
+<?php
+
+namespace Tests\Feature\Authorization;
+
+use App\Models\Person;
+use Illuminate\Auth\Access\Response;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+/**
+ * The Policies of the core's records (ADR-005, step 9.3): the areas, their
+ * shifts and the signups. Gestione turni and the signups' moderation are
+ * the area's, the area's setup (its name, sub-areas, managers) the
+ * organizer's, signing up to a shift anyone's of the association.
+ *
+ * The HTTP outcomes are AccessMatrixTest's and CrossTenantMatrixTest's,
+ * which the Policies leave as they were. An outcome is `allow`, 403
+ * (forbidden) or 404 (not found: another association's record, or a
+ * record of an area the actor doesn't run).
+ *
+ * @see docs/review/03-roadmap.md step 9.3
+ */
+class ShiftPoliciesTest extends TestCase
+{
+    use AccessFixture, RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->setUpAccessFixture();
+    }
+
+    /**
+     * Each row: the actor, the ability, the record of AccessFixture, the
+     * outcome.
+     *
+     * @return array<string, array{string, string, string, int|string}>
+     */
+    public static function decisions(): array
+    {
+        $rows = [
+            // Gestione turni of an area: its managers' and the organizer's.
+            ['cucina', 'manageShifts', 'cucina.area', 'allow'],
+            ['bar', 'manageShifts', 'cucina.area', 404],
+            ['volunteer', 'manageShifts', 'cucina.area', 404],
+            ['organizer', 'manageShifts', 'bar.area', 'allow'],
+            ['stranger', 'manageShifts', 'cucina.area', 404],
+            // The role still lasts past its edition: step 9.4 ends it.
+            ['ex', 'manageShifts', 'past.area', 'allow'],
+            ['ex', 'manageShifts', 'cucina.area', 404],
+            // The area itself (name, sub-areas, managers): the organizer's.
+            ['organizer', 'update', 'cucina.area', 'allow'],
+            ['organizer', 'delete', 'cucina.area', 'allow'],
+            ['cucina', 'update', 'cucina.area', 403],
+            ['cucina', 'delete', 'cucina.area', 403],
+            ['volunteer', 'update', 'cucina.area', 403],
+            ['stranger', 'update', 'cucina.area', 404],
+            ['stranger', 'delete', 'cucina.area', 404],
+            // A shift: its area's.
+            ['cucina', 'update', 'cucina.shift', 'allow'],
+            ['cucina', 'delete', 'cucina.shift', 'allow'],
+            ['cucina', 'assign', 'cucina.shift', 'allow'],
+            ['bar', 'update', 'cucina.shift', 404],
+            ['bar', 'delete', 'cucina.shift', 404],
+            ['bar', 'assign', 'cucina.shift', 404],
+            ['volunteer', 'assign', 'cucina.shift', 404],
+            ['organizer', 'delete', 'bar.shift', 'allow'],
+            ['organizer', 'assign', 'bar.shift', 'allow'],
+            ['ex', 'update', 'past.shift', 'allow'],
+            ['ex', 'update', 'cucina.shift', 404],
+            ['stranger', 'update', 'cucina.shift', 404],
+            ['stranger', 'assign', 'cucina.shift', 404],
+            // Signing up: anyone of the association, to any area's shift.
+            ['volunteer', 'signUp', 'cucina.shift', 'allow'],
+            ['volunteer', 'signUp', 'bar.shift', 'allow'],
+            ['bar', 'signUp', 'cucina.shift', 'allow'],
+            ['ex', 'signUp', 'cucina.shift', 'allow'],
+            ['stranger', 'signUp', 'cucina.shift', 404],
+            // A signup: the area of its shift.
+            ['cucina', 'update', 'cucina.pending', 'allow'],
+            ['cucina', 'delete', 'cucina.signup', 'allow'],
+            ['bar', 'update', 'cucina.pending', 404],
+            ['bar', 'delete', 'cucina.signup', 404],
+            ['volunteer', 'update', 'cucina.pending', 404],
+            ['volunteer', 'delete', 'cucina.signup', 404],
+            ['organizer', 'update', 'bar.pending', 'allow'],
+            ['ex', 'delete', 'past.signup', 'allow'],
+            ['stranger', 'update', 'cucina.pending', 404],
+            ['stranger', 'delete', 'cucina.signup', 404],
+        ];
+
+        $named = [];
+        foreach ($rows as $row) {
+            $named["{$row[0]} {$row[1]} {$row[2]}"] = $row;
+        }
+
+        return $named;
+    }
+
+    /**
+     * Asked in the organizer's request: the other actors' answers are their
+     * own all the same (Access::forActor).
+     */
+    #[DataProvider('decisions')]
+    public function test_the_policies_decide(string $actor, string $ability, string $record, int|string $outcome)
+    {
+        $this->inRequestOf($this->actors['organizer']);
+
+        $response = Gate::forUser($this->actors[$actor])->inspect($ability, data_get($this->sets, $record));
+
+        $this->assertSame($outcome, $this->outcome($response));
+    }
+
+    /**
+     * The Policies ask the request's Access when the actor is the one
+     * asking: what it read for the page, it doesn't read again.
+     */
+    public function test_in_a_request_the_policies_read_nothing_more()
+    {
+        foreach (['cucina', 'organizer', 'volunteer'] as $actor) {
+            $person = $this->actors[$actor];
+            $this->inRequestOf($person);
+            $set = $this->sets['cucina'];
+            $set['pending']->load('shift');
+            $set['signup']->load('shift');
+
+            $ask = fn () => [
+                $person->can('manageShifts', $set['area']),
+                $person->can('update', $set['area']),
+                $person->can('update', $set['shift']),
+                $person->can('assign', $set['shift']),
+                $person->can('signUp', $set['shift']),
+                $person->can('update', $set['pending']),
+                $person->can('delete', $set['signup']),
+            ];
+            $first = $ask();
+
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->assertSame($first, $ask());
+            DB::disableQueryLog();
+
+            $this->assertSame([], DB::getQueryLog(), "{$actor}: a Policy read again.");
+        }
+    }
+
+    /**
+     * A request of $person, logged in: binding it gives it the guard's user
+     * (AuthServiceProvider), as in the app.
+     */
+    private function inRequestOf(Person $person): void
+    {
+        $this->actingAs($person);
+        $request = Request::create('/');
+        $request->setLaravelSession($this->app['session']->driver());
+        $this->app->instance('request', $request);
+        $this->assertSame($person, $request->user());
+    }
+
+    private function outcome(Response $response): int|string
+    {
+        return $response->allowed() ? 'allow' : ($response->status() ?? 403);
+    }
+}

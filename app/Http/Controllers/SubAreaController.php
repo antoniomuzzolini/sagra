@@ -6,6 +6,7 @@ use App\Models\Area;
 use App\Models\SubArea;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * Sub-reparti of an area (D21). Defined by the organizer alongside the
@@ -15,7 +16,7 @@ class SubAreaController extends Controller
 {
     public function store(Request $request, Area $area): RedirectResponse
     {
-        $this->authorizeTenant($request, $area);
+        Gate::authorize('update', $area);
 
         $area->subAreas()->create([
             'tenant_id' => $area->tenant_id,
@@ -27,16 +28,16 @@ class SubAreaController extends Controller
 
     public function update(Request $request, SubArea $subArea): RedirectResponse
     {
-        $this->authorizeTenant($request, $subArea);
+        Gate::authorize('update', $subArea->area);
 
         $subArea->update($this->validated($request));
 
         return back();
     }
 
-    public function destroy(Request $request, SubArea $subArea): RedirectResponse
+    public function destroy(SubArea $subArea): RedirectResponse
     {
-        $this->authorizeTenant($request, $subArea);
+        Gate::authorize('update', $subArea->area);
 
         // Shifts fall back to area-level (sub_area_id → null) by the FK.
         $subArea->delete();

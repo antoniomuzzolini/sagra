@@ -10,6 +10,7 @@ use App\Models\PersonRole;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 class AreaManagerController extends Controller
@@ -22,7 +23,7 @@ class AreaManagerController extends Controller
      */
     public function store(Request $request, Area $area, InviteToAccount $invite): RedirectResponse
     {
-        $this->authorizeTenant($request, $area);
+        Gate::authorize('update', $area);
 
         $data = $request->validate([
             'person_id' => ['required_without:name', 'integer'],
@@ -96,9 +97,10 @@ class AreaManagerController extends Controller
         ]);
     }
 
-    public function destroy(Request $request, PersonRole $personRole): RedirectResponse
+    public function destroy(PersonRole $personRole): RedirectResponse
     {
-        $this->authorizeTenant($request, $personRole);
+        // An area manager always has an area (PersonRole::booted()).
+        Gate::authorize('update', $personRole->area);
 
         $personRole->delete();
 
