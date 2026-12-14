@@ -8427,6 +8427,9 @@ Dipende da: 9.1, 0.5, 0.2, 1.2, 1.7 · Stima: 1,5 giorni
     del 2026 elencati sopra. Prima le 21 scritture passavano.
 - **Le suite:** SQLite e PostgreSQL 1741 test, concorrenza 13, frontend
   205. Pint, ESLint e Prettier puliti.
+- **In CI**, sul commit `0cfb125` (annotato dal 10.1, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1741 test e i 13 di
+  concorrenza; `:0cfb125…` è su GHCR.
 
 *Completato quando*
 - **La tabella del piano**, riga per riga, con l'ex responsabile sulla sua
@@ -8457,7 +8460,7 @@ Dipende da: 9.1, 0.5, 0.2, 1.2, 1.7 · Stima: 1,5 giorni
   - `ManagedAreasTest::test_roles_in_two_editions_add_up`;
   - `AccessMatrixTest::test_the_edition_of_the_record_decides_not_the_selected_one`;
   - il giro nel browser.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):**
   - **Il 9.3 e il 9.4 vanno in produzione insieme** (§8, «tutto o
     niente»): entro il 15 aprile, oppure da ottobre 2027. Non ci sono
@@ -8536,7 +8539,189 @@ Dipende da: 9.1, 0.2, 6, 5.1 · Stima complessiva: 4 giorni
 - un test che serializza e deserializza ogni notifica con il contesto
   azzerato.
 
-**10.1 — TenantContext** · Stima: 1,5 giorni
+*(Scritti con il 10.1, prima del suo cambio: vedi il suo Esito.)*
+
+**10.1 — TenantContext ✔ fatto (14/12/2026)** · Stima: 1,5 giorni
+
+**Esito.**
+- **`TenantContext` dice per quale associazione lavorano la richiesta o il
+  job.** Nessuno lo legge ancora: lo leggeranno gli scope del 10.2 e del
+  10.3. Il comportamento non cambia.
+- **Nella richiesta** viene dalla persona che la guardia risolve:
+  - dalla sessione, con l'evento `Authenticated`;
+  - dal solo cookie remember, con `Login`: in quel caso la guardia non
+    emette `Authenticated`;
+  - il middleware `auth` gira prima del binding delle rotte, quindi il
+    contesto c'è già quando la rotta carica i suoi record;
+  - un ospite non ne ha, il logout lo toglie, il cambio di persona con il
+    link magico lo sposta sull'associazione della nuova persona.
+- **Nel job** il payload porta `fieste:tenant`, con l'associazione e il
+  bypass di chi l'ha messo in coda.
+  - Il worker lo reimposta a `JobProcessing`, prima di deserializzare i
+    modelli del job.
+  - Un job messo in coda prima del deploy non ha la chiave e parte senza
+    contesto, anche se il job prima ne aveva uno.
+- **Ogni richiesta e ogni job parte vuoto.** `TenantContext` è un'istanza
+  scoped: il worker demone la azzera prima di ogni job, e con `--once`
+  ogni processo parte da zero.
+- **`bypass(fn)`** segna i percorsi che servono ogni associazione per
+  scelta.
+  - Dopo, lo stato di prima torna, anche se `fn` lancia un'eccezione e
+    anche annidato.
+  - I job messi in coda dentro `bypass` girano in bypass anche nel worker.
+- **Test:**
+  - 67 casi scritti prima del cambio, verdi prima e dopo;
+  - 12 nuovi, rossi sul codice di prima;
+  - le suite: SQLite e PostgreSQL 1818, concorrenza 15, frontend 205.
+
+*Prima del cambio* (commit `769e768`, verdi sul codice di prima)
+- **`TenantIdOnCreateTest`** (55):
+  - 12 creazioni, 9 da autenticato e 3 da ospite (invito, recupero
+    dell'accesso, password dimenticata): ogni riga nuova ha il `tenant_id`
+    dell'associazione di chi la crea;
+  - le 41 scritture su un record della matrice cross-tenant: le righe
+    toccate restano nell'associazione del record;
+  - la registrazione: la nuova associazione possiede la persona e l'invito
+    che scrive;
+  - un test confronta l'elenco con il router. Ogni scrittura senza id è un
+    caso, oppure sta tra le 24 che non aggiungono righe di
+    un'associazione, ognuna con il suo motivo.
+- **`RecoveryTest::test_recovery_by_phone_flags_people_in_every_tenant`**
+  (1): il recupero per telefono segna le persone di tutte le
+  associazioni con quel numero, e nessun'altra.
+- **`QueuedNotificationsTest`** (11):
+  - ognuna delle 10 notifiche in coda, messa in coda da A e da B, va nella
+    coda `database`;
+  - un worker che parte senza niente la consegna (`queue:work --once`
+    dopo l'azzeramento): ognuna arriva alla sua persona, con i dati della
+    sua associazione e nessuno dell'altra;
+  - un test controlla che ogni classe in coda abbia il suo caso.
+- **`TwoTenants`** ha ora `resetToAWorker()` e `mailTo()`, prima privati
+  di `CrossTenantByDesignTest`.
+
+*Codice*
+- **`app/Support/TenantContext.php`**, nuovo: `id()`, `bypassing()`,
+  `enter()`, `leave()`, `bypass()`, `toPayload()` e `fromPayload()`.
+- **`AppServiceProvider`:**
+  - registra `TenantContext` come scoped;
+  - `Authenticated` e `Login` impostano il contesto, se l'utente è una
+    `Person`;
+  - `Logout` e `CurrentDeviceLogout` lo tolgono;
+  - `Queue::createPayloadUsing` lo mette nel payload di ogni job;
+  - `JobProcessing` lo reimposta dal payload.
+
+*Test nuovi* (rossi sul codice di prima)
+- **`TenantContextTest`** (10):
+  - con la sola sessione, e con il solo cookie remember a sessione vuota,
+    ogni query della richiesta (tranne quella della guardia su `people`)
+    vede l'associazione di chi entra. L'evento di B risponde 404, e
+    l'elenco degli eventi mostra quelli di A e nessuno di B;
+  - un ospite non ha contesto, il logout lo toglie, il cambio di persona
+    con il link magico lo sposta su B;
+  - due job, di A e di B: il payload porta l'associazione. Dopo
+    l'azzeramento il contesto è vuoto. Durante l'invio di ciascuno vale
+    l'associazione di chi l'ha messo in coda, anche con due `--once` di
+    fila nello stesso processo;
+  - un job messo in coda in `bypass` gira in bypass, quello dopo no;
+  - `bypass` annidato e con un'eccezione, il payload senza contesto, lo
+    stato scoped.
+- **`QueueWorkerProcessTest`** (2, gruppo `pgsql`):
+  - il worker è un processo vero, sui dati confermati del database;
+  - due varianti: un `queue:work --once --stop-when-empty` per job, e il
+    demone di `docker-compose.yml` che li prende uno dopo l'altro;
+  - le email si leggono dal suo stderr (`MAIL_MAILER=log`,
+    `LOG_CHANNEL=stderr`): una per destinatario, con i dati della sua
+    associazione;
+  - nessun job fallito.
+
+*Test cambiati*
+- **`TwoTenants::resetToAWorker`** svuota anche la sessione e mette la
+  richiesta vuota della console, come fa `SetRequestForConsole`. Prima
+  restava la richiesta del test precedente, con i suoi cookie: la guardia
+  ricreata provava il cookie remember vecchio, e poi non lo riprovava più.
+  `CrossTenantByDesignTest` e `QueuedNotificationsTest` lo usano e restano
+  verdi, anche sul codice di prima.
+
+*Verifiche (in locale)*
+- **Mutazioni:** 15, su SQLite con la suite intera e una sul gruppo
+  `pgsql`. Sono tutte uccise:
+  - la guardia (5): senza `Login`, senza `Authenticated`, senza `Logout`,
+    `leave` che non toglie niente, `enter` che tiene la prima
+    associazione;
+  - la coda (6): il payload senza il contesto (in processo e fuori),
+    senza il bypass, il job che non lo reimposta, che lo reimposta solo
+    se c'è la chiave, che ignora il bypass;
+  - `bypass` (2): senza `finally`, e che ripristina `false` invece dello
+    stato di prima;
+  - singleton invece di scoped (1);
+  - il recupero per telefono che segna solo la prima persona (1).
+
+  Al primo giro «ripristina `false`» sopravviveva: il test annidato non
+  guardava il bypass esterno dopo quello interno. Ora lo guarda.
+- **Sul codice di prima** (tolti `TenantContext` e il collegamento nel
+  provider):
+  - i 12 test nuovi sono rossi: 10 vanno in errore e 2 falliscono;
+  - i 67 scritti prima del cambio sono verdi, anche con il
+    `resetToAWorker` cambiato;
+  - nella cartella `Tenancy` sono rossi solo i 10 di `TenantContextTest`.
+- **Nel browser:** lo stesso giro del 9.4 (le 3 persone, 84 risultati),
+  sul codice nuovo, dà gli stessi 247 valori di ieri. Il log del server
+  non ha errori.
+- **Le suite:** SQLite e PostgreSQL 1818 test, concorrenza 15, frontend
+  205. Pint, ESLint e Prettier puliti; il frontend non cambia.
+
+*Completato quando*
+- **Una richiesta con il solo cookie remember e la sessione vuota**
+  (`withCookie`, non `actingAs`) vede i propri dati e nessuno dell'altra
+  associazione:
+  `TenantContextTest::test_the_remember_cookie_alone_sets_the_association_before_the_route_binds_its_records`.
+- **Dopo l'azzeramento e prima di `queue:work --once` il contesto è
+  vuoto; dopo il job la notifica è del destinatario giusto:**
+  `TenantContextTest::test_each_job_runs_in_the_association_it_was_queued_in`
+  e `QueuedNotificationsTest`.
+- **La variante fuori processo nel gruppo `pgsql`:**
+  `QueueWorkerProcessTest`, con il comando del piano e con il demone.
+- I tre test di «Prima del cambio» ci sono e sono verdi prima e dopo.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):**
+  - Non ci sono migrazioni.
+  - **Il blocco 10 va in produzione intero** (§8): 10.1, 10.2 e 10.3 entro
+    il 15 aprile, oppure da ottobre 2027. Il 10.1 da solo non cambia
+    comportamenti, come il 9.1, ma §8 non lo esenta.
+  - **Meglio mandare il 10.1 prima del 10.2**, nella stessa finestra. Così
+    i job in coda portano già il contesto quando arriva lo scope. Se vanno
+    insieme, la coda va svuotata prima del deploy: un job senza la chiave
+    girerebbe senza associazione.
+
+*Deviazioni dal piano*
+1. **Solo gli eventi, niente risoluzione pigra da `Auth::user()`.** Il
+   piano lasciava la scelta. Gli eventi bastano, perché `auth` gira prima
+   del binding.
+   - Nelle rotte senza `auth` il contesto arriva solo se qualcosa chiede
+     la persona, per esempio il middleware `guest`.
+   - Il 10.3 deve tenerne conto: le rotte da ospite (link magico, invito,
+     recupero) non hanno contesto.
+2. **Il payload porta anche il bypass**, non solo l'associazione: un job
+   messo in coda in un percorso cross-tenant per scelta resta tale nel
+   worker.
+3. **Il logout toglie il contesto e il cambio di persona lo sposta.** Il
+   piano non lo diceva.
+4. **`TenantIdOnCreateTest` copre ogni scrittura**: le creazioni, quelle
+   da ospite, quelle su un record e la registrazione. Il piano dava solo
+   il nome. Il confronto con il router fa entrare ogni rotta nuova.
+5. **Le notifiche passano dalla coda vera** (`database` e `queue:work`),
+   non da `serialize` e `unserialize` a mano: così il test prova anche gli
+   hook.
+6. **Fuori processo, due varianti**: il comando del piano e il demone di
+   produzione. Nel 10.1 il processo vero prova la consegna e il payload.
+   Che il contesto valga durante il job lo provano i test in processo,
+   perché ancora nessuno lo legge. Con lo scope del 10.2 lo stesso test lo
+   proverà anche da fuori.
+7. **Il token del dispositivo non c'è:** l'11.1 non è fatto. Lo collegherà
+   l'11.1, come dice il suo piano.
+
+**Il piano originale**
+
 - *Cosa:*
   - il contesto si imposta dagli eventi `Authenticated` **e** `Login` (il
     rientro con il cookie remember emette solo `Login`), oppure si risolve in

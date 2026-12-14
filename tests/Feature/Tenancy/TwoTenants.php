@@ -21,6 +21,7 @@ use App\Models\Supply;
 use App\Models\SupplyAttachment;
 use App\Models\Tenant;
 use App\Models\Till;
+use Illuminate\Http\Request;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Facade;
@@ -188,11 +189,14 @@ trait TwoTenants
     }
 
     /**
-     * What a queue worker starts from: no request, no person, no resolved
-     * state.
+     * What a queue worker starts from: no request, no session, no person,
+     * no resolved state.
      */
     protected function resetToAWorker(): void
     {
+        app('session.store')->flush();
+        // The console's own request, as SetRequestForConsole makes it.
+        app()->instance('request', Request::create(config('app.url')));
         app('auth')->forgetGuards();
         app()->forgetScopedInstances();
         Facade::clearResolvedInstances();
