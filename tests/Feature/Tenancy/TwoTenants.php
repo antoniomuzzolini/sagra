@@ -21,7 +21,9 @@ use App\Models\Supply;
 use App\Models\SupplyAttachment;
 use App\Models\Tenant;
 use App\Models\Till;
+use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 
@@ -183,5 +185,32 @@ trait TwoTenants
             ->all();
 
         return $snapshot;
+    }
+
+    /**
+     * What a queue worker starts from: no request, no person, no resolved
+     * state.
+     */
+    protected function resetToAWorker(): void
+    {
+        app('auth')->forgetGuards();
+        app()->forgetScopedInstances();
+        Facade::clearResolvedInstances();
+        $this->assertTrue(auth()->guest());
+    }
+
+    /**
+     * The one message sent to $email, as text (subject and body).
+     */
+    protected function mailTo(string $email): string
+    {
+        /** @var ArrayTransport $transport */
+        $transport = app('mail.manager')->mailer('array')->getSymfonyTransport();
+        $messages = $transport->messages()
+            ->filter(fn ($message) => collect($message->getEnvelope()->getRecipients())->contains(fn ($address) => $address->getAddress() === $email));
+
+        $this->assertCount(1, $messages, "mail to {$email}");
+
+        return quoted_printable_decode($messages->first()->toString());
     }
 }

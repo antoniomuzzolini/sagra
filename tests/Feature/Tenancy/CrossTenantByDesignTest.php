@@ -4,9 +4,7 @@ namespace Tests\Feature\Tenancy;
 
 use App\Notifications\ShiftReminder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
@@ -50,11 +48,7 @@ class CrossTenantByDesignTest extends TestCase
         }
         $this->assertSame(2, DB::table('jobs')->count());
 
-        // What a worker starts from: no request, no person, no resolved state.
-        app('auth')->forgetGuards();
-        app()->forgetScopedInstances();
-        Facade::clearResolvedInstances();
-        $this->assertTrue(auth()->guest());
+        $this->resetToAWorker();
 
         $this->artisan('queue:work', ['--once' => true])->assertSuccessful();
         $this->artisan('queue:work', ['--once' => true])->assertSuccessful();
@@ -68,20 +62,5 @@ class CrossTenantByDesignTest extends TestCase
             $this->assertStringContainsString("Sagra {$own['marker']}", $mail);
             $this->assertStringNotContainsString($other['marker'], $mail);
         }
-    }
-
-    /**
-     * The one message sent to $email, as text (subject and body).
-     */
-    private function mailTo(string $email): string
-    {
-        /** @var ArrayTransport $transport */
-        $transport = app('mail.manager')->mailer('array')->getSymfonyTransport();
-        $messages = $transport->messages()
-            ->filter(fn ($message) => collect($message->getEnvelope()->getRecipients())->contains(fn ($address) => $address->getAddress() === $email));
-
-        $this->assertCount(1, $messages, "mail to {$email}");
-
-        return quoted_printable_decode($messages->first()->toString());
     }
 }

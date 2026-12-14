@@ -62,6 +62,28 @@ class RecoveryTest extends TestCase
         Notification::assertSentTo($two, MagicLinkRecovery::class);
     }
 
+    /**
+     * Recovery has no association to start from: the contact is looked up
+     * in every one (ADR-003). A tenant scope (step 10) must leave it so.
+     *
+     * @see docs/review/03-roadmap.md step 10
+     */
+    public function test_recovery_by_phone_flags_people_in_every_tenant()
+    {
+        Notification::fake();
+        $one = Person::factory()->create(['phone' => '+39 333 1234567', 'email' => null]);
+        $two = Person::factory()->create(['phone' => '333 123 4567', 'email' => null]);
+        $this->assertNotSame($one->tenant_id, $two->tenant_id);
+        $other = Person::factory()->create(['phone' => '+39 333 7654321', 'email' => null]);
+
+        $this->post('/recover', ['contact' => '3331234567'])->assertRedirect();
+
+        Notification::assertNothingSent();
+        $this->assertNotNull($one->fresh()->link_requested_at);
+        $this->assertNotNull($two->fresh()->link_requested_at);
+        $this->assertNull($other->fresh()->link_requested_at);
+    }
+
     public function test_generating_a_new_link_clears_the_pending_request()
     {
         $user = Person::factory()->organizer()->for(Tenant::factory())->create();
