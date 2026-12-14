@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Casts\LocalDateTime;
 use App\Enums\OrderItemStatus;
+use App\Models\Concerns\BelongsToTenant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -12,6 +13,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class OrderItem extends Model
 {
+    use BelongsToTenant;
+
     protected $fillable = [
         'tenant_id',
         'order_id',

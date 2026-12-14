@@ -29,11 +29,11 @@ final class SupplierPolicy extends Policy
 
     public function update(Person $person, Supplier $supplier): Response
     {
-        return $this->organizerRecord($person, $supplier);
+        return $this->organizer($person);
     }
 
     public function delete(Person $person, Supplier $supplier): Response
     {
-        return $this->organizerRecord($person, $supplier);
+        return $this->organizer($person);
     }
 }

@@ -13,18 +13,22 @@ use Illuminate\Database\Eloquent\Model;
  * association, and the rule of the area. The answers come from the actor's
  * Access, so a Policy reads nothing the request hasn't read already.
  *
+ * The module records are scoped to the association since step 10.2: one of
+ * another association is never found, so their Policies don't ask. The core
+ * ones still do, until step 10.3.
+ *
  * A role works in its edition until 30 days after its last day, then only
  * reads it (D27): its records stay in sight, and changing them is
  * forbidden (403), not "not found".
  *
- * @see docs/review/03-roadmap.md steps 9.2 and 9.4
+ * @see docs/review/03-roadmap.md steps 9.2, 9.4 and 10.2
  */
 abstract class Policy
 {
     /**
-     * Another association's record is not found, never forbidden. Every
-     * Policy asks this first, also for records of no area, until step 10
-     * scopes every query to the association (it goes in 10.2).
+     * Another association's record is not found, never forbidden. The core
+     * Policies ask this first, also for records of no area, until step 10.3
+     * scopes their models to the association.
      */
     protected function ofAnotherAssociation(Person $person, Model $record): bool
     {
@@ -60,8 +64,8 @@ abstract class Policy
     }
 
     /**
-     * Changing a record of the association that belongs to an area: whoever
-     * doesn't see it doesn't find it, as before the Policies (404).
+     * Changing a core record that belongs to an area: whoever doesn't see it
+     * doesn't find it, as before the Policies (404).
      */
     protected function areaRecord(Person $person, Model $record, ?int $areaId): Response
     {
@@ -71,17 +75,15 @@ abstract class Policy
     }
 
     /**
-     * Reading a record of an area: who changes it, and who had a role on it
+     * Reading a record of $areaId: who changes it, and who had a role on it
      * in an edition that closed (D27). The others don't find it (404).
      */
-    protected function readAreaRecord(Person $person, Model $record, ?int $areaId): Response
+    protected function readInArea(Person $person, ?int $areaId): Response
     {
         $access = Access::forActor($person);
         $reads = $areaId === null ? $access->isOrganizer() : $access->managesArea($areaId);
 
-        return ! $this->ofAnotherAssociation($person, $record) && $reads
-            ? Response::allow()
-            : Response::denyAsNotFound();
+        return $reads ? Response::allow() : Response::denyAsNotFound();
     }
 
     /**
@@ -95,15 +97,21 @@ abstract class Policy
     }
 
     /**
-     * A record of the association that only the organizer changes: another
-     * association's is not found, the others are forbidden (403).
+     * A core record that only the organizer changes: another association's
+     * is not found, the others are forbidden (403).
      */
     protected function organizerRecord(Person $person, Model $record): Response
     {
-        if ($this->ofAnotherAssociation($person, $record)) {
-            return Response::denyAsNotFound();
-        }
+        return $this->ofAnotherAssociation($person, $record)
+            ? Response::denyAsNotFound()
+            : $this->organizer($person);
+    }
 
+    /**
+     * What only the organizer changes: the others are forbidden (403).
+     */
+    protected function organizer(Person $person): Response
+    {
         return Access::forActor($person)->isOrganizer() ? Response::allow() : Response::deny();
     }
 }

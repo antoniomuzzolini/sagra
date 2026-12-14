@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\SupplyAttachment;
+use App\Support\TenantContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Storage;
 
@@ -11,7 +12,8 @@ use Illuminate\Support\Facades\Storage;
  * attachments volume, every container rebuild deleted the files and kept
  * their rows (docs/review/03-roadmap.md, S.1 query 5 and S.3). Read-only:
  * it only reports, and exits non-zero when it finds any, so a script or a
- * deploy can check it. It scans every tenant on purpose.
+ * deploy can check it. It scans every association on purpose, so it reads
+ * them inside TenantContext::bypass() (step 10.2).
  */
 class ReportOrphanedAttachments extends Command
 {
@@ -25,19 +27,21 @@ class ReportOrphanedAttachments extends Command
         $total = 0;
         $orphans = [];
 
-        SupplyAttachment::query()->lazyById()->each(function (SupplyAttachment $attachment) use ($disk, &$total, &$orphans) {
-            $total++;
+        app(TenantContext::class)->bypass(function () use ($disk, &$total, &$orphans) {
+            SupplyAttachment::query()->lazyById()->each(function (SupplyAttachment $attachment) use ($disk, &$total, &$orphans) {
+                $total++;
 
-            if (! $disk->exists($attachment->path)) {
-                $orphans[] = [
-                    $attachment->id,
-                    $attachment->tenant_id,
-                    $attachment->supply_id,
-                    $attachment->name,
-                    $attachment->path,
-                    $attachment->created_at?->toDateTimeString(),
-                ];
-            }
+                if (! $disk->exists($attachment->path)) {
+                    $orphans[] = [
+                        $attachment->id,
+                        $attachment->tenant_id,
+                        $attachment->supply_id,
+                        $attachment->name,
+                        $attachment->path,
+                        $attachment->created_at?->toDateTimeString(),
+                    ];
+                }
+            });
         });
 
         if ($orphans === []) {

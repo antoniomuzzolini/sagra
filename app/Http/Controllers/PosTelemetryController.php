@@ -7,6 +7,7 @@ use App\Models\Order;
 use App\Models\PosTelemetryReport;
 use App\Support\Access;
 use App\Support\SpreadsheetCsv;
+use App\Support\TenantRule;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -38,7 +39,7 @@ class PosTelemetryController extends Controller
         $data = $request->validate([
             'event_id' => ['required', 'integer', Rule::exists('events', 'id')->where('tenant_id', $tenantId)],
             'page' => ['required', Rule::in(PosTelemetryReport::PAGES)],
-            'till_id' => ['nullable', 'integer', 'prohibited_unless:page,cassa', Rule::exists('tills', 'id')->where('event_id', $eventId)],
+            'till_id' => ['nullable', 'integer', 'prohibited_unless:page,cassa', TenantRule::exists('tills')->where('event_id', $eventId)],
             'area_id' => ['nullable', 'integer', 'prohibited_unless:page,comande', Rule::exists('areas', 'id')->where('event_id', $eventId)],
             'device' => ['required', 'string', 'max:36', 'regex:/^[0-9a-f-]+$/'],
             'requests' => ['required', 'integer', 'min:1', 'max:'.self::MAX_COUNT],
@@ -53,7 +54,6 @@ class PosTelemetryController extends Controller
 
         $now = now();
         $report = PosTelemetryReport::create([
-            'tenant_id' => $tenantId,
             ...collect($data)->except(['first_seconds_ago', 'last_seconds_ago'])->all(),
             'started_at' => $now->copy()->subSeconds($data['first_seconds_ago']),
             'ended_at' => $now->copy()->subSeconds($data['last_seconds_ago']),

@@ -8669,6 +8669,9 @@ Dipende da: 9.1, 0.2, 6, 5.1 · Stima complessiva: 4 giorni
   non ha errori.
 - **Le suite:** SQLite e PostgreSQL 1818 test, concorrenza 15, frontend
   205. Pint, ESLint e Prettier puliti; il frontend non cambia.
+- **In CI**, sul commit `8f5d1af` (annotato dal 10.2, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1818 test e i 15 di
+  concorrenza; `:8f5d1af…` è su GHCR.
 
 *Completato quando*
 - **Una richiesta con il solo cookie remember e la sessione vuota**
@@ -8682,7 +8685,7 @@ Dipende da: 9.1, 0.2, 6, 5.1 · Stima complessiva: 4 giorni
 - **La variante fuori processo nel gruppo `pgsql`:**
   `QueueWorkerProcessTest`, con il comando del piano e con il demone.
 - I tre test di «Prima del cambio» ci sono e sono verdi prima e dopo.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):**
   - Non ci sono migrazioni.
   - **Il blocco 10 va in produzione intero** (§8): 10.1, 10.2 e 10.3 entro
@@ -8745,7 +8748,201 @@ Dipende da: 9.1, 0.2, 6, 5.1 · Stima complessiva: 4 giorni
   - variante fuori processo nel gruppo `pgsql` (0.11): dati confermati e
     `Process::run('php artisan queue:work --once --stop-when-empty')`.
 
-**10.2 — Scope sui modelli di modulo** · Dipende da: 10.1 · Stima: 1 giorno
+**10.2 — Scope sui modelli di modulo ✔ fatto (14/12/2026)** · Dipende da: 10.1 · Stima: 1 giorno
+
+**Esito.**
+- **Ogni query di un record di modulo vede solo l'associazione del
+  contesto.** Il trait `BelongsToTenant` mette lo scope `TenantScope` su 9
+  modelli:
+  - i 7 del piano: Supplier, Supply, SupplyAttachment, Till, Product, Order
+    e OrderItem;
+  - più OrderPaymentChange e PosTelemetryReport.
+
+  Lo scope vale ovunque Eloquent costruisce la query: il binding delle
+  rotte, le relazioni, l'eager loading, `whereHas` e gli update e i delete
+  di massa.
+- **Senza contesto la query fallisce in modo chiuso**, con
+  `TenantContextException`, invece di vedere tutte le associazioni. In
+  `bypass` le vede tutte, per scelta.
+- **Un record nuovo prende l'associazione del contesto.** Se ne dichiara
+  un'altra, o se non c'è contesto, la creazione fallisce.
+- **`TenantRule::exists`** vincola all'associazione le regole `exists` sui
+  fornitori, sui prodotti e sulle casse. Le regole `exists` passano da
+  `DB::table`, e lo scope di Eloquent non le vede.
+- **Le Policy dei moduli non guardano più l'associazione.** Un record di
+  un'altra associazione non si trova, e la rotta risponde 404 prima della
+  Policy.
+- **Le risposte non cambiano.** Il giro del 9.4 dà gli stessi 247 valori.
+  La prova cross-tenant nel browser dà lo stesso risultato sul codice
+  nuovo e su quello di prima.
+- **Test:**
+  - 25 nuovi, 24 rossi sul codice di prima;
+  - le suite: SQLite e PostgreSQL 1838, concorrenza 15, frontend 205.
+
+*Codice*
+- **Nuovi:**
+  - `app/Models/Concerns/BelongsToTenant.php`: lo scope, e il
+    `tenant_id` alla creazione;
+  - `app/Support/TenantScope.php`: filtra su `tenant_id`, qualificato con
+    la tabella, così regge i join;
+  - `app/Support/TenantRule.php`: `exists()` con l'associazione del
+    contesto, e senza vincolo in `bypass`;
+  - `app/Exceptions/TenantContextException.php`: la query senza contesto e
+    il record di un'altra associazione.
+- **`TenantContext::filterId()`:** l'associazione per lo scope, `null` in
+  `bypass`, eccezione senza contesto.
+- **I controller** non passano più il `tenant_id` della persona:
+  `ProductController`, `SupplyController`, `TillController` e
+  `PosTelemetryController`.
+  - Restano i `tenant_id` presi da un record: l'evento in `RegisterOrder`,
+    l'ordine per le righe e per i cambi di pagamento, la fornitura per gli
+    allegati, la copia dei prodotti. Il trait li controlla.
+- **Le regole** usano `TenantRule::exists`: il fornitore della fornitura,
+  i prodotti e le casse in `TillController`, i prodotti in
+  `RegisterOrder`, la cassa della telemetria.
+- **`attachments:orphans`** legge gli allegati di tutte le associazioni in
+  `bypass`.
+- **Le Policy:**
+  - `OrderPolicy`, `OrderItemPolicy`, `ProductPolicy`, `SupplierPolicy`,
+    `SupplyPolicy`, `SupplyAttachmentPolicy` e `TillPolicy` non chiedono
+    più l'associazione;
+  - `Policy` ha `organizer()` e `readInArea()`, senza record;
+    `readAreaRecord` diventa `readInArea`;
+  - `areaRecord`, `organizerRecord` e `ofAnotherAssociation` restano per
+    le Policy del core, fino al 10.3.
+- **`DEPLOY.md`:** una nota su tinker, che non ha contesto (vedi «Da fare»).
+
+*Test nuovi*
+- **`TenantScopeTest`** (23), rossi sul codice di prima:
+  - per ognuno dei 9 modelli, senza contesto `get`, `count`, `find` ed
+    `exists` falliscono;
+  - per ognuno dei 9, la query vede A nel contesto di A, B in quello di B,
+    tutti in `bypass`, e tutti in `bypass` dentro A;
+  - relazioni, `whereHas`, un join e le relazioni dei record vedono solo
+    l'associazione del contesto, e senza contesto falliscono;
+  - un update di massa cambia solo le righe del contesto;
+  - un record nuovo prende l'associazione del contesto. Con un'altra
+    associazione, o senza contesto, fallisce;
+  - `TenantRule::exists` rifiuta l'id dell'altra associazione.
+- **`ModulePoliciesTest::test_another_associations_records_are_not_found`**
+  (1), rosso sul codice di prima: 10 record, dal fornitore all'ordine
+  senza cassa, nel contesto dell'estranea non si trovano, in quello
+  dell'organizzatrice sì.
+- **`TenantContextTest::test_a_command_starts_with_none`** (1): un comando
+  lanciato da un test parte senza contesto. È verde anche sul codice di
+  prima, perché prova l'impianto dei test (vedi le deviazioni).
+
+*Test cambiati*
+- **`ModulePoliciesTest`:** tolte 5 righe dell'estranea, che ora non
+  arrivano alla Policy: il fornitore, la cassa dell'evento, il prodotto e i
+  due cambi di pagamento. Le copre il test nuovo.
+- **`TestCase`** e **`PendingCommandInItsOwnContext`**, nuovo:
+  - il codice del test gira in `bypass`: prepara e controlla dati di ogni
+    associazione;
+  - ogni richiesta parte con un contesto nuovo, quello della persona di
+    `actingAs`. Senza persona è vuoto: lo riempiono la guardia e il cookie
+    remember, come in produzione;
+  - ogni comando di `$this->artisan()` parte vuoto, come in produzione;
+  - `inContextOf($persona, fn)` esegue codice nel contesto di una persona.
+- **`TenantContextTest`:** il contesto si legge mentre la richiesta o il
+  job girano, non dopo: alla fine della richiesta torna quello del test.
+  Il job in `bypass` si mette in coda nel contesto di una persona.
+- **`QueuedNotificationsTest`:** le notifiche si mettono in coda nel
+  contesto del responsabile di A e di B, e il test guarda che il payload
+  porti la loro associazione. Prima il contesto veniva da `actingAs`.
+- **`TwoTenants::resetToAWorker`** tiene il contesto del test dopo
+  l'azzeramento delle istanze scoped.
+
+*Verifiche (in locale)*
+- **Mutazioni:** 22, tutte uccise. Due sopravvivevano al primo giro:
+  - «`attachments:orphans` senza `bypass`»: in un test Laravel non emette
+    gli eventi dei comandi, e l'impianto che li ascoltava non scattava.
+    Ora `TestCase` sostituisce `artisan()`, e il test degli orfani la
+    uccide;
+  - «i comandi dei test in `bypass`»: nessun test guardava l'impianto. La
+    uccide il test nuovo `test_a_command_starts_with_none`.
+
+  Le altre 20, e chi le uccide:
+  - lo scope che non filtra, che non chiede il contesto, che ignora il
+    `bypass`, con la colonna non qualificata;
+  - la creazione che non riempie, che accetta un'altra associazione, che
+    passa senza contesto;
+  - `TenantRule` senza associazione, la regola del fornitore senza;
+  - le richieste dei test in `bypass`;
+  - lo scope tolto da uno dei 9 modelli, uno alla volta.
+
+  Le uccidono `TenantScopeTest`, il test nuovo di `ModulePoliciesTest`,
+  le matrici `ModuleAccessMatrix`, `AccessMatrix` e `CrossTenantMatrix`, e
+  `OrderIdempotencyTest`.
+- **Sul codice di prima** (l'app del 10.1, i test nuovi):
+  - 1838 test, 24 rossi: i 23 di `TenantScopeTest` e il test nuovo di
+    `ModulePoliciesTest`;
+  - `TenantContextTest`, `QueuedNotificationsTest` e
+    `OrphanedAttachmentsTest` sono verdi anche lì.
+- **Nel browser:**
+  - il giro del 9.4 (le 3 persone, 84 risultati) dà gli stessi 247 valori;
+  - una seconda associazione nel database di QA, con fornitore, fornitura,
+    prodotto, cassa e ordine. L'organizzatrice della prima, con la sessione
+    e poi con il solo cookie remember:
+    - non vede il fornitore dell'altra in `/forniture`;
+    - riceve 404 su modifica del fornitore, della cassa, della fornitura e
+      dell'ordine, e sulla cancellazione del prodotto;
+    - riceve 422 se crea una fornitura con il fornitore dell'altra;
+  - i record dell'altra associazione restano com'erano;
+  - il codice di prima dà lo stesso JSON: lo bloccavano le Policy del 9.2
+    e i filtri espliciti sul `tenant_id`. I log non hanno 500.
+- **In tinker**, senza `bypass`, `Supplier::query()->count()` lancia
+  `TenantContextException`.
+- **Le suite:** SQLite e PostgreSQL 1838 test, concorrenza 15, frontend
+  205. Pint, ESLint e Prettier puliti; il frontend non cambia.
+
+*Completato quando*
+- **La matrice cross-tenant e l'isolamento degli elenchi sono verdi**:
+  `CrossTenantMatrix`, `ModuleAccessMatrix`, `AccessMatrix` e il test nuovo
+  di `ModulePoliciesTest`.
+- **Senza contesto una query di prova fallisce in modo chiuso:**
+  `TenantScopeTest::test_without_a_context_a_query_fails_closed`, per
+  ognuno dei 9 modelli.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):**
+  - Non ci sono migrazioni.
+  - **Il blocco 10 va in produzione intero** (§8), con il 10.1 prima o
+    nella stessa finestra. Se vanno insieme, svuota la coda prima del
+    deploy: un job senza contesto ora fallisce, se legge un record di
+    modulo.
+  - **La manutenzione da console** sui record di modulo va fatta dentro
+    `app(App\Support\TenantContext::class)->bypass(fn () => …)`: senza,
+    fallisce. Lo dice `DEPLOY.md`.
+
+*Deviazioni dal piano*
+1. **Anche OrderPaymentChange e PosTelemetryReport hanno lo scope.** Il
+   piano elencava 7 modelli. Sono record di modulo con il loro
+   `tenant_id`, quindi lo scope vale anche per loro.
+2. **Fallire in modo chiuso è un'eccezione**, quindi un 500, non un
+   elenco vuoto. Vale anche alla creazione, senza contesto o con un'altra
+   associazione: un errore di programma si vede subito.
+3. **Si toglie solo il `tenant_id` preso dalla persona.** Quello preso da
+   un record resta, e il trait lo controlla. Resta anche la ricerca per
+   `client_uuid` di `RegisterOrder` con il `tenant_id`: segue l'indice
+   unico, e i test chiamano l'azione anche fuori da una richiesta.
+4. **`TenantRule` solo sulle tabelle di modulo.** Le regole su eventi,
+   aree e persone restano con il `tenant_id` esplicito fino al 10.3.
+5. **Le Policy:** il piano diceva di togliere il controllo ridondante. Lo
+   tolgo nelle 7 Policy dei moduli, e tengo nel `Policy` di base gli
+   helper per il core. Le 5 righe dell'estranea in `ModulePoliciesTest`
+   diventano il test «non si trovano».
+6. **La strategia per `TestCase` arriva ora, non al 10.3:** senza, i test
+   non avrebbero un contesto. Due fatti l'hanno decisa:
+   - in un test Laravel non emette gli eventi dei comandi: lo ha mostrato
+     una mutazione sopravvissuta, ora uccisa;
+   - `Artisan::call()` in un test gira nel contesto del test, cioè in
+     `bypass`. Oggi lo usa solo `RegistrationInviteTest`, su un comando del
+     core: va guardato con il 10.3.
+7. **La manutenzione da console** sui record di modulo ora chiede
+   `bypass`. Il piano non ne parlava.
+
+**Il piano originale**
+
 - *Cosa:*
   - scope sui modelli Supply, Supplier, SupplyAttachment, Till, Product,
     Order e OrderItem;

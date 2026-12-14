@@ -37,10 +37,6 @@ final class OrderPolicy extends Policy
      */
     public function changePayment(Person $person, Order $order): Response
     {
-        if ($this->ofAnotherAssociation($person, $order)) {
-            return Response::denyAsNotFound();
-        }
-
         $till = $order->till;
 
         $allowed = $till === null

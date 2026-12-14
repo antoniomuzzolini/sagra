@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Exceptions\TenantContextException;
 use Closure;
 
 /**
@@ -17,10 +18,11 @@ use Closure;
  * - **Scoped:** each request and each job starts with none.
  *
  * bypass() marks a path that serves every association on purpose, like the
- * reminders and the recovery of an access. Nothing reads the context yet:
- * the tenant scopes that do come with steps 10.2 and 10.3.
+ * reminders and the recovery of an access. The tenant scope reads it
+ * through filterId(): the module models from step 10.2, the core ones from
+ * step 10.3.
  *
- * @see docs/review/03-roadmap.md step 10.1
+ * @see docs/review/03-roadmap.md steps 10.1 and 10.2
  */
 final class TenantContext
 {
@@ -45,6 +47,23 @@ final class TenantContext
     public function bypassing(): bool
     {
         return $this->bypassing;
+    }
+
+    /**
+     * The association a query of an association's records filters by:
+     * null inside bypass(), which filters nothing. With no association it
+     * fails closed: a read or a write with none is a bug, never "every
+     * association".
+     *
+     * @throws TenantContextException
+     */
+    public function filterId(): ?int
+    {
+        if ($this->bypassing) {
+            return null;
+        }
+
+        return $this->tenantId ?? throw TenantContextException::missing();
     }
 
     /**

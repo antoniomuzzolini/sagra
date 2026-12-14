@@ -26,10 +26,12 @@ use Tests\TestCase;
  * the Policies read who is asking.
  *
  * An outcome is `allow`, 403 (forbidden: also a record of the actor's
- * edition that closed, D27) or 404 (not found: another association's
- * record, or a record of an area the actor doesn't run).
+ * edition that closed, D27) or 404 (not found: a record of an area the
+ * actor doesn't run). Another association's record never gets to a Policy
+ * since step 10.2: the tenant scope doesn't find it (see
+ * test_another_associations_records_are_not_found).
  *
- * @see docs/review/03-roadmap.md steps 9.2 and 9.4
+ * @see docs/review/03-roadmap.md steps 9.2, 9.4 and 10.2
  */
 class ModulePoliciesTest extends TestCase
 {
@@ -81,7 +83,6 @@ class ModulePoliciesTest extends TestCase
             ['organizer', 'update', ['supplier'], 'allow'],
             ['cucina', 'update', ['supplier'], 403],
             ['cucina', 'delete', ['supplier'], 403],
-            ['stranger', 'delete', ['supplier'], 404],
             // Adding one: the organizer, or who runs an area now (D27).
             ['organizer', 'create', [Supplier::class], 'allow'],
             ['bar', 'create', [Supplier::class], 'allow'],
@@ -101,15 +102,12 @@ class ModulePoliciesTest extends TestCase
             ['ex', 'update', ['past.till'], 403],
             ['ex', 'update', ['past.eventTill'], 404],
             ['organizer', 'update', ['past.till'], 'allow'],
-            // Another association's record of no area: not found either (§8).
-            ['stranger', 'update', ['cucina.eventTill'], 404],
             // A new record goes in the actor's own current event: theirs.
             ['stranger', 'create', [Till::class, null], 'allow'],
             // The listino: the routes are the organizer's, the record too.
             ['organizer', 'update', ['cucina.product'], 'allow'],
             ['cucina', 'update', ['cucina.product'], 403],
             ['cucina', 'delete', ['cucina.product'], 403],
-            ['stranger', 'delete', ['cucina.product'], 404],
             // Comande: whoever runs the line's area.
             ['cucina', 'update', ['cucina.item'], 'allow'],
             ['bar', 'update', ['cucina.item'], 404],
@@ -142,8 +140,6 @@ class ModulePoliciesTest extends TestCase
             ['ex', 'changePayment', ['past.looseOrder'], 403],
             ['organizer', 'changePayment', ['past.looseOrder'], 'allow'],
             ['volunteer', 'changePayment', ['cucina.looseOrder'], 403],
-            ['stranger', 'changePayment', ['cucina.order'], 404],
-            ['stranger', 'changePayment', ['cucina.looseOrder'], 404],
         ];
 
         $named = [];
@@ -169,6 +165,24 @@ class ModulePoliciesTest extends TestCase
         $response = Gate::forUser($this->actors[$actor])->inspect($ability, array_map($this->argument(...), $arguments));
 
         $this->assertSame($outcome, $this->outcome($response));
+    }
+
+    /**
+     * Another association's records, in the stranger's request: not found,
+     * so no Policy is asked. Until step 10.2 the Policies said 404 for
+     * them; now the tenant scope does, before them.
+     */
+    public function test_another_associations_records_are_not_found()
+    {
+        $records = ['supplier', 'cucina.supply', 'cucina.attachment', 'cucina.till', 'cucina.eventTill', 'cucina.spareTill', 'cucina.product', 'cucina.item', 'cucina.order', 'cucina.looseOrder'];
+
+        foreach ($records as $name) {
+            $record = $this->argument($name);
+            $find = fn () => $record::query()->find($record->getKey());
+
+            $this->assertNull($this->inContextOf($this->actors['stranger'], $find), $name);
+            $this->assertTrue($record->is($this->inContextOf($this->actors['organizer'], $find)), $name);
+        }
     }
 
     public function test_a_line_of_no_area_is_nobodys_not_even_the_organizers()

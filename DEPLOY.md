@@ -727,3 +727,15 @@ them, and the disk doesn't fill up.
 - **Scaling**: sessions, cache and the queue are in Postgres, but uploaded
   files sit in a local volume: replicating the web/worker containers across
   machines needs shared storage for them first (e.g. S3).
+- **Tinker and the associations' records**: a query of the module records
+  (suppliers, supplies and their attachments, tills, products, orders and
+  their lines, payment changes, till telemetry) sees only one association,
+  and in `php artisan tinker` there is none, so it fails with
+  `TenantContextException` instead of returning every association's rows.
+  For maintenance across associations, run it inside a bypass:
+
+  ```php
+  app(App\Support\TenantContext::class)->bypass(fn () => App\Models\Supplier::query()->count());
+  ```
+
+  The app's own commands, like `attachments:orphans`, already do.

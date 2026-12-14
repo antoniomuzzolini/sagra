@@ -4,8 +4,10 @@ namespace Tests\Feature\Tenancy;
 
 use App\Notifications\AssignmentConfirmed;
 use App\Support\TenantContext;
+use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\Events\NotificationSending;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -18,7 +20,11 @@ use Tests\TestCase;
  * resolves the person, before the route binds its records; carried by the
  * jobs into a worker that starts with none.
  *
- * @see docs/review/03-roadmap.md step 10.1
+ * Each request and command of a test runs with a context of its own
+ * (TestCase), so these tests look at it while the request or the job runs,
+ * not after.
+ *
+ * @see docs/review/03-roadmap.md steps 10.1 and 10.2
  */
 class TenantContextTest extends TestCase
 {
@@ -63,20 +69,21 @@ class TenantContextTest extends TestCase
     public function test_a_guest_has_no_association()
     {
         $this->resetToAWorker();
+        $ended = $this->contextAtTheEndOfEachRequest();
 
         $this->get('/login')->assertOk();
 
-        $this->assertNull(app(TenantContext::class)->id());
+        $this->assertSame([[null, false]], $ended());
     }
 
     public function test_logging_out_leaves_the_association()
     {
-        $this->actingAs($this->a['organizer'])->get('/dashboard')->assertOk();
-        $this->assertSame($this->a['tenant']->id, app(TenantContext::class)->id());
+        $ended = $this->contextAtTheEndOfEachRequest();
 
+        $this->actingAs($this->a['organizer'])->get('/dashboard')->assertOk();
         $this->post('/logout')->assertRedirect();
 
-        $this->assertNull(app(TenantContext::class)->id());
+        $this->assertSame([[$this->a['tenant']->id, false], [null, false]], $ended());
     }
 
     /**
@@ -85,12 +92,12 @@ class TenantContextTest extends TestCase
      */
     public function test_switching_to_a_person_of_another_association_moves_there()
     {
-        $this->actingAs($this->a['volunteer'])->get('/me')->assertOk();
-        $this->assertSame($this->a['tenant']->id, app(TenantContext::class)->id());
+        $ended = $this->contextAtTheEndOfEachRequest();
 
+        $this->actingAs($this->a['volunteer'])->get('/me')->assertOk();
         $this->post('/v/'.$this->b['volunteer']->createMagicLink().'/switch')->assertRedirect('/me');
 
-        $this->assertSame($this->b['tenant']->id, app(TenantContext::class)->id());
+        $this->assertSame([[$this->a['tenant']->id, false], [$this->b['tenant']->id, false]], $ended());
     }
 
     public function test_each_job_runs_in_the_association_it_was_queued_in()
@@ -108,11 +115,10 @@ class TenantContextTest extends TestCase
         );
 
         $this->resetToAWorker();
-        $this->assertNull(app(TenantContext::class)->id());
         $sending = $this->contextOfEachSending();
 
-        // --once doesn't reset the scoped instances: the second job must not
-        // keep the first one's association.
+        // Two jobs, one after the other: the second one must not keep the
+        // first one's association.
         $this->artisan('queue:work', ['--once' => true])->assertSuccessful();
         $this->artisan('queue:work', ['--once' => true])->assertSuccessful();
 
@@ -131,11 +137,10 @@ class TenantContextTest extends TestCase
     public function test_a_job_queued_inside_bypass_runs_across_every_association()
     {
         config(['queue.default' => 'database']);
-        $context = app(TenantContext::class);
 
-        $context->bypass(fn () => $this->a['candidate']->notify(new AssignmentConfirmed($this->a['shift'])));
-        $this->actingAs($this->b['manager']);
-        $this->b['candidate']->notify(new AssignmentConfirmed($this->b['shift']));
+        $this->inContextOf($this->a['manager'], fn () => app(TenantContext::class)
+            ->bypass(fn () => $this->a['candidate']->notify(new AssignmentConfirmed($this->a['shift']))));
+        $this->inContextOf($this->b['manager'], fn () => $this->b['candidate']->notify(new AssignmentConfirmed($this->b['shift'])));
 
         $this->resetToAWorker();
         $sending = $this->contextOfEachSending();
@@ -143,14 +148,14 @@ class TenantContextTest extends TestCase
         $this->artisan('queue:work', ['--once' => true])->assertSuccessful();
 
         $this->assertSame([
-            $this->a['candidate']->email => [null, true],
+            $this->a['candidate']->email => [$this->a['tenant']->id, true],
             $this->b['candidate']->email => [$this->b['tenant']->id, false],
         ], $sending());
     }
 
     public function test_bypass_brings_the_state_back_even_when_it_fails()
     {
-        $context = app(TenantContext::class);
+        $context = new TenantContext;
         $context->enter($this->a['tenant']->id);
 
         // A bypass inside a bypass: the outer one still bypasses after it.
@@ -176,12 +181,32 @@ class TenantContextTest extends TestCase
      */
     public function test_a_payload_without_the_context_leaves_none()
     {
-        $context = app(TenantContext::class);
+        $context = new TenantContext;
         $context->enter($this->a['tenant']->id);
         $context->bypass(fn () => $context->fromPayload(null));
 
         $this->assertNull($context->id());
         $this->assertFalse($context->bypassing());
+    }
+
+    /**
+     * A command a test runs starts with no association, as a process does:
+     * a command that reads an association's records without bypass() fails
+     * in the tests as it would in production (TestCase).
+     */
+    public function test_a_command_starts_with_none()
+    {
+        $seen = [];
+        Artisan::command('fieste:test-context', function () use (&$seen) {
+            $context = app(TenantContext::class);
+            $seen[] = [$context->id(), $context->bypassing()];
+        });
+
+        $this->actingAs($this->a['organizer']);
+        $this->artisan('fieste:test-context')->assertSuccessful();
+        $this->withoutMockingConsoleOutput()->artisan('fieste:test-context');
+
+        $this->assertSame([[null, false], [null, false]], $seen);
     }
 
     public function test_each_request_and_job_starts_with_none()
@@ -191,6 +216,7 @@ class TenantContextTest extends TestCase
         app()->forgetScopedInstances();
 
         $this->assertNull(app(TenantContext::class)->id());
+        $this->assertFalse(app(TenantContext::class)->bypassing());
     }
 
     /**
@@ -229,6 +255,24 @@ class TenantContextTest extends TestCase
         return function () use (&$seen) {
             $this->assertNotEmpty($seen);
 
+            return $seen;
+        };
+    }
+
+    /**
+     * The context each request ends with: association and bypass.
+     *
+     * @return callable(): list<array{int|null, bool}>
+     */
+    private function contextAtTheEndOfEachRequest(): callable
+    {
+        $seen = [];
+        Event::listen(RequestHandled::class, function () use (&$seen) {
+            $context = app(TenantContext::class);
+            $seen[] = [$context->id(), $context->bypassing()];
+        });
+
+        return function () use (&$seen) {
             return $seen;
         };
     }

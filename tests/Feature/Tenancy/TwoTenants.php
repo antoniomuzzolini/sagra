@@ -21,6 +21,7 @@ use App\Models\Supply;
 use App\Models\SupplyAttachment;
 use App\Models\Tenant;
 use App\Models\Till;
+use App\Support\TenantContext;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\DB;
@@ -190,16 +191,19 @@ trait TwoTenants
 
     /**
      * What a queue worker starts from: no request, no session, no person,
-     * no resolved state.
+     * no resolved state. The test keeps its own TenantContext: the commands
+     * it runs next start with one of their own (TestCase).
      */
     protected function resetToAWorker(): void
     {
+        $test = app(TenantContext::class);
         app('session.store')->flush();
         // The console's own request, as SetRequestForConsole makes it.
         app()->instance('request', Request::create(config('app.url')));
         app('auth')->forgetGuards();
         app()->forgetScopedInstances();
         Facade::clearResolvedInstances();
+        app()->instance(TenantContext::class, $test);
         $this->assertTrue(auth()->guest());
     }
 

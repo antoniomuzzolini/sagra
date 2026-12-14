@@ -28,6 +28,6 @@ final class OrderItemPolicy extends Policy
     {
         return $item->area_id === null
             ? Response::denyAsNotFound()
-            : $this->areaRecord($person, $item, $item->area_id);
+            : $this->changeInArea($person, $item->area_id);
     }
 }

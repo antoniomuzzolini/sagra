@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Order;
 use App\Models\Till;
 use App\Support\Access;
+use App\Support\TenantRule;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -28,7 +29,6 @@ class TillController extends Controller
         Gate::authorize('create', [Till::class, $data['area_id'] ?? null]);
 
         Till::create([
-            'tenant_id' => $request->user()->tenant_id,
             'event_id' => $current->id,
             ...$data,
         ]);
@@ -76,7 +76,7 @@ class TillController extends Controller
 
         $data = $request->validate([
             'products' => ['present', 'array'],
-            'products.*' => [Rule::exists('products', 'id')->where('event_id', $till->event_id)],
+            'products.*' => [TenantRule::exists('products')->where('event_id', $till->event_id)],
         ]);
 
         $till->products()->sync($data['products']);
@@ -93,7 +93,7 @@ class TillController extends Controller
         $current = $access->currentEvent();
 
         $data = $request->validate([
-            'till_id' => ['nullable', Rule::exists('tills', 'id')->where('event_id', $current?->id)],
+            'till_id' => ['nullable', TenantRule::exists('tills')->where('event_id', $current?->id)],
         ]);
         // Who no longer sells at the edition doesn't work at its tills (D27).
         if ($current !== null) {

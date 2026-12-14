@@ -7,6 +7,7 @@ use App\Models\Area;
 use App\Models\Supplier;
 use App\Models\Supply;
 use App\Support\Access;
+use App\Support\TenantRule;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -80,7 +81,6 @@ class SupplyController extends Controller
         Gate::authorize('create', [Supply::class, $data['area_id'] ?? null]);
 
         Supply::create([
-            'tenant_id' => $request->user()->tenant_id,
             'event_id' => $current->id,
             ...$data,
         ]);
@@ -118,7 +118,7 @@ class SupplyController extends Controller
         return $request->validate([
             'area_id' => ['nullable', Rule::exists('areas', 'id')->where('event_id', $eventId)],
             'sub_area_id' => ['nullable', Rule::exists('sub_areas', 'id')->where('area_id', $request->input('area_id'))],
-            'supplier_id' => ['nullable', Rule::exists('suppliers', 'id')->where('tenant_id', $request->user()->tenant_id)],
+            'supplier_id' => ['nullable', TenantRule::exists('suppliers')],
             'type' => ['required', Rule::enum(SupplyType::class)],
             'description' => ['required', 'string', 'max:255'],
             'cost' => ['nullable', 'numeric', 'min:0', 'max:9999999'],

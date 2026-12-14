@@ -26,11 +26,11 @@ final class SupplyPolicy extends Policy
 
     public function update(Person $person, Supply $supply): Response
     {
-        return $this->areaRecord($person, $supply, $supply->area_id);
+        return $this->changeInArea($person, $supply->area_id);
     }
 
     public function delete(Person $person, Supply $supply): Response
     {
-        return $this->areaRecord($person, $supply, $supply->area_id);
+        return $this->changeInArea($person, $supply->area_id);
     }
 }

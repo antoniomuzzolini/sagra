@@ -12,6 +12,7 @@ use App\Notifications\ShiftReminder;
 use App\Notifications\SignInWithPassword;
 use App\Notifications\SubstitutionRequested;
 use App\Notifications\TestNotification;
+use App\Support\TenantContext;
 use Closure;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -73,12 +74,16 @@ class QueuedNotificationsTest extends TestCase
     {
         config(['queue.default' => 'database']);
 
-        // Each association's manager sends one to their own candidate.
+        // Each association's manager sends one to their own candidate, from
+        // their request.
         foreach ([$this->a, $this->b] as $tenant) {
             $this->actingAs($tenant['manager']);
-            $tenant['candidate']->notify($make($tenant));
+            $this->inContextOf($tenant['manager'], fn () => $tenant['candidate']->notify($make($tenant)));
         }
-        $this->assertSame(2, DB::table('jobs')->count());
+        $this->assertSame(
+            [['id' => $this->a['tenant']->id, 'bypass' => false], ['id' => $this->b['tenant']->id, 'bypass' => false]],
+            DB::table('jobs')->orderBy('id')->pluck('payload')->map(fn (string $payload) => json_decode($payload, true)[TenantContext::PAYLOAD_KEY])->all(),
+        );
 
         $this->resetToAWorker();
 

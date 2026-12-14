@@ -20,7 +20,6 @@ class ProductController extends Controller
         abort_if($current === null, 404);
 
         Product::create([
-            'tenant_id' => $request->user()->tenant_id,
             'event_id' => $current->id,
             ...$this->validated($request, $current->id),
         ]);

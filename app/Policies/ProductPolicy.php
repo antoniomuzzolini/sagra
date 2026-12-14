@@ -16,11 +16,11 @@ final class ProductPolicy extends Policy
 {
     public function update(Person $person, Product $product): Response
     {
-        return $this->organizerRecord($person, $product);
+        return $this->organizer($person);
     }
 
     public function delete(Person $person, Product $product): Response
     {
-        return $this->organizerRecord($person, $product);
+        return $this->organizer($person);
     }
 }

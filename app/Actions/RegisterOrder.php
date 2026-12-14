@@ -9,6 +9,7 @@ use App\Models\Order;
 use App\Models\Person;
 use App\Models\Product;
 use App\Models\Till;
+use App\Support\TenantRule;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -63,7 +64,7 @@ final class RegisterOrder
             'items' => ['required', 'array', 'min:1'],
             'items.*.product_id' => [
                 'required',
-                Rule::exists('products', 'id')->where('event_id', $event->id)->where('active', true),
+                TenantRule::exists('products')->where('event_id', $event->id)->where('active', true),
                 // A till only sells what's on its menu.
                 ...($till ? [Rule::in($till->sellableProducts()->pluck('id')->all())] : []),
             ],

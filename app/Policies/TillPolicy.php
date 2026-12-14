@@ -28,11 +28,11 @@ final class TillPolicy extends Policy
      */
     public function update(Person $person, Till $till): Response
     {
-        return $this->areaRecord($person, $till, $till->area_id);
+        return $this->changeInArea($person, $till->area_id);
     }
 
     public function delete(Person $person, Till $till): Response
     {
-        return $this->areaRecord($person, $till, $till->area_id);
+        return $this->changeInArea($person, $till->area_id);
     }
 }
