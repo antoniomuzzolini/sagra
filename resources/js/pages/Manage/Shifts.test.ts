@@ -1,6 +1,6 @@
 import { mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineComponent, reactive } from 'vue';
+import { defineComponent, nextTick, reactive } from 'vue';
 import Shifts from './Shifts.vue';
 
 /**
@@ -8,11 +8,16 @@ import Shifts from './Shifts.vue';
  * signed up, and no action. The server leaves out the people and the
  * invite link; the page shows none of what needs them.
  *
- * @see docs/review/03-roadmap.md step 9.4
+ * With an edition one works in, the list "da avvisare" comes first.
+ *
+ * @see docs/review/03-roadmap.md steps 9.4 and 12
  */
 
 const page = vi.hoisted(() => ({
-    props: { eventContext: { current: { id: 1, name: 'Sagra 2026', readOnly: true }, options: [] }, flash: { magicLink: null } },
+    props: {
+        eventContext: { current: { id: 1, name: 'Sagra 2026', readOnly: true }, options: [] },
+        flash: { magicLink: null as Record<string, unknown> | null },
+    },
 }));
 
 vi.mock('@inertiajs/vue3', () => ({
@@ -73,7 +78,9 @@ describe('Gestione turni', () => {
     beforeEach(() => vi.stubGlobal('route', (name: string) => name));
     afterEach(() => {
         page.props.eventContext.current.readOnly = true;
+        page.props.flash.magicLink = null;
         vi.unstubAllGlobals();
+        document.body.innerHTML = '';
     });
 
     it('shows a closed edition with who signed up and no action', () => {
@@ -100,6 +107,39 @@ describe('Gestione turni', () => {
         }
         expect(buttons(wrapper)).toEqual(
             expect.arrayContaining(['Turno', 'Volontario', 'Invita volontari', 'Replica', 'Conferma', 'Rifiuta', 'Rimuovi']),
+        );
+    });
+
+    it('lists whom to tell by hand above the shifts (step 12)', () => {
+        page.props.eventContext.current.readOnly = false;
+        const notices = [
+            {
+                id: 5,
+                kind: 'reminder' as const,
+                area: 'Bar',
+                personName: 'Anna',
+                personPhone: '333 1234567',
+                message: 'Ti ricordiamo il tuo turno.',
+            },
+        ];
+        const wrapper = mount(Shifts, { props: { ...props, people: [], inviteUrl: 'https://fieste.test/join/x', notices } });
+
+        const text = wrapper.text();
+        expect(text).toContain('Da avvisare (1)');
+        expect(text.indexOf('Da avvisare')).toBeLessThan(text.indexOf('Cucina'));
+        expect(wrapper.find('a[href^="https://wa.me/393331234567"]').exists()).toBe(true);
+    });
+
+    it('sends a magic link on WhatsApp to the Italian number (step 12)', async () => {
+        page.props.eventContext.current.readOnly = false;
+        page.props.flash.magicLink = { personId: 12, personName: 'Bruno', personPhone: '333 7654321', url: 'https://fieste.test/l/abc' };
+
+        mount(Shifts, { props: { ...props, people: [], inviteUrl: 'https://fieste.test/join/x' }, attachTo: document.body });
+        await nextTick();
+
+        const whatsapp = Array.from(document.body.querySelectorAll('a')).find((link) => link.textContent?.includes('Invia su WhatsApp'));
+        expect(whatsapp?.getAttribute('href')).toBe(
+            `https://wa.me/393337654321?text=${encodeURIComponent('Ciao Bruno! Ecco il tuo link personale per i turni: https://fieste.test/l/abc')}`,
         );
     });
 });

@@ -4,11 +4,8 @@ namespace App\Notifications;
 
 use App\Models\Person;
 use App\Models\Shift;
-use Illuminate\Bus\Queueable;
-use Illuminate\Contracts\Queue\ShouldQueue;
+use App\Notifications\Base\FiesteNotification;
 use Illuminate\Notifications\Messages\MailMessage;
-use Illuminate\Notifications\Notification;
-use NotificationChannels\WebPush\WebPushChannel;
 use NotificationChannels\WebPush\WebPushMessage;
 
 /**
@@ -16,41 +13,25 @@ use NotificationChannels\WebPush\WebPushMessage;
  * shifts, so they can confirm it while the intention is fresh. The link
  * opens Gestione turni, where confirming happens (ADR-009).
  */
-class AvailabilityReceived extends Notification implements ShouldQueue
+class AvailabilityReceived extends FiesteNotification
 {
-    use Queueable;
-
     public function __construct(public Person $volunteer, public Shift $shift) {}
-
-    public function via(object $notifiable): array
-    {
-        return array_values(array_filter([
-            $notifiable->pushSubscriptions()->exists() ? WebPushChannel::class : null,
-            $notifiable->email ? 'mail' : null,
-        ]));
-    }
 
     public function toWebPush(object $notifiable): WebPushMessage
     {
-        return (new WebPushMessage)
-            ->title("{$this->volunteer->name} si è offerto")
-            ->body("{$this->shift->area->name}, {$this->when()} — tocca per confermare")
-            ->data(['url' => route('manage.shifts')]);
+        return $this->push("{$this->volunteer->name} si è offerto", "{$this->shift->area->name}, ".self::when($this->shift).' — tocca per confermare');
     }
 
     public function toMail(object $notifiable): MailMessage
     {
-        return (new MailMessage)
+        return $this->mail($notifiable, $this->shift->area->event->name)
             ->subject("Nuova disponibilità per {$this->shift->area->name}")
-            ->greeting("Ciao {$notifiable->name}!")
-            ->line("{$this->volunteer->name} si è offerto per il turno di {$this->shift->area->name} di {$this->when()}.")
-            ->action('Vai a confermare', route('manage.shifts'))
-            ->salutation("A presto,\n{$this->shift->area->event->name}");
+            ->line("{$this->volunteer->name} si è offerto per il turno di {$this->shift->area->name} di ".self::when($this->shift).'.')
+            ->action('Vai a confermare', $this->destination());
     }
 
-    private function when(): string
+    protected function destination(): string
     {
-        return $this->shift->starts_at->locale('it')->isoFormat('dddd D MMMM')
-            .', ore '.$this->shift->starts_at->format('H:i').'–'.$this->shift->ends_at->format('H:i');
+        return route('manage.shifts');
     }
 }

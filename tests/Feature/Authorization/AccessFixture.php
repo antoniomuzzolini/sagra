@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\Authorization;
 
+use App\Enums\ManualNoticeKind;
 use App\Enums\SignupStatus;
 use App\Models\Area;
 use App\Models\Event;
+use App\Models\ManualNotice;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Person;
@@ -30,7 +32,8 @@ use Illuminate\Support\Facades\Storage;
  *
  * Areas: Cucina and Bar in the current edition, Cucina in the past one.
  * Each has the same records (`sets`): a shift with an assigned and a
- * pending signup, a supply with its attachment, a till selling a product,
+ * pending signup, the assigned one's entry on the list "da avvisare"
+ * (step 12), a supply with its attachment, a till selling a product,
  * an order at that till with a line to prepare, a spare till with no
  * orders. The two Cucinas also carry their edition's own records: a till
  * with no area and its order, and an order with no till (older data).
@@ -115,6 +118,16 @@ trait AccessFixture
         $candidate = Person::factory()->create(['tenant_id' => $tenantId, 'name' => "Candidato {$name}"]);
         $signup = ShiftSignup::factory()->assigned()->create(['shift_id' => $shift->id, 'person_id' => $volunteer->id]);
         $pending = ShiftSignup::factory()->create(['shift_id' => $shift->id, 'person_id' => $candidate->id, 'status' => SignupStatus::Available]);
+        // The volunteer has no channel: their confirmation is to tell by hand.
+        $notice = ManualNotice::query()->create([
+            'tenant_id' => $tenantId,
+            'area_id' => $area->id,
+            'person_id' => $volunteer->id,
+            'shift_signup_id' => $signup->id,
+            'kind' => ManualNoticeKind::Confirmed,
+            'message' => "Sei confermato per il turno di {$name}.",
+            'until' => $shift->starts_at,
+        ]);
 
         $supply = Supply::factory()->create(['event_id' => $event->id, 'area_id' => $area->id, 'supplier_id' => $this->supplier->id, 'description' => "Gas {$name}"]);
         $path = "supplies/{$supply->id}/fattura.pdf";
@@ -145,7 +158,7 @@ trait AccessFixture
         ]);
 
         return compact(
-            'event', 'area', 'subArea', 'role', 'shift', 'volunteer', 'candidate', 'signup', 'pending',
+            'event', 'area', 'subArea', 'role', 'shift', 'volunteer', 'candidate', 'signup', 'pending', 'notice',
             'supply', 'attachment', 'product', 'till', 'spareTill', 'order', 'item',
         ) + ['day' => $day->toDateString()];
     }

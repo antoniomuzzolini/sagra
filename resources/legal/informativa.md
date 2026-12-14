@@ -57,6 +57,9 @@ I tuoi dati non vengono venduti, né usati per pubblicità.
   la richiesta viene registrata. Nei turni vedono i recapiti di chi è
   iscritto, per poterlo contattare.
 - Gli altri volontari non vedono i tuoi recapiti.
+- WhatsApp (Meta), se un referente ti scrive da Fieste perché non ricevi
+  le notifiche: il messaggio parte dal suo telefono, e WhatsApp riceve il
+  tuo numero e il testo, come per ogni altro suo messaggio.
 - I fornitori tecnici di Fieste, che lo sono per conto dell'associazione:
   il server e il database (nell'Unione Europea), il servizio che invia le
   email e i servizi di notifica dei browser (Google, Apple, Mozilla). Questi
@@ -78,8 +81,10 @@ I tuoi dati non vengono venduti, né usati per pubblicità.
 ## Cosa succede se non li dai
 
 Senza un nome non puoi iscriverti ai turni. Telefono ed email sono
-facoltativi: senza, non ricevi i promemoria, e per rientrare da un altro
-telefono chiedi un nuovo link ai referenti.
+facoltativi. Senza email e senza le notifiche del browser, promemoria,
+conferme e turni annullati non ti arrivano da soli: te li manda a mano un
+referente, se ha il tuo telefono. Per rientrare da un altro telefono chiedi
+un nuovo link ai referenti.
 
 ## I tuoi diritti
 

@@ -31,6 +31,7 @@ quando e chi ha accettato).
 | Accesso al servizio (link d'accesso, password, sessioni) | Volontari, organizzatori, responsabili | Email o telefono, hash di password e token, IP e browser delle sessioni | Fornitore del server |
 | Invio di email (link d'accesso, inviti, promemoria, notifiche) | Volontari, organizzatori, responsabili | Email, nome, testo del messaggio | Fornitore delle email |
 | Notifiche push ai browser | Volontari, organizzatori, responsabili | Indirizzo del dispositivo, messaggio cifrato | Google, Apple, Mozilla |
+| Elenco «da avvisare»: chi le notifiche non raggiungono, da avvisare a mano (step 12) | Volontari | Nome, telefono, testo del messaggio | Fornitore del server |
 
 ## Trasferimenti fuori dall'Unione Europea
 
@@ -39,6 +40,12 @@ ricevono l'indirizzo del dispositivo e un messaggio cifrato end-to-end
 (Web Push, RFC 8291), che non possono leggere. [da completare: base del
 trasferimento, per esempio il Data Privacy Framework UE-USA per i
 fornitori certificati.]
+
+Il pulsante «Scrivi su WhatsApp» dell'elenco «da avvisare», come le altre
+condivisioni su WhatsApp, apre WhatsApp sul telefono dell'organizzatore o
+del responsabile, con numero e testo già scritti: il messaggio lo manda
+chi tocca il pulsante, quindi WhatsApp non è un sub-responsabile di Fieste.
+L'informativa per i volontari lo dice.
 
 ## Misure di sicurezza (art. 32)
 

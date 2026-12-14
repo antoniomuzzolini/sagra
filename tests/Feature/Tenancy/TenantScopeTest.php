@@ -8,6 +8,7 @@ use App\Models\Concerns\BelongsToTenant;
 use App\Models\Department;
 use App\Models\Event;
 use App\Models\MagicLink;
+use App\Models\ManualNotice;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderPaymentChange;
@@ -44,7 +45,7 @@ use Tests\TestCase;
  * closed. A new record takes the context's association. The identities and
  * the credentials are not scoped: they are found before there is a context.
  *
- * @see docs/review/03-roadmap.md steps 10.2 and 10.3
+ * @see docs/review/03-roadmap.md steps 10.2, 10.3 and 12
  */
 class TenantScopeTest extends TestCase
 {
@@ -53,7 +54,7 @@ class TenantScopeTest extends TestCase
 
     /** The models scoped to the association: the core's, then the modules'. */
     private const SCOPED = [
-        Event::class, Phase::class, Area::class, SubArea::class, Shift::class, ShiftSignup::class, PersonRole::class, Department::class,
+        Event::class, Phase::class, Area::class, SubArea::class, Shift::class, ShiftSignup::class, PersonRole::class, Department::class, ManualNotice::class,
         Supplier::class, Supply::class, SupplyAttachment::class, Till::class, Product::class, Order::class, OrderItem::class, OrderPaymentChange::class, PosTelemetryReport::class,
     ];
 

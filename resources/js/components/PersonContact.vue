@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { whatsappUrl as whatsappLink, whatsappNumber } from '@/lib/whatsapp';
 import { Mail, MessageCircle, Phone } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 
@@ -17,11 +18,9 @@ const open = ref(false);
 
 const hasContact = computed(() => Boolean(props.phone || props.email));
 
-// wa.me wants digits only; tel: tolerates the leading + but not spaces.
-const whatsappUrl = computed(() => {
-    const digits = props.phone?.replace(/[^0-9]/g, '');
-    return digits ? `https://wa.me/${digits}` : null;
-});
+// wa.me wants the international number (lib/whatsapp); tel: tolerates the
+// leading + but not spaces.
+const whatsappUrl = computed(() => (whatsappNumber(props.phone) ? whatsappLink(props.phone) : null));
 const telUrl = computed(() => (props.phone ? `tel:${props.phone.replace(/\s+/g, '')}` : null));
 const mailUrl = computed(() => (props.email ? `mailto:${props.email}` : null));
 </script>

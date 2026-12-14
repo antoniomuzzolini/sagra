@@ -3,6 +3,7 @@
 namespace Tests\Feature\Architecture;
 
 use App\Models\Area;
+use App\Models\ManualNotice;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Product;
@@ -13,6 +14,7 @@ use App\Models\Supply;
 use App\Models\SupplyAttachment;
 use App\Models\Till;
 use App\Policies\AreaPolicy;
+use App\Policies\ManualNoticePolicy;
 use App\Policies\OrderItemPolicy;
 use App\Policies\OrderPolicy;
 use App\Policies\ProductPolicy;
@@ -74,6 +76,7 @@ class AccessIsDecidedByPoliciesTest extends TestCase
     {
         $this->assertSame([
             Area::class => AreaPolicy::class,
+            ManualNotice::class => ManualNoticePolicy::class,
             Order::class => OrderPolicy::class,
             OrderItem::class => OrderItemPolicy::class,
             Product::class => ProductPolicy::class,

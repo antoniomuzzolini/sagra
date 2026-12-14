@@ -5,6 +5,7 @@ use App\Http\Controllers\Volunteer\JoinController;
 use App\Http\Controllers\Volunteer\MagicLinkController;
 use App\Http\Controllers\Volunteer\ManagerPeopleController;
 use App\Http\Controllers\Volunteer\ManagerShiftController;
+use App\Http\Controllers\Volunteer\ManualNoticeController;
 use App\Http\Controllers\Volunteer\ProfileController;
 use App\Http\Controllers\Volunteer\PushSubscriptionController;
 use App\Http\Controllers\Volunteer\RecoveryController;
@@ -49,6 +50,8 @@ Route::middleware('auth')->group(function () {
     Route::put('me/shifts/{shift}', [ManagerShiftController::class, 'update'])->name('volunteer.shifts.update');
     Route::delete('me/shifts/{shift}', [ManagerShiftController::class, 'destroy'])->name('volunteer.shifts.destroy');
     Route::post('me/shifts/{shift}/assign', [SignupController::class, 'assign'])->name('volunteer.signups.assign');
+    // "Fatto" on the list "da avvisare" of Gestione turni (step 12).
+    Route::post('me/notices/{notice}/done', [ManualNoticeController::class, 'done'])->name('volunteer.notices.done');
     // Whole-day operations from Gestione turni: their URLs and names are
     // older than the /me prefix, and stay (step 9.3).
     Route::post('areas/{area}/shifts/replicate-day', [ManagerShiftController::class, 'replicateDay'])->name('shifts.replicate-day');

@@ -3,10 +3,12 @@
 namespace App\Providers;
 
 use App\Models\Area;
+use App\Models\ManualNotice;
 use App\Models\Person;
 use App\Models\Shift;
 use App\Models\ShiftSignup;
 use App\Policies\AreaPolicy;
+use App\Policies\ManualNoticePolicy;
 use App\Policies\ShiftPolicy;
 use App\Policies\ShiftSignupPolicy;
 use App\Support\Access;
@@ -47,6 +49,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Area::class, AreaPolicy::class);
         Gate::policy(Shift::class, ShiftPolicy::class);
         Gate::policy(ShiftSignup::class, ShiftSignupPolicy::class);
+        Gate::policy(ManualNotice::class, ManualNoticePolicy::class);
 
         $this->bootTenantContext();
 

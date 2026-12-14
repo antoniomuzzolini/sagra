@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { formatDayLong, formatDayShort, formatTime } from '@/lib/event-helpers';
+import { whatsappUrl } from '@/lib/whatsapp';
 import { type MagicLinkFlash, type SharedData } from '@/types';
 import { router, useForm, usePage } from '@inertiajs/vue3';
 import { Check, Copy, CopyPlus, Pencil, Plus, Share2, Trash2, UserPlus } from 'lucide-vue-next';
@@ -228,9 +229,10 @@ async function copyMagicLink() {
 
 const magicLinkWhatsappUrl = computed(() => {
     if (!magicLink.value) return '#';
-    const text = encodeURIComponent(`Ciao ${magicLink.value.personName}! Ecco il tuo link personale per i turni: ${magicLink.value.url}`);
-    const phone = magicLink.value.personPhone?.replace(/[^0-9]/g, '');
-    return phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
+    return whatsappUrl(
+        magicLink.value.personPhone,
+        `Ciao ${magicLink.value.personName}! Ecco il tuo link personale per i turni: ${magicLink.value.url}`,
+    );
 });
 
 // Invite link (self-registration)
@@ -243,9 +245,7 @@ async function copyInvite() {
     setTimeout(() => (inviteCopied.value = false), 2000);
 }
 
-const inviteWhatsappUrl = computed(
-    () => 'https://wa.me/?text=' + encodeURIComponent(`Dai una mano anche tu! Registrati qui: ${props.inviteUrl ?? ''}`),
-);
+const inviteWhatsappUrl = computed(() => whatsappUrl(null, `Dai una mano anche tu! Registrati qui: ${props.inviteUrl ?? ''}`));
 </script>
 
 <template>

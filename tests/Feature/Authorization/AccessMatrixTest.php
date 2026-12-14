@@ -75,6 +75,7 @@ class AccessMatrixTest extends TestCase
             'POST me/shifts/{shift}/assign' => ['post', 'me/shifts/{shift}/assign', fn (array $r) => ['name' => 'Volontario al volo'], $areaAction],
             'PUT me/signups/{pending}' => ['put', 'me/signups/{pending}', fn (array $r) => ['status' => 'assigned'], $areaAction],
             'DELETE me/signups/{pending}' => ['delete', 'me/signups/{pending}', $none, $areaAction],
+            'POST me/notices/{notice}/done' => ['post', 'me/notices/{notice}/done', $none, $areaAction],
             'POST areas/{area}/shifts/replicate-day' => ['post', 'areas/{area}/shifts/replicate-day', fn (array $r) => [
                 'source_date' => $r['day'], 'target_date' => date('Y-m-d', strtotime($r['day'].' +1 day')),
             ], $areaAction],

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import Progress from '@/components/Progress.vue';
+import { Link } from '@inertiajs/vue3';
 import { computed } from 'vue';
 
 // How many active volunteers the automatic notifications reach (ADR-009):
 // those with a signup still standing on the event's shifts, each by the
 // channel the notifications pick. Those with none get no reminder and no
-// notice: the organizer has to tell them by hand.
+// notice: the organizer tells them by hand, from the list "da avvisare" of
+// Gestione turni (step 12).
 export interface Reach {
     active: number;
     push: number;
@@ -41,8 +43,9 @@ const unreached = computed(() => (props.reach.none === 1 ? 'Un volontario non ri
             </li>
         </ul>
         <p v-if="reach.none > 0" class="text-sm">
-            {{ unreached }} promemoria né avvisi: avvisali tu, e chiedi di aprire il proprio link e attivare le notifiche con la campanella, o di
-            lasciare un'email.
+            {{ unreached }} promemoria né avvisi: avvisali tu, dalla lista «Da avvisare» in
+            <Link :href="route('manage.shifts')" class="underline underline-offset-2">Gestione turni</Link>, con il messaggio già pronto per WhatsApp.
+            E chiedi di aprire il proprio link e attivare le notifiche con la campanella, o di lasciare un'email.
         </p>
     </section>
 </template>

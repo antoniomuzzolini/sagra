@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Casts\LocalDateTime;
 use App\Models\MagicLink;
+use App\Models\ManualNotice;
 use App\Models\OrderItem;
 use App\Models\Person;
 use App\Models\Shift;
@@ -40,6 +41,7 @@ class TimezoneConventionTest extends TestCase
         MagicLink::class => ['expires_at', 'last_used_at'],
         Person::class => ['link_requested_at'],
         OrderItem::class => ['ready_at'],
+        ManualNotice::class => ['until'],
     ];
 
     public function test_the_postgresql_connection_is_pinned_to_utc()

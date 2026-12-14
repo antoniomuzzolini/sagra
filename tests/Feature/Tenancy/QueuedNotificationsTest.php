@@ -48,7 +48,7 @@ class QueuedNotificationsTest extends TestCase
             MagicLinkRecovery::class => [fn (array $t) => new MagicLinkRecovery(route('magic-link.consume', 'token-di-prova'), $t['tenant']->name), ['Associazione %s']],
             NewShiftsAvailable::class => [fn (array $t) => new NewShiftsAvailable($t['area']), ['Cucina %s', 'Sagra %s']],
             SeatFreed::class => [fn (array $t) => new SeatFreed($t['shift']), ['Cucina %s', 'Sagra %s']],
-            ShiftCancelled::class => [fn (array $t) => new ShiftCancelled($t['area']->name, $t['event']->name, 'sabato alle 18'), ['Cucina %s', 'Sagra %s']],
+            ShiftCancelled::class => [fn (array $t) => ShiftCancelled::of($t['shift']), ['Cucina %s', 'Sagra %s']],
             ShiftReminder::class => [fn (array $t) => new ShiftReminder($t['shift']), ['Cucina %s', 'Note %s', 'Sagra %s']],
             SignInWithPassword::class => [fn (array $t) => new SignInWithPassword($t['tenant']->name), ['Associazione %s']],
             SubstitutionRequested::class => [fn (array $t) => new SubstitutionRequested($t['volunteer'], $t['shift']), ['Volontario %s', 'Cucina %s', 'Sagra %s']],

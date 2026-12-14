@@ -13,9 +13,10 @@ use Illuminate\Console\Command;
  * Reminds who is assigned to a shift starting within a day, in every
  * association: it reads them all inside TenantContext::bypass(), and sends
  * each reminder within the association of its signup, so the queued job
- * runs there (ADR-003).
+ * runs there (ADR-003). Whoever no channel reaches lands on the list "da
+ * avvisare" (ADR-009 B), once: the signup is marked reminded all the same.
  *
- * @see docs/review/03-roadmap.md step 10.3
+ * @see docs/review/03-roadmap.md steps 10.3 and 12
  */
 class SendShiftReminders extends Command
 {
@@ -29,12 +30,10 @@ class SendShiftReminders extends Command
             ->where('status', SignupStatus::Assigned)
             ->whereNull('reminded_at')
             ->whereHas('shift', fn ($query) => $query->whereBetween('starts_at', [now(), now()->addDay()]))
-            // Reach anyone with a channel: push is the primary one (D10), so a
-            // phone-only volunteer with a subscription must get the reminder
-            // too — not just those who left an email.
-            ->whereHas('person', fn ($query) => $query
-                ->whereNotNull('email')
-                ->orWhereHas('pushSubscriptions'))
+            // Everyone assigned, with a channel or not: whoever no channel
+            // reaches goes to the list "da avvisare" (Person::notify()), and
+            // is reminded by hand.
+            ->whereHas('person')
             ->with(['shift.area.event', 'person'])
             ->get()
             // An edition with the shifts module off says nothing (D24). The

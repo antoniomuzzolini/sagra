@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Manage;
 use App\Enums\SignupStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Area;
+use App\Models\ManualNotice;
 use App\Models\Person;
 use App\Models\Shift;
 use App\Models\ShiftSignup;
@@ -20,8 +21,11 @@ use Inertia\Response;
  * ("ci sono", recap, substitutions) lives on the universal /me page.
  *
  * A role of an edition that closed reads its shifts (D27): without the
- * people of the association, the invite link and the contacts of who
- * signed up, as there is no one to assign or call.
+ * people of the association, the invite link, the contacts of who signed
+ * up and the list "da avvisare", as there is no one to assign or call.
+ *
+ * The list "da avvisare" (ADR-009 B, step 12) holds whom a notification
+ * that asks them to act could not reach, in the areas the person runs.
  */
 class ShiftManagementController extends Controller
 {
@@ -82,6 +86,21 @@ class ShiftManagementController extends Controller
                 'people' => Person::query()->where('tenant_id', $person->tenant_id)->orderBy('name')->get(['id', 'name'])
                     ->map(fn (Person $p) => ['id' => $p->id, 'name' => $p->name]),
                 'inviteUrl' => route('join.show', $person->tenant->inviteToken()),
+                // Whom no notification reached, to tell by hand (ADR-009 B).
+                'notices' => ManualNotice::query()
+                    ->toTell($managed)
+                    ->with(['person', 'area'])
+                    ->orderBy('until')
+                    ->orderBy('id')
+                    ->get()
+                    ->map(fn (ManualNotice $notice) => [
+                        'id' => $notice->id,
+                        'kind' => $notice->kind->value,
+                        'area' => $notice->area->name,
+                        'personName' => $notice->person->name,
+                        'personPhone' => $notice->person->phone,
+                        'message' => $notice->message,
+                    ]),
             ]),
             'shifts' => $shifts->map(fn (Shift $shift) => [
                 'id' => $shift->id,

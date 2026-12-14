@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\Tenancy;
 
+use App\Enums\ManualNoticeKind;
 use App\Enums\SignupStatus;
 use App\Models\Area;
 use App\Models\Event;
+use App\Models\ManualNotice;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderPaymentChange;
@@ -85,6 +87,16 @@ trait TwoTenants
         // candidate has only said "ci sono" (moderation).
         $signup = ShiftSignup::factory()->assigned()->create(['shift_id' => $shift->id, 'person_id' => $volunteer->id]);
         $pending = ShiftSignup::factory()->create(['shift_id' => $shift->id, 'person_id' => $candidate->id, 'status' => SignupStatus::Available]);
+        // Whom a notification could not reach, to tell by hand (step 12).
+        $notice = ManualNotice::query()->create([
+            'tenant_id' => $tenant->id,
+            'area_id' => $area->id,
+            'person_id' => $volunteer->id,
+            'shift_signup_id' => $signup->id,
+            'kind' => ManualNoticeKind::Confirmed,
+            'message' => "Sei confermato per il turno di Cucina {$marker}.",
+            'until' => $shift->starts_at,
+        ]);
         $volunteer->createMagicLink();
 
         $product = Product::factory()->create(['event_id' => $event->id, 'area_id' => $area->id, 'sub_area_id' => $subArea->id, 'name' => "Panino {$marker}"]);
@@ -148,7 +160,7 @@ trait TwoTenants
 
         return compact(
             'tenant', 'organizer', 'manager', 'volunteer', 'candidate', 'event', 'area', 'subArea', 'managerRole',
-            'shift', 'signup', 'pending', 'product', 'till', 'spareTill', 'spareEvent', 'order', 'item', 'supplier', 'supply', 'attachment',
+            'shift', 'signup', 'pending', 'notice', 'product', 'till', 'spareTill', 'spareEvent', 'order', 'item', 'supplier', 'supply', 'attachment',
         ) + ['marker' => $marker, 'day' => $day->toDateString()];
     }
 

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Casts\LocalDateTime;
 use App\Enums\Role;
+use App\Notifications\Base\FiesteNotification;
 use App\Support\TenantContext;
 use Closure;
 use Database\Factories\PersonFactory;
@@ -27,7 +28,10 @@ use NotificationChannels\WebPush\HasPushSubscriptions;
  * association: a link or a recovery may ask from a device signed in to
  * another one, or from none.
  *
- * @see docs/review/03-roadmap.md step 10.3
+ * A notification that asks the person to act and finds no channel to
+ * reach them goes to the list "da avvisare" (ADR-009 B): see notify().
+ *
+ * @see docs/review/03-roadmap.md steps 10.3 and 12
  */
 class Person extends Authenticatable
 {
@@ -35,7 +39,9 @@ class Person extends Authenticatable
     use HasFactory;
 
     use HasPushSubscriptions;
-    use Notifiable;
+    use Notifiable {
+        notify as private deliver;
+    }
     use SoftDeletes;
 
     /**
@@ -137,6 +143,28 @@ class Person extends Authenticatable
         return $this->hasMany(PersonRole::class);
     }
 
+    public function manualNotices(): HasMany
+    {
+        return $this->hasMany(ManualNotice::class);
+    }
+
+    /**
+     * Sends a notification, as Laravel does. One that asks the person to
+     * act (a reminder, a confirmation, a cancelled shift) and finds no
+     * channel to reach them goes to the list "da avvisare" instead: whoever
+     * runs the area tells them by hand (ADR-009 B).
+     *
+     * @param  mixed  $instance
+     */
+    public function notify($instance): void
+    {
+        $notice = $instance instanceof FiesteNotification && $instance->via($this) === []
+            ? $instance->manualNotice($this)
+            : null;
+
+        $notice === null ? $this->deliver($instance) : $notice->keep();
+    }
+
     public function magicLinks(): HasMany
     {
         return $this->hasMany(MagicLink::class);
@@ -176,7 +204,8 @@ class Person extends Authenticatable
      * GDPR right to erasure: scrub the personal data but keep the row and the
      * past signups as anonymized history for the per-year aggregates (§6).
      * Future commitments are cancelled (the person is leaving), access is
-     * revoked, and the row is soft-deleted so it drops out of active lists.
+     * revoked, nothing is left to tell them by hand, and the row is
+     * soft-deleted so it drops out of active lists.
      * A row deleted already keeps its deletion date.
      *
      * People are erased through App\Actions\ErasePerson (D34), which also
@@ -193,6 +222,7 @@ class Person extends Authenticatable
             $this->passwordTokens()->delete();
             $this->pushSubscriptions()->delete();
             $this->roles()->delete();
+            $this->manualNotices()->delete();
         });
 
         $this->forceFill(self::ERASED)->save();

@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Enums\ManualNoticeKind;
 use App\Enums\Module;
+use App\Models\ManualNotice;
 use App\Models\Person;
 use App\Models\Shift;
 use App\Models\ShiftSignup;
@@ -64,7 +66,13 @@ class ShiftReminderTest extends TestCase
         Notification::assertSentTo($pushOnly, ShiftReminder::class);
     }
 
-    public function test_a_volunteer_with_no_channel_is_not_reminded()
+    /**
+     * Was test_a_volunteer_with_no_channel_is_not_reminded: they were
+     * skipped, and no one knew. Now they go to the list "da avvisare", once.
+     *
+     * @see docs/review/03-roadmap.md step 12
+     */
+    public function test_a_volunteer_with_no_channel_is_reminded_by_hand()
     {
         Notification::fake();
 
@@ -72,13 +80,18 @@ class ShiftReminderTest extends TestCase
             'starts_at' => now()->addHours(20),
             'ends_at' => now()->addHours(24),
         ]);
-        // Neither email nor push: nothing to deliver on, so skip them.
+        // Neither email nor push: nothing to deliver on.
         $unreachable = Person::factory()->create(['tenant_id' => $shift->tenant_id, 'phone' => '+39 333 0000000', 'email' => null]);
-        ShiftSignup::factory()->assigned()->for($shift)->for($unreachable)->create();
+        $signup = ShiftSignup::factory()->assigned()->for($shift)->for($unreachable)->create();
 
         $this->artisan('shifts:send-reminders')->assertSuccessful();
 
         Notification::assertNothingSent();
+        $this->assertNotNull($signup->fresh()->reminded_at);
+        $this->assertSame(
+            [[$unreachable->id, $signup->id, ManualNoticeKind::Reminder]],
+            ManualNotice::query()->get()->map(fn (ManualNotice $notice) => [$notice->person_id, $notice->shift_signup_id, $notice->kind])->all(),
+        );
     }
 
     public function test_reminders_are_not_sent_twice()

@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AppLayout from '@/layouts/AppLayout.vue';
+import { whatsappUrl as whatsappLink } from '@/lib/whatsapp';
 import { type BreadcrumbItem, type MagicLinkFlash, type SharedData } from '@/types';
 import { Head, useForm, usePage } from '@inertiajs/vue3';
 import { Check, Copy, KeyRound, Link2, Pencil, Trash2 } from 'lucide-vue-next';
@@ -123,9 +124,10 @@ function regenerateInvite() {
 
 const whatsappUrl = computed(() => {
     if (!magicLink.value) return '#';
-    const text = encodeURIComponent(`Ciao ${magicLink.value.personName}! Ecco il tuo link personale per i turni: ${magicLink.value.url}`);
-    const phone = magicLink.value.personPhone?.replace(/[^0-9]/g, '');
-    return phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
+    return whatsappLink(
+        magicLink.value.personPhone,
+        `Ciao ${magicLink.value.personName}! Ecco il tuo link personale per i turni: ${magicLink.value.url}`,
+    );
 });
 </script>
 

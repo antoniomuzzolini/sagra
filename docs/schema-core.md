@@ -187,7 +187,7 @@ rende banale la vista copertura.
 | assigned_at | timestamptz, nullable | |
 | assigned_by | FK people, nullable, null on delete | chi ha confermato l'assegnazione (la persona stessa se conferma da sé, come organizzatore o responsabile dell'area); null se non assegnato. *(Era FK `users`: D19 l'ha ricreata verso `people`, azzerando i valori storici sulle installazioni esistenti.)* |
 | substitution_requested_at | timestamptz, nullable | richiesta di sostituzione di chi è assegnato |
-| reminded_at | timestamptz, nullable | quando è stato inviato il promemoria del turno |
+| reminded_at | timestamptz, nullable | quando è stato inviato il promemoria del turno *(dallo step 12 anche quando, senza canali, è finito nell'elenco «da avvisare»)* |
 
 Vincoli: unique `(shift_id, person_id)`.
 Copertura turno = `count(status = assigned)` vs `needed_people`.
@@ -198,6 +198,30 @@ colonna `substitution_requested_at`, aggiunta con `reminded_at` dalla
 migrazione `2026_06_11_000012_add_substitution_and_reminder_to_shift_signups_table`:
 chi è assegnato la segna, i responsabili dell'area ricevono una notifica e
 la risolvono moderando l'iscrizione.)*
+
+### manual_notices — chi avvisare a mano *(step 12, ADR-009 B)*
+
+Una notifica che chiede un'azione (promemoria, conferma, turno annullato)
+e non trova canali per raggiungere la persona (né push né email) finisce
+qui. Gestione turni mostra le voci aperte a chi gestisce l'area, con il
+messaggio pronto per WhatsApp; «Fatto» le chiude.
+
+| Colonna | Tipo | Note |
+|---|---|---|
+| id | bigint PK | |
+| tenant_id | FK tenants, cascade | scope dell'associazione (ADR-003 B) |
+| area_id | FK areas, cascade | l'area del turno: decide chi la vede e chi la chiude |
+| person_id | FK people, cascade | l'anonimizzazione cancella le voci della persona |
+| shift_signup_id | FK shift_signups, nullable, cascade | l'iscrizione di promemoria e conferma: se va via, va via la voce; null per un turno annullato, che ha portato con sé le iscrizioni |
+| kind | string: `reminder` \| `confirmed` \| `cancelled` | enum `App\Enums\ManualNoticeKind` |
+| message | text | la frase della mail, com'era allora |
+| until | timestamptz | l'inizio del turno, ora locale (D36): dopo, la voce non si mostra |
+| done_at | timestamp, nullable | quando qualcuno l'ha segnata come fatta |
+| created_at, updated_at | timestamp | |
+
+Vincoli: unique `(shift_signup_id, kind)`: avvisare di nuovo riapre la
+voce. Promemoria e conferme si mostrano solo finché l'iscrizione è
+`assigned`.
 
 ### person_roles — ruoli scoped
 

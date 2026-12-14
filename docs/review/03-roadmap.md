@@ -9122,6 +9122,9 @@ Dipende da: 9.1, 0.2, 6, 5.1 · Stima complessiva: 4 giorni
     e `bypass` leggono.
 - **Le suite:** SQLite e PostgreSQL 1867 test, concorrenza 15, frontend
   205. Pint, ESLint e Prettier puliti; il frontend non cambia.
+- **In CI**, sul commit `12139cb` (annotato dal 12, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1867 test e i 15 di
+  concorrenza; `:12139cb…` è su GHCR.
 
 *Completato quando*
 - **Come il 10.2:**
@@ -9134,7 +9137,7 @@ Dipende da: 9.1, 0.2, 6, 5.1 · Stima complessiva: 4 giorni
 - **Tutti i percorsi da ospite:** login, remember, reset, join, link
   magico, recupero e registrazione: `GuestPathsTest`.
 - **L'abbinamento e `/pos` non si applicano:** l'11.1 non è fatto.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):**
   - Non ci sono migrazioni.
   - **Il blocco 10 è completo e va in produzione intero** (§8): 10.1, 10.2
@@ -9256,17 +9259,247 @@ D23, D29, D30 · Stima complessiva: 4-5 giorni
 modalità dispositivo. Altrimenti vale il ripiego D30, e 4.5 si fa con
 l'account dedicato.
 
-### 12 — Classe base delle notifiche e ripiego manuale (ADR-009 B)
+### 12 — Classe base delle notifiche e ripiego manuale (ADR-009 B) ✔ fatto (14/12/2026)
 
 Dipende da: 0.7, 3.3, 1.6, 1.7 · Stima: 2 giorni
 
-*Cosa*
-- `FiesteNotification` con `via()`, formato delle date e URL comuni;
-- lista "da avvisare" per chi non ha canali, con un link `wa.me`
-  precompilato (prefisso `+39` aggiunto in modo euristico finché non arriva
-  la normalizzazione dei telefoni).
+**Esito.**
+- **Le 10 notifiche hanno una classe base, `FiesteNotification`.** Sta in
+  `app/Notifications/Base/` e tiene le parti comuni:
+  - i canali: la preferenza, poi il push se c'è, poi la mail se c'è;
+  - le date: il giorno e le ore in italiano, scritti una volta sola;
+  - la destinazione del push, che ogni notifica dichiara;
+  - il saluto e la firma della mail.
+  - Le notifiche dicono le stesse cose di prima: `ChannelsTest` e
+    `RenderingTest` non cambiano.
+  - Solo le due risposte a un recupero tengono il loro `via()`: vanno
+    sempre e solo per mail, all'indirizzo con cui è arrivata la richiesta.
+- **Chi non ha un canale finisce nella lista «Da avvisare».** Vale per le
+  tre notifiche che chiedono di fare qualcosa: il promemoria, la conferma
+  e il turno annullato.
+  - Prima si perdevano: la conferma e l'annullamento non partivano, e il
+    promemoria saltava chi non aveva email né push.
+  - La voce dice quello che avrebbe detto la mail, con le note del turno
+    nel promemoria.
+  - Una voce per iscrizione e tipo. Se la stessa cosa va detta di nuovo,
+    la voce si riapre, anche se era fatta.
+  - La voce resta finché il turno non comincia. Esce prima se è fatta, o
+    se la persona non è più assegnata.
+- **La lista sta in Gestione turni, sopra i turni.**
+  - L'organizzatrice vede le aree dell'edizione corrente, il responsabile
+    le sue.
+  - Ogni voce ha il nome, il tipo, l'area e il messaggio.
+  - «Scrivi su WhatsApp» apre la chat con il messaggio già pronto. Senza
+    telefono la voce dice di avvisare di persona.
+  - «Fatto» toglie la voce.
+- **La riga della portata (3.3) rimanda alla lista**, in dashboard.
+- **I link WhatsApp aggiungono il prefisso `39`** ai numeri senza prefisso
+  internazionale. Vale anche per i 4 link `wa.me` che c'erano già: un
+  «333…» finiva in Francia, al `+33`.
+- **Chi viene cancellato esce anche dalla lista.**
+- **L'informativa e il registro dei trattamenti** citano WhatsApp: riceve
+  il numero e il testo quando un referente scrive dal suo telefono.
+- **La QA nel browser ha trovato un errore mio, corretto prima del
+  commit.** In Volontari e nell'invito di un account il dialogo del link
+  non si apriva più: il `computed` della pagina si chiamava come l'helper
+  e lo nascondeva. Ora c'è un test per ognuno dei 4 link `wa.me`.
+- **Test:**
+  - 54 nuovi, 23 del backend e 31 del frontend: 50 rossi sul codice di
+    prima, 4 verdi prima e dopo;
+  - 19 righe nuove nelle matrici e negli inventari, per la rotta, il
+    modello e la tabella nuovi;
+  - le suite: SQLite e PostgreSQL 1909, concorrenza 15, frontend 236.
 
-*Test:* `ChannelsTest` e `RenderingTest` invariati; un test sulla lista.
+*Codice*
+- **`FiesteNotification`**, nuova: `via()`, `day()` e `when()`,
+  `push()`, `mail()`, `destination()` astratta e `manualNotice()`, che
+  di base non dà nessuna voce.
+- **Le 10 notifiche** la estendono:
+  - `NewShiftsAvailable` e `SeatFreed` dichiarano la preferenza;
+  - `ShiftReminder`, `AssignmentConfirmed` e `ShiftCancelled` danno la
+    loro voce;
+  - il costruttore di `ShiftCancelled` riceve anche l'area e l'inizio del
+    turno, che dopo la cancellazione non c'è più.
+- **`ManualNotice`**, nuovo, con la tabella `manual_notices` e l'enum
+  `ManualNoticeKind`:
+  - ha lo scope dell'associazione;
+  - `keep()` crea la voce, o riapre quella della stessa iscrizione e
+    tipo;
+  - `toTell()` dà le voci da fare nelle aree date.
+- **`Person::notify()`** prende la voce quando la notifica non ha canali,
+  e altrimenti la manda. `anonymize()` cancella le voci della persona.
+- **Il comando dei promemoria** non filtra più chi ha un canale: chi non
+  ne ha va nella lista. Il conteggio che stampa comprende anche questi.
+- **`ManualNoticePolicy`** (`update`: chi può cambiare l'area) e la rotta
+  `POST me/notices/{notice}/done`, con il suo controller.
+- **Gestione turni** passa le voci alla pagina, con il nome, il telefono,
+  l'area e il messaggio.
+- **Il frontend:**
+  - `lib/whatsapp.ts`, nuovo: il numero per WhatsApp e il link;
+  - `ManualNoticeList.vue`, nuovo, nella pagina di Gestione turni;
+  - `AreaShiftBoard`, `People/Index`, `AccountInviteDialog` e
+    `PersonContact` usano l'helper;
+  - `NotificationReach` rimanda alla lista.
+- **La documentazione:** l'informativa, il registro dei trattamenti, lo
+  schema del core e la nota su D10 in `dominio-e-decisioni.md`.
+
+*Test nuovi*
+- **`ManualNoticesTest`** (20):
+  - la conferma, dalla moderazione e dall'assegnazione sul momento;
+  - il turno annullato: la voce prende il posto della conferma ancora da
+    fare;
+  - il promemoria, una volta sola, con le note del turno;
+  - con la mail o il push la notifica parte, e la lista resta vuota;
+  - delle 10 notifiche, solo le 3 che chiedono di fare qualcosa danno una
+    voce;
+  - la voce detta di nuovo si riapre;
+  - Gestione turni: chi vede quali voci, senza le fatte, quelle di turni
+    cominciati e le conferme di chi non è più assegnato; la forma della
+    riga;
+  - «Fatto» toglie la voce;
+  - la cancellazione della persona toglie le sue voci.
+- **`BaseNotificationTest`** (3): ogni notifica estende la base; solo le
+  risposte al recupero scelgono i canali da sé; nessuna notifica formatta
+  una data per conto suo.
+- **Vitest** (31):
+  - `whatsapp.test.ts` (16): il prefisso, lo `00`, il `+`, i numeri
+    stranieri, il testo, la chat senza numero;
+  - `ManualNoticeList.test.ts` (5): la voce, il link, la voce senza
+    telefono, «Fatto», la lista vuota;
+  - `PersonContact.test.ts` (4): i link del contatto, WhatsApp con il
+    prefisso;
+  - `AccountInviteDialog.test.ts` (2): l'invito su WhatsApp, con e senza
+    telefono;
+  - `Shifts.test.ts` (2): la lista sopra i turni, il link d'accesso su
+    WhatsApp;
+  - `People/Index.test.ts` (1): il link d'accesso su WhatsApp;
+  - `NotificationReach.test.ts` (1): la riga rimanda alla lista.
+
+*Test cambiati*
+- **`ShiftReminderTest::test_a_volunteer_with_no_channel_is_not_reminded`**
+  diventa `…_is_reminded_by_hand`: non parte niente, il promemoria è
+  segnato e la lista ha la sua voce. Il test dice com'era.
+- **`QueuedNotificationsTest`:** `ShiftCancelled` si costruisce con `of()`.
+- **Gli inventari** crescono di un elemento, come chiedono:
+  - `TenantScopeTest`: `ManualNotice` ha lo scope;
+  - `AccessIsDecidedByPoliciesTest`: `ManualNotice` ha la sua Policy;
+  - `CrossTenantMatrixTest`: la rotta nuova (45) e la tabella nella
+    fotografia dei dati;
+  - `TimezoneConventionTest`: `manual_notices.until` è un'ora locale.
+- **Le fixture** `TwoTenants` e `AccessFixture` hanno una voce, e
+  `AccessMatrixTest` la rotta «Fatto»: la può usare chi cambia l'area.
+
+*Verifiche (in locale)*
+- **Mutazioni:** 41, tutte uccise.
+  - La base: la preferenza, il push, la mail, le ore, il saluto, la firma
+    e la destinazione del push. Le uccidono `ChannelsTest`,
+    `RenderingTest` e i test che già mandavano notifiche.
+  - `Person::notify()` che manda sempre, o che mette in lista anche con un
+    canale; `anonymize()` che tiene le voci.
+  - Le 3 notifiche senza voce, il promemoria senza le note, la conferma
+    segnata come promemoria.
+  - La voce senza iscrizione; `keep()` che crea sempre, o che non riapre;
+    la lista con le voci fatte, con i turni cominciati, con chi non è più
+    assegnato, con tutte le aree; `ManualNotice` senza scope.
+  - «Fatto» senza Policy, o che non fa niente; la Policy che lascia
+    passare tutti.
+  - Il comando che salta chi non ha canali.
+  - Il frontend: il prefisso (5 varianti), la lista (saluto, «Fatto»,
+    lista vuota, tipo), la pagina senza lista, la riga senza link,
+    `PersonContact` senza il `39`.
+  - A mano, dopo la QA: l'helper nascosto in Volontari e nell'invito, e il
+    link d'accesso di Gestione turni senza helper.
+- **Sul codice di prima** (l'app del 10.3, i test nuovi):
+  - le fixture nuove creano una voce, che il codice di prima non conosce:
+    il backend gira con le fixture del 10.3;
+  - 1909 test, 48 rossi:
+    - i 23 nuovi;
+    - il test invertito del promemoria;
+    - 24 tra righe e liste degli inventari: `AccessMatrixTest` 12,
+      `CrossTenantMatrixTest` 6, `TenantScopeTest` 3, e uno ciascuno per
+      `TenantIdOnCreateTest`, `AccessIsDecidedByPoliciesTest` e
+      `TimezoneConventionTest`;
+  - `ChannelsTest` e `RenderingTest` sono verdi prima e dopo;
+  - il frontend ha 27 rossi dei 31 nuovi. I 4 verdi sono i contatti senza
+    telefono, o con il prefisso, e l'invito senza telefono.
+- **Nel browser** (database di QA del 10.2, migrato, da telefono):
+  - l'organizzatrice mette sul momento due persone senza email, Ugo in
+    Cucina («333 1234567») e Bea al Bar («+39 345…»): ci sono due voci
+    «Conferma»;
+  - l'organizzatrice le vede tutte e due, il responsabile di Cucina solo
+    quella di Ugo. Se segna fatta quella del Bar, riceve 404;
+  - il promemoria di un turno di domani, per una volontaria con il solo
+    telefono, dà una voce con le note. Il secondo giro del comando non la
+    ripete;
+  - annullare il turno di Bea mette «Turno annullato» al posto della
+    conferma;
+  - i link WhatsApp hanno il `39`, il saluto e il messaggio. Un numero con
+    il `+` resta com'è;
+  - «Fatto» toglie la voce senza ricaricare la pagina;
+  - la riga della portata, in dashboard, rimanda a Gestione turni;
+  - in Volontari il link d'accesso di Ugo va a `wa.me/39333…`;
+  - sul codice di prima non c'è la lista, il promemoria salta la
+    volontaria, la riga non ha il link e il link di Volontari va a
+    `wa.me/333…`, cioè al `+33`;
+  - il giro del 9.4 dà gli stessi 247 valori. I log non hanno 500.
+- **Le suite:** SQLite e PostgreSQL 1909 test, concorrenza 15, frontend
+  236. Pint, ESLint e Prettier puliti.
+
+*Completato quando*
+- **`ChannelsTest` e `RenderingTest` invariati**: i file non cambiano, e
+  sono verdi.
+- **Un test sulla lista:** `ManualNoticesTest`.
+- La suite è verde in locale.
+- **Da fare (maintainer):**
+  - **La migrazione `manual_notices`** aggiunge una tabella: si può fare
+    prima del deploy.
+  - **Il deploy.** Il blocco 12 è uno step solo, quindi è completo (§8):
+    entro il 15 aprile, oppure da ottobre 2027.
+  - **Rileggi l'informativa e il registro:** citano WhatsApp tra chi vede
+    i dati.
+
+*Deviazioni dal piano*
+1. **Il posto liberato non va nella lista.** L'ADR lo nominava. Ma
+   `SeatFreed` e `NewShiftsAvailable` sono annunci a molti, che chiunque
+   può prendere: in lista diventerebbero tante voci per un solo posto, e
+   l'ADR chiede una lista breve. Vanno nella lista le 3 notifiche che
+   chiedono un'azione a una persona sola.
+2. **Le notifiche ai referenti non vanno nella lista.** La disponibilità
+   e la richiesta di sostituzione arrivano a chi gestisce la lista: lo
+   trovano già in Gestione turni.
+3. **Il turno annullato va nella lista.** L'ADR viene prima dell'1.7, che
+   ha aggiunto la notifica. Dice a una persona di non venire: è un'azione.
+4. **La classe base sta in `app/Notifications/Base/`.** `ChannelsTest`
+   elenca le notifiche per file, e non deve contare la base.
+5. **Le risposte al recupero tengono il loro `via()`.** Rispondono a chi ha
+   scritto la sua email nel modulo, e solo lì: la base aggiungerebbe il
+   push.
+6. **La lista nasce in `Person::notify()`, non in `via()`.** `via()` resta
+   una domanda senza effetti, e `ChannelsTest` non cambia. Vale per ogni
+   strada da cui parte una notifica: la moderazione, l'assegnazione,
+   l'annullamento, il comando.
+7. **La lista sta in Gestione turni, non in dashboard.** È la pagina
+   dell'organizzatrice e del responsabile, con la stessa regola dei
+   contatti: chi gestisce l'area vede il telefono.
+8. **L'helper del `39` vale anche per i link `wa.me` che c'erano.** Il
+   piano parlava solo della lista, ma quei link sbagliavano paese.
+9. **Il comando dei promemoria include chi non ha canali.** Prima lo
+   saltava, e non segnava `reminded_at`. Il test che lo diceva è
+   invertito.
+10. **`ShiftCancelled` riceve l'area e l'inizio del turno.** La voce ne ha
+    bisogno, e il turno è già cancellato quando la notifica parte.
+11. **La riga della portata (3.3) rimanda alla lista.** Prima diceva solo
+    di avvisare a mano.
+12. **La documentazione:** l'informativa, il registro, lo schema e D10.
+
+**Il piano originale**
+
+- *Cosa:*
+  - `FiesteNotification` con `via()`, formato delle date e URL comuni;
+  - lista "da avvisare" per chi non ha canali, con un link `wa.me`
+    precompilato (prefisso `+39` aggiunto in modo euristico finché non
+    arriva la normalizzazione dei telefoni).
+- *Test:* `ChannelsTest` e `RenderingTest` invariati; un test sulla lista.
 
 ### 13 — Igiene del frontend (ADR-013)
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { whatsappUrl as whatsappLink } from '@/lib/whatsapp';
 import { type AccountInviteFlash, type SharedData } from '@/types';
 import { usePage } from '@inertiajs/vue3';
 import { Check, Copy } from 'lucide-vue-next';
@@ -37,11 +38,10 @@ async function copy() {
 
 const whatsappUrl = computed(() => {
     if (!invite.value) return '#';
-    const text = encodeURIComponent(
+    return whatsappLink(
+        invite.value.personPhone,
         `Ciao ${invite.value.personName}! Attiva il tuo account responsabile impostando una password qui: ${invite.value.url}`,
     );
-    const phone = invite.value.personPhone?.replace(/[^0-9]/g, '');
-    return phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
 });
 
 const mailUrl = computed(() => {

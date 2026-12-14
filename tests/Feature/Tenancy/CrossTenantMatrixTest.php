@@ -92,6 +92,7 @@ class CrossTenantMatrixTest extends TestCase
             'POST me/shifts/{shift}/assign' => ['post', 'me/shifts/{shift}/assign', fn (array $t) => ['person_id' => $t['candidate']->id], 'manager'],
             'PUT me/signups/{pending}' => ['put', 'me/signups/{pending}', fn (array $t) => ['status' => 'assigned'], 'manager'],
             'DELETE me/signups/{pending}' => ['delete', 'me/signups/{pending}', $none, 'manager'],
+            'POST me/notices/{notice}/done' => ['post', 'me/notices/{notice}/done', $none, 'manager'],
             'POST me/shifts/{shift}/signup' => ['post', 'me/shifts/{shift}/signup', $none, 'organizer'],
             'DELETE me/shifts/{shift}/signup' => ['delete', 'me/shifts/{shift}/signup', $none, 'volunteer'],
             'POST me/shifts/{shift}/substitution' => ['post', 'me/shifts/{shift}/substitution', $none, 'volunteer'],
@@ -149,14 +150,14 @@ class CrossTenantMatrixTest extends TestCase
             $routes->map($normalize)->values()->all(),
             array_map($normalize, $covered),
         );
-        $this->assertCount(44, $covered);
+        $this->assertCount(45, $covered);
     }
 
     public function test_the_snapshot_holds_every_kind_of_record_and_sees_a_change()
     {
         $before = $this->snapshot($this->a);
 
-        foreach (['people', 'events', 'areas', 'sub_areas', 'shifts', 'shift_signups', 'person_roles', 'magic_links', 'products',
+        foreach (['people', 'events', 'areas', 'sub_areas', 'shifts', 'shift_signups', 'manual_notices', 'person_roles', 'magic_links', 'products',
             'tills', 'orders', 'order_items', 'order_payment_changes', 'event_order_counters', 'pos_telemetry_reports', 'suppliers', 'supplies', 'supply_attachments', 'tenants', 'product_till', 'files'] as $kind) {
             $this->assertNotEmpty($before[$kind], $kind);
         }
