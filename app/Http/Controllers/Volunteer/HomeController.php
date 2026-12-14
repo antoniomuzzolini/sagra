@@ -27,7 +27,6 @@ class HomeController extends Controller
         $current = $access->currentEvent();
 
         $shifts = Shift::query()
-            ->where('tenant_id', $person->tenant_id)
             ->when($current, fn ($query) => $query->whereHas('area', fn ($q) => $q->where('event_id', $current->id)))
             ->where('starts_at', '>=', now())
             ->with('area.event', 'subArea')

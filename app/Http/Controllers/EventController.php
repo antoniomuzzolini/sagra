@@ -23,7 +23,6 @@ class EventController extends Controller
     public function index(Request $request): Response
     {
         $events = Event::query()
-            ->where('tenant_id', $request->user()->tenant_id)
             ->with('phases')
             ->withCount('areas')
             ->latest('id')
@@ -62,9 +61,8 @@ class EventController extends Controller
     {
         $data = $this->validateEvent($request);
 
-        $event = DB::transaction(function () use ($request, $data) {
+        $event = DB::transaction(function () use ($data) {
             $event = Event::create([
-                'tenant_id' => $request->user()->tenant_id,
                 'name' => $data['name'],
             ]);
             $this->syncPhases($event, $data['phases']);
@@ -75,10 +73,8 @@ class EventController extends Controller
         return redirect()->route('events.show', $event);
     }
 
-    public function show(Request $request, Event $event): Response
+    public function show(Event $event): Response
     {
-        $this->authorizeTenant($request, $event);
-
         // The edition editor (D20): name + phases. Areas, responsabili and
         // shifts are managed in the dedicated Aree and Gestione turni pages.
         $event->load([
@@ -117,8 +113,6 @@ class EventController extends Controller
      */
     public function updateModules(Request $request, Event $event): RedirectResponse
     {
-        $this->authorizeTenant($request, $event);
-
         $data = $request->validate([
             'modules' => ['present', 'array'],
             'modules.*' => [Rule::enum(Module::class)],
@@ -131,8 +125,6 @@ class EventController extends Controller
 
     public function update(Request $request, Event $event): RedirectResponse
     {
-        $this->authorizeTenant($request, $event);
-
         $data = $this->validateEvent($request);
 
         DB::transaction(function () use ($event, $data) {
@@ -149,10 +141,8 @@ class EventController extends Controller
      * with it. An event with orders or supplies is refused by their modules
      * (D33), with a domain error.
      */
-    public function destroy(Request $request, Event $event): RedirectResponse
+    public function destroy(Event $event): RedirectResponse
     {
-        $this->authorizeTenant($request, $event);
-
         $event->delete();
 
         return redirect()->route('events.index');
@@ -186,8 +176,6 @@ class EventController extends Controller
      */
     public function replicate(Request $request, Event $event, ReplicateEdition $replicateEdition): RedirectResponse
     {
-        $this->authorizeTenant($request, $event);
-
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'starts_on' => ['required', 'date'],

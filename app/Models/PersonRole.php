@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\Role;
 use App\Exceptions\DomainRuleException;
+use App\Models\Concerns\BelongsToTenant;
 use Database\Factories\PersonRoleFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,6 +12,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PersonRole extends Model
 {
+    use BelongsToTenant;
+
     /** @use HasFactory<PersonRoleFactory> */
     use HasFactory;
 

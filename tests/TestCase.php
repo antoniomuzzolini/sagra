@@ -8,7 +8,7 @@ use Closure;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 
 /**
- * The association a test's code works in (ADR-003 B, step 10.2):
+ * The association a test's code works in (ADR-003 B, steps 10.2 and 10.3):
  *
  * - **the test itself** (factories, direct queries, assertions) sees every
  *   association, like a maintenance command inside TenantContext::bypass();
@@ -21,9 +21,11 @@ use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
  *   queue a job from there.
  *
  * So the application is isolated as in production, and the tests check it
- * from outside.
+ * from outside. The fixtures and the factories need nothing of their own:
+ * they run in the test's code, and an Action or a Policy called from there
+ * answers for its actor, whose Access is of their own association.
  *
- * @see docs/review/03-roadmap.md step 10.2
+ * @see docs/review/03-roadmap.md steps 10.2 and 10.3
  */
 abstract class TestCase extends BaseTestCase
 {

@@ -18,11 +18,12 @@ use Closure;
  * - **Scoped:** each request and each job starts with none.
  *
  * bypass() marks a path that serves every association on purpose, like the
- * reminders and the recovery of an access. The tenant scope reads it
- * through filterId(): the module models from step 10.2, the core ones from
- * step 10.3.
+ * reminders or the deploy freeze; within() one that works for a person found
+ * by a token or a contact, in that person's association. The tenant scope
+ * reads it through filterId(): the module models from step 10.2, the core
+ * ones from step 10.3.
  *
- * @see docs/review/03-roadmap.md steps 10.1 and 10.2
+ * @see docs/review/03-roadmap.md steps 10.1, 10.2 and 10.3
  */
 final class TenantContext
 {
@@ -100,6 +101,28 @@ final class TenantContext
             return $callback();
         } finally {
             $this->bypassing = $before;
+        }
+    }
+
+    /**
+     * Runs $callback in association $tenantId, as a request of one of its
+     * people: the jobs it queues run there too. Whatever happens, the state
+     * before comes back, so a login belongs outside it.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $callback
+     * @return T
+     */
+    public function within(int $tenantId, Closure $callback): mixed
+    {
+        [$tenantBefore, $bypassBefore] = [$this->tenantId, $this->bypassing];
+        [$this->tenantId, $this->bypassing] = [$tenantId, false];
+
+        try {
+            return $callback();
+        } finally {
+            [$this->tenantId, $this->bypassing] = [$tenantBefore, $bypassBefore];
         }
     }
 

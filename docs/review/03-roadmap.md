@@ -8895,6 +8895,9 @@ Dipende da: 9.1, 0.2, 6, 5.1 · Stima complessiva: 4 giorni
   `TenantContextException`.
 - **Le suite:** SQLite e PostgreSQL 1838 test, concorrenza 15, frontend
   205. Pint, ESLint e Prettier puliti; il frontend non cambia.
+- **In CI**, sul commit `b20b9b8` (annotato dal 10.3, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1838 test e i 15 di
+  concorrenza; `:b20b9b8…` è su GHCR.
 
 *Completato quando*
 - **La matrice cross-tenant e l'isolamento degli elenchi sono verdi**:
@@ -8903,7 +8906,7 @@ Dipende da: 9.1, 0.2, 6, 5.1 · Stima complessiva: 4 giorni
 - **Senza contesto una query di prova fallisce in modo chiuso:**
   `TenantScopeTest::test_without_a_context_a_query_fails_closed`, per
   ognuno dei 9 modelli.
-- La suite è verde in locale; in CI la annoto con il prossimo step.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):**
   - Non ci sono migrazioni.
   - **Il blocco 10 va in produzione intero** (§8), con il 10.1 prima o
@@ -8952,7 +8955,242 @@ Dipende da: 9.1, 0.2, 6, 5.1 · Stima complessiva: 4 giorni
 - *Test:* matrice cross-tenant e isolamento degli elenchi verdi; senza
   contesto una query di prova fallisce in modo chiuso.
 
-**10.3 — Scope sui modelli del core** · Dipende da: 10.2 · Stima: 1,5 giorni
+**10.3 — Scope sui modelli del core ✔ fatto (14/12/2026)** · Dipende da: 10.2 · Stima: 1,5 giorni
+
+**Esito.**
+- **Ogni record di un'associazione ha lo scope.** Si aggiungono gli 8
+  modelli del core del piano: Event, Phase, Area, SubArea, Shift,
+  ShiftSignup, PersonRole e Department. Insieme ai 9 del 10.2 fanno 17.
+  - Un test confronta l'elenco con i modelli che hanno un `tenant_id`: un
+    modello nuovo senza scope lo fa fallire.
+  - Restano senza scope solo Person, MagicLink, PasswordToken e
+    RegistrationInvite: identità, credenziali e l'invito che fonda
+    un'associazione. Si trovano prima che esista un contesto.
+- **I percorsi da ospite funzionano come prima.**
+  - Login, cookie remember, reset della password, join e registrazione non
+    leggono record con lo scope prima del login: persone, associazioni,
+    link e token. Poi il login imposta il contesto.
+  - Il link magico e il recupero leggono i ruoli di chi trovano, e li
+    leggono nell'associazione di quella persona, non in quella del
+    dispositivo.
+- **`TenantContext::within($id, fn)`** lavora per un'associazione sola e poi
+  riporta lo stato di prima, come `bypass`. Lo usano due punti:
+  - `Person`, per le proprie righe: i ruoli in `getsMagicLinks()`, le
+    iscrizioni e i ruoli in `anonymize()`;
+  - i promemoria: ognuno va in coda nell'associazione della sua iscrizione.
+- **I comandi che servono tutte le associazioni** girano in `bypass`:
+  `deploy:allowed`, `departments:backfill`,
+  `people:managers-without-email` e la lettura dei promemoria.
+- **Le Policy non chiedono più l'associazione.** Il `Policy` di base perde
+  `ofAnotherAssociation`, `areaRecord` e `organizerRecord`.
+- **Le risposte non cambiano:**
+  - il giro del 9.4 dà gli stessi 247 valori;
+  - la prova tra associazioni nel browser dà gli stessi 54 valori sul
+    codice di prima e su quello nuovo.
+- **Test:**
+  - 32 nuovi: 21 rossi sul codice di prima, 11 verdi prima e dopo;
+  - le suite: SQLite e PostgreSQL 1867, concorrenza 15, frontend 205.
+
+*Prima del cambio* (verdi sul codice del 10.2 e sul nuovo)
+- **`GuestPathsTest`** (10): parte da un dispositivo senza nessuno e
+  finisce nell'associazione giusta, senza i dati dell'altra.
+  - Percorsi:
+    - il login dell'organizzatore e del responsabile, ciascuno sulla sua
+      pagina;
+    - il solo cookie remember;
+    - la password dimenticata, il reset e il login;
+    - il join;
+    - la registrazione di un'associazione nuova.
+  - Il link magico:
+    - da un dispositivo nuovo;
+    - il link vecchio di un account, rifiutato;
+    - un link di B su un dispositivo entrato in A: chiede, poi passa a B;
+    - il link vecchio di un account di B su un dispositivo di A: resta
+      rifiutato, anche con lo scambio.
+  - Il recupero, da un dispositivo nuovo e da uno entrato in A: ognuno ha
+    la risposta della sua associazione.
+    - Una responsabile invitata di B, con la stessa email di una
+      volontaria di A, ha la richiesta segnalata. La volontaria ha il link.
+    - Il responsabile di B con la password ha l'avviso di usarla.
+
+*Codice*
+- **Gli 8 modelli del core** usano `BelongsToTenant`.
+- **`TenantContext::within()`**, nuovo.
+- **`Person`:** `ownRows()` legge e scrive le righe della persona nella sua
+  associazione. La usano `getsMagicLinks()` e `anonymize()`.
+- **I comandi:**
+  - `deploy:allowed`, `departments:backfill` e
+    `people:managers-without-email` in `bypass`;
+  - `shifts:send-reminders` legge in `bypass` e manda ogni promemoria
+    `within` l'associazione dell'iscrizione;
+  - `people:anonymize-trashed` non cambia: lo fa `Person::anonymize()`.
+- **I controller:**
+  - via i filtri e i `tenant_id` presi dalla persona: l'elenco degli
+    eventi, il calendario, `/me`, la creazione di un evento e
+    l'iscrizione di un volontario;
+  - via `authorizeTenant` sugli eventi: 5 in `EventController`, 1 in
+    `AreaController`. Resta sulle persone (4 in `PersonController`).
+- **Le regole:** `TenantRule::exists` su events, areas e sub_areas, in
+  telemetria, prodotti, forniture, casse e turni.
+- **Le Policy:**
+  - `AreaPolicy`, `ShiftPolicy` e `ShiftSignupPolicy` usano `changeInArea`
+    e `organizer`;
+  - `signUp` permette a chiunque trovi il turno;
+  - `worksIn` non confronta più l'associazione dell'evento.
+- **`DEPLOY.md`:** la nota su tinker vale ora per tutti i record, con
+  `bypass` e `within`, e l'elenco dei comandi che già lo fanno.
+
+*Test nuovi*
+- **`TenantScopeTest`** (19), rossi sul codice di prima tranne uno:
+  - per gli 8 modelli del core, senza contesto la query fallisce, e con
+    il contesto vede A, B o tutte;
+  - l'elenco dei modelli con lo scope e di quelli senza;
+  - le relazioni del core: gli eventi di un'associazione, i ruoli di una
+    persona (la persona non ha lo scope, i ruoli sì), un `whereHas`, un
+    join, un eager loading. Senza contesto falliscono;
+  - le identità e le credenziali si leggono senza contesto, e vedono tutte
+    le associazioni. Questo test è verde anche prima.
+- **`ShiftPoliciesTest::test_another_associations_records_are_not_found`**
+  (1): evento, area, sotto-reparto, ruolo, turno e iscrizioni non si
+  trovano nel contesto dell'estraneo, sì in quello dell'organizzatrice.
+- **`CrossTenantByDesignTest::test_each_reminder_is_queued_in_the_association_of_its_signup`**
+  (1): i promemoria di A e di B vanno in coda ognuno con la sua
+  associazione, non in `bypass`. Il worker li manda, ognuno con i dati
+  suoi.
+- **`TenantContextTest::test_within_works_in_one_association_and_brings_the_state_back`**
+  (1): `within` dentro `bypass`, dentro un'altra associazione, e con
+  un'eccezione.
+
+*Test cambiati*
+- **`TenantScopeTest`:** i test del 10.2 su update di massa, creazione,
+  altra associazione e regola `exists` hanno anche un caso del core: un
+  turno, un evento, un'area di B, la regola su events. Prima di tutto
+  crea un reparto per associazione: `TwoTenants` non ne ha.
+- **`ShiftPoliciesTest`:** tolte 3 righe dell'estraneo, che ora non
+  arrivano alla Policy: modifica e cancellazione dell'area, iscrizione al
+  turno. Le altre righe dell'estraneo restano: le nega il suo `Access`,
+  che non ha aree di questa associazione.
+- **`AccessIsDecidedByPoliciesTest`:** la lista dei controlli fuori dalle
+  Policy perde i 6 `authorizeTenant` degli eventi. Si accorcia, come dice
+  la lista.
+
+*Verifiche (in locale)*
+- **Mutazioni:** 22, 21 uccise.
+  - Lo scope tolto da uno degli 8 modelli, uno alla volta. Lo uccidono:
+    - il test «non si trovano» (Event, Area, SubArea, PersonRole);
+    - `EventsReadOncePerRequestTest` (Shift) e `AccessMatrixTest`
+      (ShiftSignup);
+    - `TenantScopeTest` (Phase e Department). Nessuna rotta li espone da
+      soli: li uccidono i casi del provider, anche senza il test
+      dell'elenco.
+  - `within`: che non entra, che tiene il `bypass`, che non ripristina.
+  - `Person` che legge i ruoli o anonimizza nel contesto del dispositivo.
+  - I comandi senza `bypass` (4), i promemoria in coda in `bypass`.
+  - Le regole su events in telemetria.
+  - `Access` e `CurrentEvent` senza il filtro esplicito: le uccide
+    `AccessTest`.
+  - **Sopravvive** la regola sul sotto-reparto di un turno senza
+    associazione. È equivalente: filtra già per l'area della rotta, che lo
+    scope ha già vincolato.
+- **Sul codice di prima** (l'app del 10.2, i test nuovi):
+  - 1867 test, 25 rossi: i 21 nuovi, i 3 test cambiati di
+    `TenantScopeTest` e la lista di `AccessIsDecidedByPoliciesTest`;
+  - i 10 test da ospite e quello sulle identità sono verdi.
+- **Nel browser** (database di QA con una seconda associazione, completa
+  di sotto-reparto, turno, volontaria, iscrizione e responsabile
+  invitata):
+  - il giro del 9.4 dà gli stessi 247 valori;
+  - l'organizzatrice della prima associazione, con la sessione e poi con
+    il solo cookie remember:
+    - non vede niente dell'altra in eventi, calendario, `/me` e dashboard;
+    - riceve 404 su 19 rotte con i record dell'altra: evento, area,
+      sotto-reparto, turni, iscrizioni;
+  - da ospite:
+    - il link della responsabile invitata è rifiutato come «account», da
+      un dispositivo nuovo e da quello dell'organizzatrice;
+    - il link della volontaria chiede, poi apre il suo `/me`, con i suoi
+      dati e nessuno della prima associazione;
+    - il recupero della responsabile invitata la segnala e non crea
+      link;
+  - i record dell'altra associazione restano com'erano;
+  - il codice di prima dà gli stessi 54 valori. I log non hanno 500.
+- **Da console**, sul database di QA:
+  - `deploy:allowed`, `departments:backfill --dry-run`,
+    `people:managers-without-email`, `people:anonymize-trashed --dry-run`,
+    `shifts:send-reminders` e `attachments:orphans` girano;
+  - in tinker `Event::query()->count()` fallisce senza contesto, `within`
+    e `bypass` leggono.
+- **Le suite:** SQLite e PostgreSQL 1867 test, concorrenza 15, frontend
+  205. Pint, ESLint e Prettier puliti; il frontend non cambia.
+
+*Completato quando*
+- **Come il 10.2:**
+  - la matrice cross-tenant e l'isolamento degli elenchi sono verdi:
+    `CrossTenantMatrixTest`, `ListingIsolationTest`, `AccessMatrixTest`,
+    `ModuleAccessMatrixTest` e il test «non si trovano» di
+    `ShiftPoliciesTest`;
+  - senza contesto una query fallisce in modo chiuso, per gli 8 modelli
+    del core: `TenantScopeTest::test_without_a_context_a_query_fails_closed`.
+- **Tutti i percorsi da ospite:** login, remember, reset, join, link
+  magico, recupero e registrazione: `GuestPathsTest`.
+- **L'abbinamento e `/pos` non si applicano:** l'11.1 non è fatto.
+- La suite è verde in locale; in CI la annoto con il prossimo step.
+- **Da fare (maintainer):**
+  - Non ci sono migrazioni.
+  - **Il blocco 10 è completo e va in produzione intero** (§8): 10.1, 10.2
+    e 10.3 entro il 15 aprile, oppure da ottobre 2027.
+  - **Svuota la coda prima del deploy, se il 10.1 non è già in
+    produzione.** Un job senza contesto ora fallisce: quasi ogni notifica
+    legge un turno, un'area o un evento.
+  - **La manutenzione da console** sui record va fatta dentro `bypass`, o
+    `within` per un'associazione: lo dice `DEPLOY.md`.
+  - **La Row Level Security** (step 19, §9) resta per dopo.
+
+*Deviazioni dal piano*
+1. **Anche PasswordToken e RegistrationInvite restano senza scope.** Il
+   piano nominava Person, MagicLink e DeviceToken.
+   - PasswordToken è una credenziale, come MagicLink.
+   - RegistrationInvite fonda un'associazione che non esiste ancora.
+   - Un test elenca i modelli con `tenant_id` e quali hanno lo scope.
+2. **`TenantContext::within()`, nuovo.** Il piano non lo prevedeva. Serve
+   dove si trova una persona da un token o da un contatto: il link magico
+   e il recupero. Serve anche ai promemoria, che finiscono in coda
+   ognuno nella sua associazione.
+   - Lo uso dentro `Person`, per le sue righe, e non nei controller: così
+     vale ovunque si chieda di una persona.
+   - Senza, il recupero e il link magico da un dispositivo nuovo davano
+     500. Da un dispositivo di un'altra associazione, il link vecchio di
+     un account si apriva con lo scambio, perché i suoi ruoli non si
+     vedevano. Lo provano i test da ospite e le mutazioni su `Person`.
+3. **Gli altri percorsi da ospite non cambiano:** login, remember, reset,
+   join e registrazione. Prima del login leggono solo record senza scope,
+   e il login imposta il contesto.
+4. **`Access`, `CurrentEvent` e `Person` tengono il filtro esplicito.**
+   Descrivono l'attore, e valgono in qualunque contesto: una Policy
+   chiesta in un job o da un test. Tolgo solo i filtri e i `tenant_id`
+   presi dalla persona che chiede, nei controller.
+   - Le mutazioni su `Access` e `CurrentEvent` mostrano che quei filtri
+     servono ancora.
+5. **Le Policy:** tolgo i controlli dell'associazione rimasti, come il
+   10.2 per i moduli, e anche quello di `worksIn`. In `ShiftPoliciesTest`
+   tolgo solo le 3 righe che cambiano esito. Le altre righe
+   dell'estraneo restano vere.
+6. **La strategia per factory e `TestCase` c'era già dal 10.2.**
+   - Le factory non chiedono altro: girano nel codice del test, in
+     `bypass`. Questo copre anche il «Da sapere per il 10.3» di
+     `TwoTenants` (0.2).
+   - Il seeder crea solo un'associazione e una persona.
+   - Il punto aperto del 10.2 su `Artisan::call()` in
+     `RegistrationInviteTest` è chiuso: il comando legge solo persone e
+     inviti.
+7. **`TenantRule` anche su areas e sub_areas.** Lì le regole filtravano
+   già per evento o per area, vincolati dallo scope. È una difesa in più,
+   per coerenza, e la mutazione sopravvissuta lo mostra.
+8. **Il log della telemetria** prende l'associazione dal report, non
+   dalla persona.
+
+**Il piano originale**
+
 - *Cosa:*
   - scope su Event, Phase, Area, SubArea, Shift, ShiftSignup, PersonRole e
     Department;

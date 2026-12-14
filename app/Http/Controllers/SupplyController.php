@@ -116,8 +116,8 @@ class SupplyController extends Controller
     private function validated(Request $request, int $eventId): array
     {
         return $request->validate([
-            'area_id' => ['nullable', Rule::exists('areas', 'id')->where('event_id', $eventId)],
-            'sub_area_id' => ['nullable', Rule::exists('sub_areas', 'id')->where('area_id', $request->input('area_id'))],
+            'area_id' => ['nullable', TenantRule::exists('areas')->where('event_id', $eventId)],
+            'sub_area_id' => ['nullable', TenantRule::exists('sub_areas')->where('area_id', $request->input('area_id'))],
             'supplier_id' => ['nullable', TenantRule::exists('suppliers')],
             'type' => ['required', Rule::enum(SupplyType::class)],
             'description' => ['required', 'string', 'max:255'],

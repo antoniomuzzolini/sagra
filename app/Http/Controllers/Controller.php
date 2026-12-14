@@ -8,7 +8,9 @@ use Illuminate\Http\Request;
 abstract class Controller
 {
     /**
-     * Cross-tenant access looks like a missing record, never a 403.
+     * Cross-tenant access looks like a missing record, never a 403. Only
+     * for a person: the other records are scoped to the association
+     * (ADR-003, step 10.3), and another association's is never found.
      */
     protected function authorizeTenant(Request $request, Model $model): void
     {

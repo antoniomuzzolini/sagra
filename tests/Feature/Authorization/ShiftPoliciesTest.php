@@ -20,10 +20,14 @@ use Tests\TestCase;
  * The HTTP outcomes are AccessMatrixTest's and CrossTenantMatrixTest's,
  * which the Policies leave as they were. An outcome is `allow`, 403
  * (forbidden: also a record of the actor's edition that closed, D27) or
- * 404 (not found: another association's record, or a record of an area
- * the actor doesn't run).
+ * 404 (not found: a record of an area the actor doesn't run).
  *
- * @see docs/review/03-roadmap.md steps 9.3 and 9.4
+ * Another association's record is not found before any Policy: the core
+ * models are scoped to the association since step 10.3
+ * (test_another_associations_records_are_not_found). What the stranger
+ * still meets here is their own Access, which has no area of this one.
+ *
+ * @see docs/review/03-roadmap.md steps 9.3, 9.4 and 10.3
  */
 class ShiftPoliciesTest extends TestCase
 {
@@ -62,8 +66,6 @@ class ShiftPoliciesTest extends TestCase
             ['cucina', 'update', 'cucina.area', 403],
             ['cucina', 'delete', 'cucina.area', 403],
             ['volunteer', 'update', 'cucina.area', 403],
-            ['stranger', 'update', 'cucina.area', 404],
-            ['stranger', 'delete', 'cucina.area', 404],
             // A shift: its area's.
             ['cucina', 'update', 'cucina.shift', 'allow'],
             ['cucina', 'delete', 'cucina.shift', 'allow'],
@@ -85,7 +87,6 @@ class ShiftPoliciesTest extends TestCase
             ['volunteer', 'signUp', 'bar.shift', 'allow'],
             ['bar', 'signUp', 'cucina.shift', 'allow'],
             ['ex', 'signUp', 'cucina.shift', 'allow'],
-            ['stranger', 'signUp', 'cucina.shift', 404],
             // A signup: the area of its shift.
             ['cucina', 'update', 'cucina.pending', 'allow'],
             ['cucina', 'delete', 'cucina.signup', 'allow'],
@@ -121,6 +122,17 @@ class ShiftPoliciesTest extends TestCase
         $response = Gate::forUser($this->actors[$actor])->inspect($ability, data_get($this->sets, $record));
 
         $this->assertSame($outcome, $this->outcome($response));
+    }
+
+    public function test_another_associations_records_are_not_found()
+    {
+        foreach (['cucina.event', 'cucina.area', 'cucina.subArea', 'cucina.role', 'cucina.shift', 'cucina.signup', 'cucina.pending'] as $name) {
+            $record = data_get($this->sets, $name);
+            $find = fn () => $record::query()->find($record->getKey());
+
+            $this->assertNull($this->inContextOf($this->actors['stranger'], $find), $name);
+            $this->assertTrue($record->is($this->inContextOf($this->actors['organizer'], $find)), $name);
+        }
     }
 
     /**

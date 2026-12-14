@@ -9,7 +9,6 @@ use App\Support\TenantRule;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -112,7 +111,7 @@ class TillController extends Controller
     {
         return $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'area_id' => ['nullable', Rule::exists('areas', 'id')->where('event_id', $eventId)],
+            'area_id' => ['nullable', TenantRule::exists('areas')->where('event_id', $eventId)],
         ], [
             'name.required' => 'Il nome della cassa è obbligatorio.',
         ]);

@@ -32,15 +32,14 @@ class PosTelemetryController extends Controller
 
     public function store(Request $request): Response
     {
-        $tenantId = $request->user()->tenant_id;
         $eventId = $request->integer('event_id');
         $count = ['required', 'integer', 'min:0', 'lte:requests'];
 
         $data = $request->validate([
-            'event_id' => ['required', 'integer', Rule::exists('events', 'id')->where('tenant_id', $tenantId)],
+            'event_id' => ['required', 'integer', TenantRule::exists('events')],
             'page' => ['required', Rule::in(PosTelemetryReport::PAGES)],
             'till_id' => ['nullable', 'integer', 'prohibited_unless:page,cassa', TenantRule::exists('tills')->where('event_id', $eventId)],
-            'area_id' => ['nullable', 'integer', 'prohibited_unless:page,comande', Rule::exists('areas', 'id')->where('event_id', $eventId)],
+            'area_id' => ['nullable', 'integer', 'prohibited_unless:page,comande', TenantRule::exists('areas')->where('event_id', $eventId)],
             'device' => ['required', 'string', 'max:36', 'regex:/^[0-9a-f-]+$/'],
             'requests' => ['required', 'integer', 'min:1', 'max:'.self::MAX_COUNT],
             'network_errors' => $count,
@@ -62,7 +61,7 @@ class PosTelemetryController extends Controller
         // The server's side of the measure: one line per report, with no
         // one's name in it.
         Log::info('POS telemetry', [
-            'tenant' => $tenantId,
+            'tenant' => $report->tenant_id,
             ...$report->only([
                 'event_id', 'page', 'till_id', 'area_id', 'device',
                 'requests', 'network_errors', 'slow_requests', 'expired_sessions', 'server_errors',

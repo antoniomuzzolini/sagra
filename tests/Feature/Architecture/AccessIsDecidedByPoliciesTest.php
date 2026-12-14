@@ -38,7 +38,7 @@ use Tests\TestCase;
  *
  * The scan reads PHP tokens, so comments and strings don't count.
  *
- * @see docs/review/03-roadmap.md steps 9.2, 9.3 and 9.4
+ * @see docs/review/03-roadmap.md steps 9.2, 9.3, 9.4 and 10.3
  */
 class AccessIsDecidedByPoliciesTest extends TestCase
 {
@@ -54,13 +54,13 @@ class AccessIsDecidedByPoliciesTest extends TestCase
      * The list only shrinks: a Policy that takes one over removes it here.
      */
     private const KNOWN = [
-        // The organizer's pages of an edition and of the people: their
-        // Policies are not in steps 9.2–9.3.
-        'app/Http/Controllers/AreaController.php' => ['->authorizeTenant()' => 1],
         // Where to land after the login: no one is let in or kept out by it.
         'app/Http/Controllers/Auth/AuthenticatedSessionController.php' => ['->managesAnyArea()' => 1],
+        // The organizer's pages of the people: their Policies are not in
+        // steps 9.2–9.4, and a person is not scoped to the association
+        // (step 10.3). The editions' are: one of another association is not
+        // found.
         'app/Http/Controllers/Controller.php' => ['function authorizeTenant()' => 1],
-        'app/Http/Controllers/EventController.php' => ['->authorizeTenant()' => 5],
         'app/Http/Controllers/PersonController.php' => ['->authorizeTenant()' => 4],
         // "Your areas" on /me lists the areas you run: no one is let in or
         // kept out by it.

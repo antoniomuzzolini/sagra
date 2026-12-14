@@ -4,17 +4,19 @@ namespace App\Console\Commands;
 
 use App\Enums\PhaseType;
 use App\Models\Phase;
+use App\Support\TenantContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Schema;
 
 /**
  * The computed deploy freeze (ADR-011, D37): no deploy while an association
  * is serving the public, nor the day before or after. It fails when any
- * association, all of them on purpose, has a service phase that touches the
- * span from yesterday to tomorrow, in the app's timezone. scripts/deploy.sh
+ * association, all of them on purpose (TenantContext::bypass()), has a
+ * service phase that touches the span from yesterday to tomorrow, in the
+ * app's timezone. scripts/deploy.sh
  * runs it before the migrations; --force there is the hotfix way past it.
  *
- * @see docs/review/03-roadmap.md step 2.3
+ * @see docs/review/03-roadmap.md steps 2.3 and 10.3
  */
 class CheckDeployAllowed extends Command
 {
@@ -22,7 +24,7 @@ class CheckDeployAllowed extends Command
 
     protected $description = 'Fail when an association has a service phase between yesterday and tomorrow';
 
-    public function handle(): int
+    public function handle(TenantContext $context): int
     {
         $yesterday = today()->subDay();
         $tomorrow = today()->addDay();
@@ -36,7 +38,7 @@ class CheckDeployAllowed extends Command
             return self::SUCCESS;
         }
 
-        $phases = Phase::query()
+        $phases = $context->bypass(fn () => Phase::query()
             ->where('type', PhaseType::Service)
             // Bound as dates, not strings: SQLite keeps a date with its
             // time (2027-06-11 00:00:00), which a bare Y-m-d sorts before.
@@ -44,7 +46,7 @@ class CheckDeployAllowed extends Command
             ->where('ends_on', '>=', $yesterday)
             ->with(['tenant', 'event'])
             ->orderBy('starts_on')
-            ->get();
+            ->get());
 
         if ($phases->isEmpty()) {
             $this->info("No service phase from {$from} to {$to}: deploying is allowed.");

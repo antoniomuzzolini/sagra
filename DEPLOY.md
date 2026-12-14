@@ -727,15 +727,21 @@ them, and the disk doesn't fill up.
 - **Scaling**: sessions, cache and the queue are in Postgres, but uploaded
   files sit in a local volume: replicating the web/worker containers across
   machines needs shared storage for them first (e.g. S3).
-- **Tinker and the associations' records**: a query of the module records
-  (suppliers, supplies and their attachments, tills, products, orders and
-  their lines, payment changes, till telemetry) sees only one association,
-  and in `php artisan tinker` there is none, so it fails with
+- **Tinker and the associations' records**: a query of an association's
+  records (editions, phases, areas and sub-areas, departments, shifts and
+  signups, roles, and the modules' suppliers, supplies, tills, products,
+  orders and telemetry) sees only one association, and in
+  `php artisan tinker` there is none, so it fails with
   `TenantContextException` instead of returning every association's rows.
-  For maintenance across associations, run it inside a bypass:
+  People, tenants and their links and tokens are not scoped. For
+  maintenance across associations, run it inside a bypass; for one
+  association, within it:
 
   ```php
-  app(App\Support\TenantContext::class)->bypass(fn () => App\Models\Supplier::query()->count());
+  app(App\Support\TenantContext::class)->bypass(fn () => App\Models\Event::query()->count());
+  app(App\Support\TenantContext::class)->within(3, fn () => App\Models\Event::query()->pluck('name'));
   ```
 
-  The app's own commands, like `attachments:orphans`, already do.
+  The app's own commands (`shifts:send-reminders`, `deploy:allowed`,
+  `departments:backfill`, `people:managers-without-email`,
+  `people:anonymize-trashed`, `attachments:orphans`) already do.

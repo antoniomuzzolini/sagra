@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\AreaFamily;
 use App\Enums\Role;
+use App\Models\Concerns\BelongsToTenant;
 use Database\Factories\AreaFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -14,6 +15,8 @@ use Illuminate\Support\Collection;
 
 class Area extends Model
 {
+    use BelongsToTenant;
+
     /** @use HasFactory<AreaFactory> */
     use HasFactory;
 

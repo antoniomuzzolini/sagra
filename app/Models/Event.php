@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Enums\Module;
+use App\Models\Concerns\BelongsToTenant;
 use Database\Factories\EventFactory;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -13,6 +14,8 @@ use Illuminate\Support\Carbon;
 
 class Event extends Model
 {
+    use BelongsToTenant;
+
     /** @use HasFactory<EventFactory> */
     use HasFactory;
 

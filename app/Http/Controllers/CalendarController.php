@@ -6,7 +6,6 @@ use App\Enums\SignupStatus;
 use App\Models\Area;
 use App\Support\Access;
 use App\Support\ManagerScope;
-use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -17,12 +16,11 @@ use Inertia\Response;
  */
 class CalendarController extends Controller
 {
-    public function __invoke(Request $request, Access $access): Response
+    public function __invoke(Access $access): Response
     {
         $current = $access->currentEvent();
 
         $areas = Area::query()
-            ->where('tenant_id', $request->user()->tenant_id)
             ->when($current, fn ($query) => $query->where('event_id', $current->id))
             ->whereHas('shifts')
             ->with([

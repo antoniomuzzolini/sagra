@@ -2,9 +2,9 @@
 
 namespace App\Http\Requests;
 
+use App\Support\TenantRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Carbon;
-use Illuminate\Validation\Rule;
 
 /**
  * Shift creation payload, shared by the organizer flow and the area
@@ -30,7 +30,7 @@ class StoreShiftRequest extends FormRequest
             'end_time' => ['required', 'date_format:H:i'],
             'needed_people' => ['required', 'integer', 'min:1', 'max:999'],
             'notes' => ['nullable', 'string', 'max:1000'],
-            'sub_area_id' => ['nullable', Rule::exists('sub_areas', 'id')->where('area_id', $areaId)],
+            'sub_area_id' => ['nullable', TenantRule::exists('sub_areas')->where('area_id', $areaId)],
         ];
     }
 

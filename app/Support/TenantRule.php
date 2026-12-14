@@ -6,11 +6,12 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Exists;
 
 /**
- * Validation rules on the tables of an association's records. A rule asks
- * the database directly, past the models and their TenantScope, so it says
- * the association itself (ADR-003 B).
+ * Validation rules on the tables of an association's records, the core's
+ * and the modules'. A rule asks the database directly, past the models and
+ * their TenantScope, so it says the association itself (ADR-003 B). The
+ * people are not scoped: their rules name the association they check.
  *
- * @see docs/review/03-roadmap.md step 10.2
+ * @see docs/review/03-roadmap.md steps 10.2 and 10.3
  */
 final class TenantRule
 {

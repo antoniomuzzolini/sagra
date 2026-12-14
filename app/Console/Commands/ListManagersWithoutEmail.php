@@ -5,12 +5,14 @@ namespace App\Console\Commands;
 use App\Enums\Role;
 use App\Models\Person;
 use App\Models\PersonRole;
+use App\Support\TenantContext;
 use Illuminate\Console\Command;
 
 /**
  * Area managers sign in with email and password (D26), so each needs an
- * email. Those named before step 1.9 may have none: this lists them, to
- * sort out by hand with the organizer.
+ * email. Those named before step 1.9 may have none: this lists them, in
+ * every association (TenantContext::bypass()), to sort out by hand with the
+ * organizer.
  */
 class ListManagersWithoutEmail extends Command
 {
@@ -18,15 +20,15 @@ class ListManagersWithoutEmail extends Command
 
     protected $description = 'List the area managers with no email, who cannot get an account yet';
 
-    public function handle(): int
+    public function handle(TenantContext $context): int
     {
-        $managers = Person::query()
+        $managers = $context->bypass(fn () => Person::query()
             ->whereNull('email')
             ->whereHas('roles', fn ($query) => $query->where('role', Role::AreaManager))
             ->with(['tenant', 'roles.area.event'])
             ->orderBy('tenant_id')
             ->orderBy('name')
-            ->get();
+            ->get());
 
         if ($managers->isEmpty()) {
             $this->info('Every area manager has an email.');

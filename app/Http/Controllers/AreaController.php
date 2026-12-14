@@ -20,7 +20,6 @@ class AreaController extends Controller
      */
     public function store(Request $request, Event $event, AssignDepartment $assignDepartment): RedirectResponse
     {
-        $this->authorizeTenant($request, $event);
         $data = $this->validateArea($request);
 
         DB::transaction(fn () => $assignDepartment($event->areas()->create([

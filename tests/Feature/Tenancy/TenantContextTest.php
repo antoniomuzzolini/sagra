@@ -24,7 +24,7 @@ use Tests\TestCase;
  * (TestCase), so these tests look at it while the request or the job runs,
  * not after.
  *
- * @see docs/review/03-roadmap.md steps 10.1 and 10.2
+ * @see docs/review/03-roadmap.md steps 10.1, 10.2 and 10.3
  */
 class TenantContextTest extends TestCase
 {
@@ -173,6 +173,35 @@ class TenantContextTest extends TestCase
         }
         $this->assertFalse($context->bypassing());
         $this->assertSame($this->a['tenant']->id, $context->id());
+    }
+
+    /**
+     * within() works for one association, also from inside bypass() or
+     * another association, and gives back the state before, even when it
+     * fails. What it queues carries that association.
+     */
+    public function test_within_works_in_one_association_and_brings_the_state_back()
+    {
+        [$a, $b] = [$this->a['tenant']->id, $this->b['tenant']->id];
+        $context = new TenantContext;
+        $context->enter($a);
+
+        $inside = $context->bypass(fn () => $context->within($b, fn () => [$context->id(), $context->bypassing(), $context->toPayload()]));
+        $this->assertSame([$b, false, ['id' => $b, 'bypass' => false]], $inside);
+        $this->assertSame([$a, false], [$context->id(), $context->bypassing()]);
+
+        $this->assertSame([$a, true], $context->bypass(function () use ($context, $b) {
+            $context->within($b, fn () => null);
+
+            return [$context->id(), $context->bypassing()];
+        }));
+
+        $guest = new TenantContext;
+        try {
+            $guest->within($b, fn () => throw new RuntimeException('boom'));
+        } catch (RuntimeException) {
+        }
+        $this->assertSame([null, false], [$guest->id(), $guest->bypassing()]);
     }
 
     /**

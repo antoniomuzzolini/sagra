@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Casts\LocalDateTime;
 use App\Enums\Role;
+use App\Support\TenantContext;
 use Closure;
 use Database\Factories\PersonFactory;
 use DateTimeInterface;
@@ -18,6 +19,16 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use NotificationChannels\WebPush\HasPushSubscriptions;
 
+/**
+ * A person of an association, and the identity that signs in. Not scoped
+ * to the association (ADR-003, step 10.3): the guard, the links and the
+ * recovery find a person before there is any context. Their roles and
+ * signups are, so what a person reads of their own, they read within their
+ * association: a link or a recovery may ask from a device signed in to
+ * another one, or from none.
+ *
+ * @see docs/review/03-roadmap.md step 10.3
+ */
 class Person extends Authenticatable
 {
     /** @use HasFactory<PersonFactory> */
@@ -106,7 +117,7 @@ class Person extends Authenticatable
             return false;
         }
 
-        $roles = $this->relationLoaded('roles') ? $this->roles : $this->roles()->get();
+        $roles = $this->relationLoaded('roles') ? $this->roles : $this->ownRows(fn () => $this->roles()->get());
 
         return $roles->doesntContain(fn (PersonRole $role) => $role->role === Role::AreaManager);
     }
@@ -173,20 +184,36 @@ class Person extends Authenticatable
      */
     public function anonymize(): void
     {
-        $this->signups()
-            ->whereHas('shift', fn ($query) => $query->where('starts_at', '>=', now()))
-            ->delete();
+        $this->ownRows(function () {
+            $this->signups()
+                ->whereHas('shift', fn ($query) => $query->where('starts_at', '>=', now()))
+                ->delete();
 
-        $this->magicLinks()->delete();
-        $this->passwordTokens()->delete();
-        $this->pushSubscriptions()->delete();
-        $this->roles()->delete();
+            $this->magicLinks()->delete();
+            $this->passwordTokens()->delete();
+            $this->pushSubscriptions()->delete();
+            $this->roles()->delete();
+        });
 
         $this->forceFill(self::ERASED)->save();
 
         if (! $this->trashed()) {
             $this->delete();
         }
+    }
+
+    /**
+     * Reads or writes the person's own rows within their association,
+     * whatever the context: see the class.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $callback
+     * @return T
+     */
+    private function ownRows(Closure $callback): mixed
+    {
+        return app(TenantContext::class)->within($this->tenant_id, $callback);
     }
 
     /**

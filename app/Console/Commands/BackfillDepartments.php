@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Actions\AssignDepartment;
 use App\Models\Area;
 use App\Models\Department;
+use App\Support\TenantContext;
 use Illuminate\Console\Command;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -12,8 +13,9 @@ use Illuminate\Support\Facades\DB;
 /**
  * Gives every area without a department its department (ADR-007, D28), by
  * the rule new areas follow (AssignDepartment), oldest area first. It scans
- * every association on purpose. The report names departments, not ids: a
- * dry run's new departments have none that lasts.
+ * every association on purpose, inside TenantContext::bypass(). The report
+ * names departments, not ids: a dry run's new departments have none that
+ * lasts.
  *
  * --dry-run (D41) does all of it in a transaction and rolls it back: the
  * report is what the real run would do, by the very same code, and nothing
@@ -21,7 +23,7 @@ use Illuminate\Support\Facades\DB;
  * groups it lists: same-named areas of one edition, which the rule splits
  * into departments it cannot tell apart across the editions.
  *
- * @see docs/review/03-roadmap.md step 5.2
+ * @see docs/review/03-roadmap.md steps 5.2 and 10.3
  */
 class BackfillDepartments extends Command
 {
@@ -29,7 +31,12 @@ class BackfillDepartments extends Command
 
     protected $description = 'Give every area without a department its department, by the rule new areas follow';
 
-    public function handle(AssignDepartment $assignDepartment): int
+    public function handle(AssignDepartment $assignDepartment, TenantContext $context): int
+    {
+        return $context->bypass(fn () => $this->backfill($assignDepartment));
+    }
+
+    private function backfill(AssignDepartment $assignDepartment): int
     {
         $dryRun = (bool) $this->option('dry-run');
 

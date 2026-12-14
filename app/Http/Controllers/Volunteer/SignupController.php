@@ -38,7 +38,6 @@ class SignupController extends Controller
         $signup = $person->signups()->firstOrCreate(
             ['shift_id' => $shift->id],
             [
-                'tenant_id' => $person->tenant_id,
                 'status' => $status,
                 'assigned_at' => $confirmed ? now() : null,
                 'assigned_by' => $confirmed ? $person->id : null,

@@ -4,10 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Product;
 use App\Support\Access;
+use App\Support\TenantRule;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Validation\Rule;
 
 /**
  * The listino (Ordini/Cassa): per-event products, defined by the organizer.
@@ -54,8 +54,8 @@ class ProductController extends Controller
         return $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'price' => ['required', 'numeric', 'min:0', 'max:99999'],
-            'area_id' => ['nullable', Rule::exists('areas', 'id')->where('event_id', $eventId)],
-            'sub_area_id' => ['nullable', Rule::exists('sub_areas', 'id')->where('area_id', $request->input('area_id'))],
+            'area_id' => ['nullable', TenantRule::exists('areas')->where('event_id', $eventId)],
+            'sub_area_id' => ['nullable', TenantRule::exists('sub_areas')->where('area_id', $request->input('area_id'))],
             'active' => ['boolean'],
         ], [
             'name.required' => 'Il nome del prodotto è obbligatorio.',
