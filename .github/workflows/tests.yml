@@ -21,6 +21,7 @@ jobs:
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
+          # Same PHP as the Dockerfile and composer.json config.platform.php (D22).
           php-version: 8.4
           tools: composer:v2
           coverage: xdebug

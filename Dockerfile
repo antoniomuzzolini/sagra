@@ -4,20 +4,29 @@
 # and for self-hosting). FrankenPHP serves the app with built-in, automatic
 # HTTPS — no nginx/php-fpm/supervisor to wire up.
 
+# ── Stage 0: PHP runtime ────────────────────────────────────────────────────
+# The one PHP version of the project: keep it in step with composer.json
+# (require.php and config.platform.php) and the CI workflows.
+FROM dunglas/frankenphp:1-php8.4 AS php
+
+# pdo_pgsql: PostgreSQL · gmp/bcmath: web-push VAPID signing · opcache: speed.
+RUN install-php-extensions pdo_pgsql gmp bcmath intl opcache zip
+
 # ── Stage 1: PHP dependencies ───────────────────────────────────────────────
-FROM composer:2 AS vendor
+# Installed on the runtime PHP itself, so Composer checks the lock against the
+# PHP and extensions the app will actually run on: a mismatch fails the build
+# here instead of surfacing in production.
+FROM php AS vendor
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+ENV COMPOSER_ALLOW_SUPERUSER=1
 WORKDIR /app
 COPY composer.json composer.lock ./
-# Platform reqs (ext-gmp, ext-pdo_pgsql…) are satisfied by the runtime image,
-# not the composer image, so skip the check here.
-RUN composer install --no-dev --no-scripts --no-autoloader --prefer-dist --ignore-platform-reqs
+# config.platform.php steers resolution, not the real platform: check that too.
+RUN composer check-platform-reqs --lock --no-dev \
+    && composer install --no-dev --no-scripts --no-autoloader --prefer-dist --no-interaction
 COPY . .
-# The composer image's own PHP (8.4) differs from the runtime image (8.3), and
-# Composer otherwise bakes its own PHP version into vendor/composer/platform_check.php,
-# which then fails at runtime. The app supports PHP ^8.2 and the runtime PHP is
-# fixed by this image, so drop that check.
-RUN composer config platform-check false \
-    && composer dump-autoload --no-dev --optimize --no-scripts
+# Keeps Composer's runtime platform check (vendor/composer/platform_check.php).
+RUN composer dump-autoload --no-dev --optimize --no-scripts
 
 # ── Stage 2: frontend assets ────────────────────────────────────────────────
 FROM node:22-alpine AS frontend
@@ -30,10 +39,7 @@ COPY --from=vendor /app/vendor ./vendor
 RUN npm run build
 
 # ── Stage 3: runtime ────────────────────────────────────────────────────────
-FROM dunglas/frankenphp:1-php8.3 AS app
-
-# pdo_pgsql: PostgreSQL · gmp/bcmath: web-push VAPID signing · opcache: speed.
-RUN install-php-extensions pdo_pgsql gmp bcmath intl opcache zip
+FROM php AS app
 
 WORKDIR /app
 

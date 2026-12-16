@@ -55,6 +55,8 @@ Lo schema dati del core è documentato in @docs/schema-core.md.
 
 Ambiente locale: PHP e Composer via Laravel Herd, PostgreSQL via
 Postgres.app (porta 5432, utente di sistema, senza password, db `sagra`).
+PHP 8.4 ovunque: Herd, CI e immagine Docker usano la stessa minor e il lock
+è risolto per 8.4 (`config.platform.php`, D22) — cambiarla in tutti e tre.
 
 ## Stato del progetto
 

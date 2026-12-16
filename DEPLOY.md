@@ -156,6 +156,13 @@ Notes:
 
 ## Notes
 
+- **PHP version**: the image runs **PHP 8.4** (`dunglas/frankenphp:1-php8.4`),
+  the same as CI and local development, and `composer.lock` is resolved for
+  it (`config.platform.php` in `composer.json`). Composer installs the
+  dependencies on the image's own PHP and checks them there, so a lock that
+  needs a newer PHP fails the build instead of the running app. To move to
+  another PHP version, change the Dockerfile, `composer.json` and the CI
+  workflows together (decision D22). Up to December 2026 the image ran PHP 8.3.
 - **Logs**: `docker compose logs -f app` (and `worker`, `scheduler`).
   Laravel logs to stderr, so they show up there.
 - **Backups**: the local Postgres lives in the `pgdata` volume — schedule a
