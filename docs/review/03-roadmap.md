@@ -9629,14 +9629,16 @@ Dipende da: 0.12 · Stima: 2 giorni
   - SQLite e PostgreSQL 1921 test, concorrenza 15, frontend 242;
   - `vue-tsc` 0 errori, `npm run build` passa;
   - Pint, ESLint e Prettier puliti.
+- **In CI**, sul commit `96a5f60` (annotato dopo il run), sono verdi tutti e
+  6 i job, compreso il passo «Type check». Il job PostgreSQL ha passato
+  1921 test e i 15 di concorrenza; `:96a5f60…` è su GHCR.
 
 *Completato quando*
-- **`vue-tsc` passa:** in locale con 0 errori. In CI è il passo «Type
-  check» del job `quality`, che `publish` aspetta. Il run di questo commit
-  lo annota il prossimo step.
+- **`vue-tsc` passa:** in locale con 0 errori, e in CI nel passo «Type
+  check» del job `quality`, che `publish` aspetta.
 - **Il test di prima del cambio**, `ModeratedSignupList.test.ts`, è verde
   prima e dopo.
-- La suite è verde in locale.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):**
   - **`APP_LOCALE` in produzione.** Se il `.env` del server dice
     `APP_LOCALE=en`, copiato dal vecchio `.env.example`, va messo a `it` o
@@ -9670,11 +9672,44 @@ Dipende da: 0.12 · Stima: 2 giorni
    dallo starter.
 9. **Nessun test frontend sui testi delle pagine di accesso.** Un test che
    cerca frasi inglesi sarebbe fragile; li ha controllati la QA.
-10. **Fuori dallo step:** `composer audit` trova 141 avvisi in 15 pacchetti
-    PHP, alcuni critici (`laravel/framework`, `spomky-labs/pki-framework`
-    del web push). `npm audit` ne trova 23 nelle dipendenze di produzione.
-    C'erano già prima: l'aggiornamento delle dipendenze va fatto a parte,
-    con le sue verifiche.
+10. **Fuori dallo step, poi fatto a parte (16/12/2026):** l'aggiornamento
+    delle dipendenze, nel commit dopo questo.
+    - **Prima:** `composer audit` trovava 141 avvisi in 15 pacchetti PHP,
+      alcuni critici (`laravel/framework`, `spomky-labs/pki-framework` del
+      web push). `npm audit` ne trovava 34: 6 critici e 17 alti.
+    - **Dentro i vincoli** di `composer.json` e `package.json`, senza major
+      nuove delle librerie che l'app usa:
+      - PHP: `laravel/framework` 12.62 → 12.77, Symfony 7.4.13 → 7.4.27
+        (i componenti già alla 8 passano dalla 8.1 alla 8.2), Guzzle 7.11 →
+        7.19, Carbon 3.11 → 3.15, `league/commonmark` 2.8 → 2.10,
+        `web-token/jwt-library` 4.1 → 4.3, `pki-framework` 1.4 → 1.6;
+      - npm: Vue 3.5.13 → 3.5.47 (il vincolo sale a `^3.5.47`), Vite 6.1 →
+        6.4, axios 1.7 → 1.22.
+    - **Pacchetti nuovi:** `symfony/polyfill-time`, `web-token/jwt-rsa15` e
+      `web-token/jwt-unsecured`. Li richiedono Carbon e `jwt-library` nelle
+      versioni nuove. Il web push firma solo con ES256, quindi l'algoritmo
+      `none` non è raggiungibile. `hamcrest-php` passa alla 3: è di
+      sviluppo, e Mockery la ammette.
+    - **Dopo:** `composer audit` non trova avvisi. `npm audit` ne trova 9,
+      nessuno alto: 2 critici e 7 moderati. Sono tutti in strumenti di
+      sviluppo, fuori dal bundle e dal server:
+      - Vitest e `vue-tsc` (con `minimatch`) si correggono con una major:
+        Vitest 5 e `vue-tsc` 3;
+      - `js-beautify`, che arriva con `@vue/test-utils`, non ha ancora una
+        versione corretta: dalla 1.14.9 in poi dipende da `glob` ed
+        `editorconfig` vulnerabili. `npm audit fix` dice di poterlo
+        correggere, ma non cambia nulla;
+      - le due major restano per una scelta a parte.
+    - **Il bundle cresce** da 87,6 a 106,5 kB compressi (+19). Il peso viene
+      da axios, `qs` e Vue nelle versioni corrette.
+    - **Verifiche:**
+      - tutte le suite, `vue-tsc`, la build;
+      - il web push vero: la cifratura del messaggio e la firma VAPID,
+        verificata con OpenSSL;
+      - i due giri nel browser: 84 e 247 valori uguali, nessun errore.
+    - **Le firme del registro npm** sono verificate per i 150 pacchetti
+      cambiati. Le attestazioni di provenienza no: `npm audit signatures`
+      non raggiunge l'host di Sigstore da questo ambiente.
 
 **Il piano originale**
 
