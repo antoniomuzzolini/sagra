@@ -12,13 +12,17 @@ use App\Policies\ManualNoticePolicy;
 use App\Policies\ShiftPolicy;
 use App\Policies\ShiftSignupPolicy;
 use App\Support\Access;
+use App\Support\PreviousKeysSessionGuard;
 use App\Support\TenantContext;
+use Illuminate\Auth\AuthManager;
 use Illuminate\Auth\Events\Authenticated;
 use Illuminate\Auth\Events\CurrentDeviceLogout;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
 use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Queue\Events\JobProcessing;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Queue;
@@ -37,6 +41,8 @@ class AppServiceProvider extends ServiceProvider
         // The association of the request or the job (ADR-003, step 10.1):
         // scoped, so each starts with none.
         $this->app->scoped(TenantContext::class);
+
+        Auth::resolved(fn (AuthManager $auth) => $auth->extend('session', $this->sessionGuard(...)));
     }
 
     /**
@@ -58,6 +64,35 @@ class AppServiceProvider extends ServiceProvider
         ResetPassword::createUrlUsing(
             fn ($notifiable, string $token) => route('password.reset', ['token' => $token])
         );
+    }
+
+    /**
+     * The 'session' driver: Laravel's guard, built as
+     * AuthManager::createSessionDriver builds it, plus APP_PREVIOUS_KEYS for
+     * the remember cookie (see PreviousKeysSessionGuard).
+     *
+     * @param  array<string, mixed>  $config
+     */
+    private function sessionGuard(Application $app, string $name, array $config): PreviousKeysSessionGuard
+    {
+        $guard = new PreviousKeysSessionGuard(
+            $name,
+            $app['auth']->createUserProvider($config['provider'] ?? null),
+            $app['session.store'],
+            rehashOnLogin: $app['config']->get('hashing.rehash_on_login', true),
+            timeboxDuration: $app['config']->get('auth.timebox_duration', 200000),
+            hashKey: $app['config']->get('app.key'),
+        );
+        $guard->setPreviousHashKeys($app['config']->get('app.previous_keys', []));
+        $guard->setCookieJar($app['cookie']);
+        $guard->setDispatcher($app['events']);
+        $guard->setRequest($app->refresh('request', $guard, 'setRequest'));
+
+        if (isset($config['remember'])) {
+            $guard->setRememberDuration($config['remember']);
+        }
+
+        return $guard;
     }
 
     /**

@@ -9673,7 +9673,7 @@ Dipende da: 0.12 · Stima: 2 giorni
 9. **Nessun test frontend sui testi delle pagine di accesso.** Un test che
    cerca frasi inglesi sarebbe fragile; li ha controllati la QA.
 10. **Fuori dallo step, poi fatto a parte (16/12/2026):** l'aggiornamento
-    delle dipendenze, nel commit dopo questo.
+    delle dipendenze, nei due commit dopo questo.
     - **Prima:** `composer audit` trovava 141 avvisi in 15 pacchetti PHP,
       alcuni critici (`laravel/framework`, `spomky-labs/pki-framework` del
       web push). `npm audit` ne trovava 34: 6 critici e 17 alti.
@@ -9702,8 +9702,35 @@ Dipende da: 0.12 · Stima: 2 giorni
       - le due major restano per una scelta a parte.
     - **Il bundle cresce** da 87,6 a 106,5 kB compressi (+19). Il peso viene
       da axios, `qs` e Vue nelle versioni corrette.
-    - **Verifiche:**
-      - tutte le suite, `vue-tsc`, la build;
+    - **Una regressione, trovata dallo smoke dell'immagine.** Sul primo
+      commit (`e0267c6`) la CI è rossa in `image-smoke`: in `move.sh`, la
+      vecchia chiave in `APP_PREVIOUS_KEYS` non riapriva più la pagina del
+      volontario.
+      - Da Laravel 12.6x l'ultima parte del cookie «ricordami», un HMAC
+        dell'hash della password firmato con `APP_KEY`, deve corrispondere,
+        e conta solo la chiave corrente. È una correzione di sicurezza: una
+        password nuova chiude i cookie.
+      - Con una chiave nuova il cookie si decifra con quella vecchia, ma non
+        passa il controllo. Per un volontario, che non ha password, Laravel
+        va anche in errore: un `TypeError` su `null`, quindi un 500 a ogni
+        pagina invece del login.
+      - `PreviousKeysSessionGuard` (`app/Support`) rifà il controllo di
+        Laravel provando anche le chiavi precedenti, come già fa la
+        decifratura, e senza l'errore. `AppServiceProvider` lo costruisce
+        come fa Laravel. La promessa di `DEPLOY.md` resta vera, e una
+        password nuova chiude ancora il cookie.
+      - La suite non l'aveva visto perché i test scrivevano il cookie a
+        mano con l'hash nudo della password, che Laravel accetta ancora.
+        `RememberCookieKeyTest` usa un cookie vero: 7 test, compresa la
+        durata di un anno (D17).
+      - Il guard copia due metodi di Laravel 12.77. Un test, nello stesso
+        file, ne confronta l'impronta: se un aggiornamento li cambia diventa
+        rosso, e la copia va riallineata. Con il codice della 12.62 è rosso.
+      - 9 mutazioni, tutte uccise. Una decima, che rifà il tentativo dal
+        cookie due volte, costa solo una query in più.
+    - **Verifiche**, con il guard:
+      - SQLite e PostgreSQL 1930 test, concorrenza 15, frontend 242;
+        `vue-tsc` 0 errori, la build passa, Pint, ESLint e Prettier puliti;
       - il web push vero: la cifratura del messaggio e la firma VAPID,
         verificata con OpenSSL;
       - i due giri nel browser: 84 e 247 valori uguali, nessun errore.
