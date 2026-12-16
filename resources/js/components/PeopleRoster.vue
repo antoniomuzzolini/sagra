@@ -3,7 +3,7 @@ import Avatar from '@/components/Avatar.vue';
 import Pill from '@/components/Pill.vue';
 import { Input } from '@/components/ui/input';
 import { Search } from 'lucide-vue-next';
-import { computed, ref, useSlots } from 'vue';
+import { computed, ref, useSlots, type Slots } from 'vue';
 
 export type PersonRole = 'organizer' | 'manager' | 'volunteer';
 
@@ -38,7 +38,8 @@ export interface RosterContact {
 // person's: "mostra" calls it, and the row shows them from then on.
 const props = defineProps<{ people: PersonRosterRow[]; reveal?: (id: number) => Promise<RosterContact> }>();
 
-const slots = useSlots();
+// Typed by hand: inferred, it would depend on the template that reads it.
+const slots: Slots = useSlots();
 const hasActions = computed(() => !!slots.actions);
 
 const roleLabels: Record<PersonRole, string> = {

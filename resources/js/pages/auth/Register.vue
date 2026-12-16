@@ -38,20 +38,29 @@ const submit = () => {
 
 <template>
     <AuthBase
-        title="Create an account"
+        title="Crea un account"
         :description="
             invite
                 ? 'Hai ricevuto un invito: crea la tua associazione e il tuo account da organizzatore.'
-                : 'Enter your details below to create your account'
+                : 'Crea la tua associazione e il tuo account da organizzatore.'
         "
     >
-        <Head title="Register" />
+        <Head title="Registrazione" />
 
         <form @submit.prevent="submit" class="flex flex-col gap-6">
             <div class="grid gap-6">
                 <div class="grid gap-2">
-                    <Label for="name">Name</Label>
-                    <Input id="name" type="text" required autofocus tabindex="1" autocomplete="name" v-model="form.name" placeholder="Full name" />
+                    <Label for="name">Nome</Label>
+                    <Input
+                        id="name"
+                        type="text"
+                        required
+                        autofocus
+                        tabindex="1"
+                        autocomplete="name"
+                        v-model="form.name"
+                        placeholder="Nome e cognome"
+                    />
                     <InputError :message="form.errors.name" />
                 </div>
 
@@ -69,7 +78,7 @@ const submit = () => {
                 </div>
 
                 <div class="grid gap-2">
-                    <Label for="email">Email address</Label>
+                    <Label for="email">Email</Label>
                     <Input
                         id="email"
                         type="email"
@@ -90,14 +99,14 @@ const submit = () => {
                 </div>
 
                 <div class="grid gap-2">
-                    <Label for="password_confirmation">Confirm password</Label>
+                    <Label for="password_confirmation">Conferma password</Label>
                     <PasswordInput
                         id="password_confirmation"
                         required
                         tabindex="4"
                         autocomplete="new-password"
                         v-model="form.password_confirmation"
-                        placeholder="Confirm password"
+                        placeholder="Conferma password"
                     />
                     <InputError :message="form.errors.password_confirmation" />
                 </div>
@@ -121,7 +130,7 @@ const submit = () => {
 
                 <Button type="submit" class="mt-2 w-full" tabindex="6" :disabled="form.processing">
                     <LoaderCircle v-if="form.processing" class="h-4 w-4 animate-spin" />
-                    Create account
+                    Crea account
                 </Button>
             </div>
 
@@ -130,8 +139,8 @@ const submit = () => {
             </p>
 
             <div class="text-center text-sm text-muted-foreground">
-                Already have an account?
-                <TextLink :href="route('login')" class="underline underline-offset-4" tabindex="7">Log in</TextLink>
+                Hai già un account?
+                <TextLink :href="route('login')" class="underline underline-offset-4" :tabindex="7">Accedi</TextLink>
             </div>
         </form>
     </AuthBase>

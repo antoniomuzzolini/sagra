@@ -5,7 +5,6 @@ namespace App\Http\Middleware;
 use App\Enums\Module;
 use App\Models\Person;
 use App\Support\Access;
-use Illuminate\Foundation\Inspiring;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -39,12 +38,9 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
-        [$message, $author] = str(Inspiring::quotes()->random())->explode('-');
-
-        return array_merge(parent::share($request), [
+        return [
             ...parent::share($request),
             'name' => config('app.name'),
-            'quote' => ['message' => trim($message), 'author' => trim($author)],
             'auth' => [
                 'user' => $this->user($request->user()),
                 // Drives the role-aware sidebar (D19): one shell, the nav
@@ -66,7 +62,7 @@ class HandleInertiaRequests extends Middleware
             // Modules enabled on the current event (D21): the sidebar only
             // shows what this edition actually uses.
             'modules' => fn () => $this->modules($request),
-        ]);
+        ];
     }
 
     /**

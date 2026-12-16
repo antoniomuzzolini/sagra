@@ -22,7 +22,8 @@ vi.mock('@inertiajs/vue3', () => ({
 }));
 
 // The template's route() is Ziggy's global property.
-const show = (reason: string) => mount(LinkInvalid, { props: { reason }, global: { mocks: { route: (name: string) => `/${name}` } } });
+const show = (reason: 'unknown' | 'used' | 'account') =>
+    mount(LinkInvalid, { props: { reason }, global: { mocks: { route: (name: string) => `/${name}` } } });
 
 describe('LinkInvalid', () => {
     it('sends an account to the login', () => {

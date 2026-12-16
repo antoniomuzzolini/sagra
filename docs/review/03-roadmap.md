@@ -9444,12 +9444,15 @@ Dipende da: 0.7, 3.3, 1.6, 1.7 · Stima: 2 giorni
   - il giro del 9.4 dà gli stessi 247 valori. I log non hanno 500.
 - **Le suite:** SQLite e PostgreSQL 1909 test, concorrenza 15, frontend
   236. Pint, ESLint e Prettier puliti.
+- **In CI**, sul commit `cfd7682` (annotato dal 13, dopo il run), sono
+  verdi tutti e 6 i job. Il job PostgreSQL ha passato 1909 test e i 15 di
+  concorrenza; `:cfd7682…` è su GHCR.
 
 *Completato quando*
 - **`ChannelsTest` e `RenderingTest` invariati**: i file non cambiano, e
   sono verdi.
 - **Un test sulla lista:** `ManualNoticesTest`.
-- La suite è verde in locale.
+- La suite è verde in locale e in CI.
 - **Da fare (maintainer):**
   - **La migrazione `manual_notices`** aggiunge una tabella: si può fare
     prima del deploy.
@@ -9501,9 +9504,179 @@ Dipende da: 0.7, 3.3, 1.6, 1.7 · Stima: 2 giorni
     arriva la normalizzazione dei telefoni).
 - *Test:* `ChannelsTest` e `RenderingTest` invariati; un test sulla lista.
 
-### 13 — Igiene del frontend (ADR-013)
+### 13 — Igiene del frontend (ADR-013) ✔ fatto (16/12/2026)
 
 Dipende da: 0.12 · Stima: 2 giorni
+
+**Esito.**
+- **`vue-tsc --noEmit` passa e blocca la pubblicazione.**
+  - È lo script `npm run typecheck`, un passo del job `quality`: se
+    fallisce, `publish` non parte. `ReleaseGateTest` controlla il passo e
+    lo script.
+  - Prima non partiva nemmeno: il `tsconfig` citava due librerie di tipi
+    che non esistono (`vue/tsx` e `./resources/js/types`).
+  - Con il `tsconfig` corretto, gli errori erano 96:
+    - 47 dal `route()` globale, dichiarato a mano senza il parametro
+      singolo (`route('events.show', id)`). Ora ha il tipo di Ziggy;
+    - 15 da `SharedData`, che non era compatibile con le props di Inertia.
+      Ora le estende;
+    - 15 dalle fixture dei test frontend: gli stati delle comande (10),
+      le righe del roster senza `contactHidden` (4), il motivo di
+      `LinkInvalid` (1);
+    - 19 in 12 file: props senza default, `useSlots` senza tipo,
+      `tabindex` scritto come testo, il metodo di `TextLink`, `Input` che
+      non accettava `null`, `$page` nel template, la dichiarazione di
+      `import.meta.env`. 4 erano in 2 componenti morti dello starter.
+  - L'omonimia trovata dalla QA del 12 (un helper e una variabile con lo
+    stesso nome) ora è un errore di `vue-tsc`.
+- **`SharedData` descrive le props che il server manda.** Via `quote` e
+  `ziggy`, che non arrivano; `auth.user` può essere `null` (l'ospite). Un
+  test di `SharedPropsTest` congela le chiavi condivise.
+- **I residui dello starter kit sono tolti.**
+  - 7 componenti e layout mai importati, e 3 gruppi di componenti `ui` mai
+    usati (card, collapsible, navigation-menu): 27 file.
+  - In `Comande.vue`, un `paused` che niente metteva mai a `true`.
+  - La citazione `Inspiring`, calcolata a ogni richiesta, e il comando
+    `inspire`. `share()` non chiama più due volte `parent::share()`.
+  - `composer.json` ha il nome, la descrizione e le parole chiave del
+    progetto. Via il plugin di Pest (non installato) e Laravel Sail (mai
+    usato).
+  - Via i test d'esempio: `tests/Pest.php` e `tests/Unit/ExampleTest.php`,
+    un `assertTrue(true)`.
+  - `package.json`:
+    - via 4 dipendenze mai importate: `lucide`, `ziggy-js` da npm (Ziggy
+      arriva da `vendor/`), `@types/ziggy-js`, `@tailwindcss/forms`;
+    - via i 3 binari nativi opzionali di Tailwind 4 e di un vecchio rollup,
+      e lo script `build:ssr`, che non ha un entry;
+    - il lock perde 11 pacchetti. Nessuna versione cambia, e i binari di
+      rollup per glibc e per musl (l'immagine) restano.
+  - `.env.docker.example` diceva `APP_NAME=Sagra`: ora è Fieste, come il
+    resto.
+- **Inertia è `^2.0`**, non più `^2.0.0-beta.3`. Il lock resta su 2.0.3.
+- **Il framework parla italiano.**
+  - `APP_LOCALE=it` è in `config/app.php` (come default), `.env.example`,
+    `.env.docker.example` e `phpunit.xml`. Il fallback resta `en`, il faker
+    `en_US`.
+  - `lang/it/` ha i 4 file del framework (auth, pagination, passwords,
+    validation), con tutte le chiavi. In più, i nomi dei campi dei moduli:
+    «Il campo nome è obbligatorio.», non «The name field is required.».
+  - `lang/it.json` ha le frasi senza chiave che una persona può leggere:
+    - le email di cambio password e di verifica dell'indirizzo;
+    - il layout delle email: saluto, firma, la riga sotto il pulsante e il
+      piè di pagina;
+    - le pagine d'errore;
+    - la risposta alla richiesta del link per la password.
+  - `<html lang>` segue il locale: ora è `it`, e gli screen reader leggono
+    in italiano.
+- **Le pagine dello starter sono in italiano.**
+  - Accesso, registrazione, password dimenticata, nuova password, conferma
+    della password e verifica dell'email avevano ancora i testi inglesi.
+  - Lo stesso per le etichette per screen reader dei componenti `ui`:
+    «Close», «Toggle Sidebar», «More», «breadcrumb».
+- **Nessuna i18n del frontend**, come dice l'ADR: i testi restano nei
+  componenti.
+
+*Verifiche (in locale)*
+- **Prima del cambio:** `ModeratedSignupList.test.ts`, 6 test.
+  - Coprono le azioni e i nomi di rotta: conferma e rifiuto, rimozione con
+    la domanda, posto liberato, assegnazione dall'elenco e di una persona
+    nuova, sola lettura.
+  - Sono verdi prima e dopo: il componente non cambia.
+- **Mutazioni:** 20, 19 uccise e 1 equivalente.
+  - `vue-tsc`: l'omonimia del 12, `route()` senza il parametro singolo,
+    `SharedData` senza le props di Inertia.
+  - La CI: il passo tolto, il passo con `continue-on-error`, lo script che
+    non fallisce mai (`|| true`).
+  - Le props condivise: `quote` che torna, una chiave di `flash` in meno.
+  - La lingua:
+    - `phpunit.xml` in inglese;
+    - una chiave in meno in ognuno dei 4 file;
+    - il nome italiano del campo `name`;
+    - 3 frasi di `it.json`: la firma, la pagina 404, la riga sotto il
+      pulsante.
+  - `ModeratedSignupList`: il `put` che diventa `post`, la rimozione senza
+    la domanda.
+  - L'equivalente: togliere il nome italiano di `email`, che si chiama
+    uguale.
+- **Sul codice di prima** (`cfd7682`, i test nuovi):
+  - backend: dei 41 test dei 3 file toccati, i 13 nuovi sono rossi (gli 11
+    di `LocaleTest`, quello delle chiavi di `SharedPropsTest`, quello della
+    CI di `ReleaseGateTest`). Gli altri 28 sono verdi;
+  - `vue-tsc` non parte: 2 errori di configurazione;
+  - `ModeratedSignupList.test.ts` è verde: è il test di prima del cambio.
+- **Nel browser** (database di QA del 10.2, migrato, da telefono). Il
+  codice di prima gira con il suo bundle:
+  - accesso e password dimenticata sono in italiano. Prima erano in
+    inglese;
+  - con la password sbagliata compare «Email o password non corrette.».
+    Prima: «These credentials do not match our records.»;
+  - con i campi vuoti, senza i controlli del browser, compare «Il campo
+    email è obbligatorio.». Nel profilo compare «Il campo nome è
+    obbligatorio.». Prima erano in inglese;
+  - la risposta alla richiesta del link e l'email sono in italiano, senza
+    una frase inglese. L'email ha l'oggetto «Cambio della password», il
+    saluto, il pulsante, la scadenza, la firma, la riga sotto il pulsante e
+    il piè di pagina. Prima era tutta in inglese;
+  - la pagina 404 dice «Pagina non trovata». Prima: «Not Found»;
+  - la pagina ha `lang="it"`. Il pulsante del menu e la chiusura dei
+    dialoghi si leggono «Mostra o nascondi il menu» e «Chiudi»;
+  - 14 pagine dell'organizzatrice danno lo stesso stato e gli stessi titoli
+    prima e dopo. Sono dashboard, eventi, volontari, turni, aree, cassa,
+    comande, forniture, area personale e le 4 impostazioni. Nessun 500,
+    nessun errore JavaScript;
+  - il giro del 9.4 dà gli stessi 247 valori.
+- **Le suite:**
+  - SQLite e PostgreSQL 1921 test, concorrenza 15, frontend 242;
+  - `vue-tsc` 0 errori, `npm run build` passa;
+  - Pint, ESLint e Prettier puliti.
+
+*Completato quando*
+- **`vue-tsc` passa:** in locale con 0 errori. In CI è il passo «Type
+  check» del job `quality`, che `publish` aspetta. Il run di questo commit
+  lo annota il prossimo step.
+- **Il test di prima del cambio**, `ModeratedSignupList.test.ts`, è verde
+  prima e dopo.
+- La suite è verde in locale.
+- **Da fare (maintainer):**
+  - **`APP_LOCALE` in produzione.** Se il `.env` del server dice
+    `APP_LOCALE=en`, copiato dal vecchio `.env.example`, va messo a `it` o
+    tolto. Lo dice anche `DEPLOY.md`.
+  - **Il deploy.** Non ci sono migrazioni. Il blocco 13 è uno step solo,
+    quindi è completo (§8): entro il 15 aprile, oppure da ottobre 2027.
+
+*Deviazioni dal piano*
+1. **Gli errori erano 96, non circa 80.** `vue-tsc` non partiva, quindi la
+   stima non poteva contarli. 47 venivano da una sola dichiarazione.
+2. **Le chiamate a `route()` non cambiano.** Il tipo corretto sta nella
+   dichiarazione globale, quindi `ModeratedSignupList` e il suo test
+   restano come sono.
+3. **Il controllo dei tipi sta nel job `quality`, non in `frontend`.**
+   `vue-tsc` legge i tipi di Ziggy da `vendor/`, e solo `quality` lo
+   installa.
+4. **`SharedData` e `auth.user`:** l'ADR chiedeva un tipo che descriva
+   davvero le props. Il tipo ora segue il server, e un test ne congela le
+   chiavi.
+5. **Più residui di quelli che l'ADR elencava:**
+   - le pagine di accesso in inglese e le etichette per screen reader;
+   - le dipendenze npm mai usate e i binari nativi di Tailwind 4;
+   - Laravel Sail, il plugin di Pest, i test d'esempio e `build:ssr`;
+   - `APP_NAME=Sagra`.
+6. **`symfony/yaml` diventa una dipendenza di sviluppo esplicita**, e passa
+   da 8.1.0 a 8.1.14. Arrivava con Sail: senza, `ReleaseGateTest` non
+   parte.
+7. **Restano le migrazioni dello starter** (`users`, `cache`, `jobs`): sono
+   già applicate, e `sessions`, `cache` e `jobs` servono.
+8. **La descrizione del manifest resta.** È già in italiano, e non viene
+   dallo starter.
+9. **Nessun test frontend sui testi delle pagine di accesso.** Un test che
+   cerca frasi inglesi sarebbe fragile; li ha controllati la QA.
+10. **Fuori dallo step:** `composer audit` trova 141 avvisi in 15 pacchetti
+    PHP, alcuni critici (`laravel/framework`, `spomky-labs/pki-framework`
+    del web push). `npm audit` ne trova 23 nelle dipendenze di produzione.
+    C'erano già prima: l'aggiornamento delle dipendenze va fatto a parte,
+    con le sue verifiche.
+
+**Il piano originale**
 
 *Prima del cambio:* `ModeratedSignupList.test.ts` (azioni e nomi di rotta).
 

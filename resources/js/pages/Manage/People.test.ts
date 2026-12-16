@@ -1,3 +1,4 @@
+import type { PersonRosterRow } from '@/components/PeopleRoster.vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent } from 'vue';
@@ -22,7 +23,7 @@ vi.mock('@/layouts/AppLayout.vue', () => ({
     }),
 }));
 
-const person = {
+const person: PersonRosterRow = {
     id: 7,
     name: 'Anna Ricci',
     phone: '+•• ••• ••••567',

@@ -22,9 +22,12 @@ prevalentemente da smartphone. I dati dei volontari sono dati personali
 
 - Codice e commit in inglese; documentazione utente in italiano.
 - Formattazione: Pint (PHP), ESLint + Prettier (frontend). La CI
-  (`.github/workflows/ci.yml`) esegue lint e test a ogni push, su qualunque
-  branch, con i test backend su SQLite e su PostgreSQL 16. Se lint, test e
-  smoke dell'immagine sono verdi, pubblica `ghcr.io/antoniomuzzolini/sagra:<sha>`.
+  (`.github/workflows/ci.yml`) esegue lint, controllo dei tipi e test a ogni
+  push, su qualunque branch, con i test backend su SQLite e su PostgreSQL 16.
+  Se sono verdi, e con loro lo smoke dell'immagine, pubblica
+  `ghcr.io/antoniomuzzolini/sagra:<sha>`.
+- Lingua: `APP_LOCALE=it`; i messaggi del framework sono in `lang/it`. Nessuna
+  i18n del frontend: i testi sono in italiano nei componenti (ADR-013).
 
 ## Comandi
 
@@ -50,6 +53,9 @@ prevalentemente da smartphone. I dati dei volontari sono dati personali
   domani (`php artisan deploy:allowed`); `--force` per gli hotfix. Vedi
   `DEPLOY.md`.
 - Test frontend: `npm run test` (Vitest + Vue Test Utils, jsdom)
+- Controllo dei tipi: `npm run typecheck` (vue-tsc; legge i tipi di Ziggy da
+  `vendor/`, quindi dopo `composer install`). In CI è un passo del job `quality`
+  e blocca la pubblicazione.
 - Lint/format PHP: `vendor/bin/pint` (`vendor/bin/pint --test` in CI)
 - Lint/format frontend: `npm run lint`, `npm run format`
   (`npm run lint:check` e `npm run format:check` in CI)

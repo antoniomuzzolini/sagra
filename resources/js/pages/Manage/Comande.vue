@@ -51,7 +51,6 @@ function setStatus(item: ItemRow, status: ItemRow['status']) {
 
 // A kitchen screen must update itself: poll while the tab is visible.
 let timer: number | undefined;
-const paused = ref(false);
 
 // When the queue last came from the server, and the clock that ages it
 // (ADR-008): the kitchen sees when the screen has stopped updating.
@@ -61,7 +60,7 @@ const now = ref(Date.now());
 let clock: number | undefined;
 
 function tick() {
-    if (!document.hidden && !paused.value) {
+    if (!document.hidden) {
         router.reload({ only: ['items'], onSuccess: () => (updatedAt.value = Date.now()) });
     }
 }

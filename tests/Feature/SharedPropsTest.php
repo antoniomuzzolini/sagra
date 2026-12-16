@@ -9,6 +9,8 @@ use App\Models\Person;
 use App\Models\PersonRole;
 use App\Models\Tenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Route;
+use Inertia\Inertia;
 use Inertia\Testing\AssertableInertia as Assert;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -112,6 +114,31 @@ class SharedPropsTest extends TestCase
         $this->get('/login')->assertInertia(
             fn (Assert $page) => $page->where('auth.user', null)->where('auth.role', null)
         );
+    }
+
+    /**
+     * Exactly the keys that `SharedData` in resources/js/types describes: a
+     * new one goes there too, and none is computed on every request for a
+     * page that never reads it (the starter kit's `quote` was, until step 13).
+     *
+     * @see docs/review/03-roadmap.md step 13
+     */
+    public function test_every_page_shares_the_keys_that_shared_data_describes()
+    {
+        // A page with no props of its own: what it gets is only the shared.
+        Route::middleware('web')->get('/_shared-props', fn () => Inertia::render('Welcome'));
+
+        foreach ([null, 'volunteer', 'manager', 'organizer'] as $who) {
+            if ($who !== null) {
+                $this->actingAs($this->people[$who]->fresh());
+            }
+
+            $props = $this->get('/_shared-props')->assertOk()->viewData('page')['props'];
+
+            $this->assertEqualsCanonicalizing(['errors', 'name', 'auth', 'flash', 'eventContext', 'modules'], array_keys($props), $who ?? 'guest');
+            $this->assertEqualsCanonicalizing(['user', 'role'], array_keys($props['auth']), $who ?? 'guest');
+            $this->assertEqualsCanonicalizing(['magicLink', 'accountInvite', 'recoveryRequested', 'success'], array_keys($props['flash']), $who ?? 'guest');
+        }
     }
 
     /**

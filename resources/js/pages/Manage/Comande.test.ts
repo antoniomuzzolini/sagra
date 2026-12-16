@@ -31,8 +31,8 @@ const props = {
     areaId: 10,
     subAreaId: null,
     items: [
-        { id: 7, name: 'Panino', quantity: 2, status: 'pending', orderNumber: 12, orderedAt: null },
-        { id: 8, name: 'Patatine', quantity: 1, status: 'ready', orderNumber: 11, orderedAt: null },
+        { id: 7, name: 'Panino', quantity: 2, status: 'pending' as const, orderNumber: 12, orderedAt: null },
+        { id: 8, name: 'Patatine', quantity: 1, status: 'ready' as const, orderNumber: 11, orderedAt: null },
     ],
 };
 

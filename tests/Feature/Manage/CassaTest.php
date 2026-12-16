@@ -252,7 +252,7 @@ class CassaTest extends TestCase
 
         $response = $this->actingAs($this->organizer)->withSession($this->evSession())->get('/cassa')->assertOk();
 
-        $shared = ['errors', 'name', 'quote', 'auth', 'flash', 'eventContext', 'modules'];
+        $shared = ['errors', 'name', 'auth', 'flash', 'eventContext', 'modules'];
         $this->assertEqualsCanonicalizing(
             ['event', 'canManageListino', 'tills', 'currentTillId', 'externalReceipts', 'paymentMethods', 'listino', 'areas', 'products', 'orders'],
             array_values(array_diff(array_keys($response->viewData('page')['props']), $shared)),

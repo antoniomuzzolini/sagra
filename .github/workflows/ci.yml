@@ -59,6 +59,12 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run lint:check
 
+      # vue-tsc reads Ziggy's types from vendor/, which this job installs
+      # (ADR-013, roadmap step 13).
+      - name: Type check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm run typecheck
+
   backend:
     name: backend (${{ matrix.database }})
     runs-on: ubuntu-latest

@@ -7,13 +7,13 @@ import type { InertiaForm } from '@inertiajs/vue3';
 // The shift form fields, shared by the create and edit forms so both read the
 // same on mobile: a full-width day, start and end times side by side (never
 // split across a wrap), headcount and notes.
-interface ShiftData {
+type ShiftData = {
     date: string;
     start_time: string;
     end_time: string;
     needed_people: number;
     notes: string;
-}
+};
 
 const props = defineProps<{ form: InertiaForm<ShiftData> }>();
 

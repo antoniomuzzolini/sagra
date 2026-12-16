@@ -1,9 +1,11 @@
+import type { PageProps } from '@inertiajs/core';
 import type { LucideIcon } from 'lucide-vue-next';
 
 export type UserRole = 'organizer' | 'manager' | 'volunteer';
 
 export interface Auth {
-    user: User;
+    /** Null for a guest. */
+    user: User | null;
     role: UserRole | null;
 }
 
@@ -49,9 +51,12 @@ export interface AccountInviteFlash {
     url: string;
 }
 
-export interface SharedData {
+/**
+ * The props every page receives: HandleInertiaRequests::share(), whose keys
+ * SharedPropsTest freezes. Inertia adds `errors`.
+ */
+export interface SharedData extends PageProps {
     name: string;
-    quote: { message: string; author: string };
     auth: Auth;
     flash: {
         magicLink: MagicLinkFlash | null;
@@ -63,13 +68,6 @@ export interface SharedData {
     eventContext: EventContext | null;
     /** Module keys enabled on the current event (D21). */
     modules: string[];
-    ziggy: {
-        location: string;
-        url: string;
-        port: null | number;
-        defaults: Record<string, unknown>;
-        routes: Record<string, string>;
-    };
 }
 
 /**

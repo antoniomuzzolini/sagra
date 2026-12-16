@@ -61,6 +61,29 @@ class ReleaseGateTest extends TestCase
     }
 
     /**
+     * The type check blocks publishing like lint and tests (ADR-013): a step
+     * of a job that publish needs runs it, and the script runs vue-tsc.
+     *
+     * @see docs/review/03-roadmap.md step 13
+     */
+    public function test_the_type_check_gates_publishing()
+    {
+        $workflow = $this->workflow();
+        $runs = [];
+
+        foreach ((array) $workflow['jobs']['publish']['needs'] as $job) {
+            foreach ($workflow['jobs'][$job]['steps'] ?? [] as $step) {
+                $runs[] = trim($step['run'] ?? '');
+            }
+        }
+
+        $this->assertContains('npm run typecheck', $runs);
+
+        $scripts = json_decode(file_get_contents($this->path('package.json')), true)['scripts'];
+        $this->assertSame('vue-tsc --noEmit', $scripts['typecheck']);
+    }
+
+    /**
      * Only publish may write packages, and it runs no project code: it pushes
      * the image image-smoke built and tested.
      */

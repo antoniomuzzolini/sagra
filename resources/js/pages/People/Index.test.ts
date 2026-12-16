@@ -1,3 +1,4 @@
+import type { PersonRosterRow } from '@/components/PeopleRoster.vue';
 import { mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, nextTick, reactive } from 'vue';
@@ -29,7 +30,7 @@ vi.mock('@/layouts/AppLayout.vue', () => ({
     }),
 }));
 
-const person = {
+const person: PersonRosterRow = {
     id: 5,
     name: 'Mario Rossi',
     phone: '+39 333 1112222',
@@ -42,6 +43,7 @@ const person = {
     hasLink: true,
     linkLastUsedAt: null,
     linkRequested: false,
+    contactHidden: false,
 };
 
 describe('People · delete', () => {

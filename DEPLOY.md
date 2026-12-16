@@ -745,3 +745,8 @@ them, and the disk doesn't fill up.
   The app's own commands (`shifts:send-reminders`, `deploy:allowed`,
   `departments:backfill`, `people:managers-without-email`,
   `people:anonymize-trashed`, `attachments:orphans`) already do.
+- **Language**: the framework's messages (validation errors, the password
+  reset mail, error pages) come from `lang/it` with `APP_LOCALE=it`, the
+  default since roadmap step 13. A `.env` written before then may still say
+  `APP_LOCALE=en`: set it to `it`, or remove the line, then
+  `scripts/deploy.sh <sha>` (the containers read `.env` when they start).
