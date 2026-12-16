@@ -1,0 +1,31 @@
+name: audit
+
+# Weekly security audit of composer.lock. Unlike the warn-only step in the
+# lint workflow, this run fails on any advisory, so GitHub emails the
+# maintainer. Expect failures while a fix is still inside the two-week
+# cooldown for new versions; update once it is old enough.
+#
+# Scheduled runs only happen on the default branch.
+
+on:
+  schedule:
+    # Mondays 05:17 UTC (06:17 in Italy in winter, 07:17 in summer).
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  composer-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+
+      - name: Audit Composer dependencies
+        run: composer audit --locked --no-interaction
