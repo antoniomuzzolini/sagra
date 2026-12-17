@@ -9672,8 +9672,8 @@ Dipende da: 0.12 · Stima: 2 giorni
    dallo starter.
 9. **Nessun test frontend sui testi delle pagine di accesso.** Un test che
    cerca frasi inglesi sarebbe fragile; li ha controllati la QA.
-10. **Fuori dallo step, poi fatto a parte (16/12/2026):** l'aggiornamento
-    delle dipendenze, nei due commit dopo questo.
+10. **Fuori dallo step, poi fatto a parte (16-17/12/2026):** l'aggiornamento
+    delle dipendenze, nei tre commit dopo questo.
     - **Prima:** `composer audit` trovava 141 avvisi in 15 pacchetti PHP,
       alcuni critici (`laravel/framework`, `spomky-labs/pki-framework` del
       web push). `npm audit` ne trovava 34: 6 critici e 17 alti.
@@ -9699,7 +9699,7 @@ Dipende da: 0.12 · Stima: 2 giorni
         versione corretta: dalla 1.14.9 in poi dipende da `glob` ed
         `editorconfig` vulnerabili. `npm audit fix` dice di poterlo
         correggere, ma non cambia nulla;
-      - le due major restano per una scelta a parte.
+      - le due major sono nel terzo commit (sotto).
     - **Il bundle cresce** da 87,6 a 106,5 kB compressi (+19). Il peso viene
       da axios, `qs` e Vue nelle versioni corrette.
     - **Una regressione, trovata dallo smoke dell'immagine.** Sul primo
@@ -9728,6 +9728,38 @@ Dipende da: 0.12 · Stima: 2 giorni
         rosso, e la copia va riallineata. Con il codice della 12.62 è rosso.
       - 9 mutazioni, tutte uccise. Una decima, che rifà il tentativo dal
         cookie due volte, costa solo una query in più.
+      - **In CI**, sul commit `f261d54`, sono verdi tutti e 6 i job al terzo
+        tentativo. I primi due si sono fermati prima dei test, su tutti i
+        job che usano Docker: Docker Hub rifiutava i pull dei runner di
+        GitHub (429, «too many failed login attempts»). Il job PostgreSQL ha
+        passato 1930 test e i 15 di concorrenza; `:f261d54…` è su GHCR, e
+        in `move.sh` la vecchia chiave in `APP_PREVIOUS_KEYS` riapre la
+        pagina.
+    - **Vitest 3 → 5 e `vue-tsc` 2 → 3**, nel terzo commit (17/12/2026):
+      - le versioni: Vitest 5.1.2, uscita da tre settimane. `vue-tsc`
+        3.3.14 (29/10), l'ultima della serie 3.3: la 3.4 ha 12 giorni e due
+        correzioni negli ultimi due, e verrà con un aggiornamento successivo.
+        Node 22 e Vite 6.4 bastano a entrambe;
+      - **`npm audit`** passa da 9 a 4 avvisi, tutti moderati. Sono la
+        catena di `js-beautify`, che arriva con `@vue/test-utils` e gira solo
+        nei test; nessuna versione la corregge ancora. Le dipendenze di
+        produzione non ne hanno;
+      - **la guida di migrazione** di Vitest non si legge da qui (vitest.dev
+        è fuori dalla rete), quindi la prova è sul progetto. Dei cambi noti
+        di Vitest 4, quello che poteva toccarci riguarda i mock:
+        `restoreAllMocks` ripristina solo le spie di `vi.spyOn`, e
+        `mockReset` torna all'implementazione originale. Nei test le 4
+        chiamate a `restoreAllMocks` ripristinano spie di `vi.spyOn`, e i 2
+        `mockReset` sono su `vi.fn()` senza implementazione: lo stesso
+        risultato di prima. Quelli di Vitest 5 non li ho letti;
+      - **le verifiche:** gli stessi 36 file e 242 test, senza avvisi;
+        `vue-tsc` 0 errori; la build è identica, perché nessuno dei due
+        entra nel bundle; lint pulito; le firme del registro verificate per
+        i 24 pacchetti cambiati;
+      - **7 mutazioni, tutte uccise:** le 3 sui tipi dello step 13, 2 nuove
+        nei template (un numero dove va una stringa, una variabile che non
+        esiste) e le 2 su `ModeratedSignupList`. Le versioni nuove trovano
+        ancora gli stessi errori.
     - **Verifiche**, con il guard:
       - SQLite e PostgreSQL 1930 test, concorrenza 15, frontend 242;
         `vue-tsc` 0 errori, la build passa, Pint, ESLint e Prettier puliti;
